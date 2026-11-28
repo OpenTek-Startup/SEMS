@@ -13,6 +13,7 @@ import {
   type StudentStatus,
 } from "@/lib/api/studentsApi";
 import { useGetStudentResultsQuery } from "@/lib/api/resultsApi";
+import StudentImport from "@/components/students/StudentImport";
 import { PERMISSIONS, useCan } from "@/lib/auth/permissions";
 import { useActiveModules } from "@/lib/modules/useModules";
 import { useAppSelector } from "@/store/hooks";
@@ -38,7 +39,7 @@ function useDebounced<T>(value: T, ms = 300): T {
   return settled;
 }
 
-type Panel = { kind: "create" } | { kind: "edit"; student: Student } | { kind: "view"; id: string } | null;
+type Panel = { kind: "create" } | { kind: "import" } | { kind: "edit"; student: Student } | { kind: "view"; id: string } | null;
 
 /** /students — student records of the school (module "student", needs student.record.view). */
 export default function StudentDirectory() {
@@ -111,14 +112,23 @@ export default function StudentDirectory() {
               Students of {me?.school?.name ?? "this school"}. Put them in classes on the Classes page.
             </p>
           </div>
-          {canEdit && panel?.kind !== "create" && (
-            <button
-              type="button"
-              onClick={() => setPanel({ kind: "create" })}
-              className="h-10 rounded-lg bg-brand px-4 text-sm font-semibold text-white hover:bg-brand-dark"
-            >
-              Add a student
-            </button>
+          {canEdit && panel?.kind !== "create" && panel?.kind !== "import" && (
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => setPanel({ kind: "import" })}
+                className="h-10 rounded-lg border border-line bg-white px-4 text-sm font-medium hover:bg-ground"
+              >
+                Import from a spreadsheet
+              </button>
+              <button
+                type="button"
+                onClick={() => setPanel({ kind: "create" })}
+                className="h-10 rounded-lg bg-brand px-4 text-sm font-semibold text-white hover:bg-brand-dark"
+              >
+                Add a student
+              </button>
+            </div>
           )}
         </div>
 
@@ -129,6 +139,7 @@ export default function StudentDirectory() {
             onDone={() => setPanel(null)}
           />
         )}
+        {panel?.kind === "import" && <StudentImport onDone={() => setPanel(null)} />}
         {panel?.kind === "view" && <StudentCard id={panel.id} onClose={() => setPanel(null)} />}
 
         <div className="mt-6 flex flex-wrap items-end gap-3">
