@@ -14,6 +14,7 @@ import {
 } from "@/lib/api/studentsApi";
 import { useGetStudentResultsQuery } from "@/lib/api/resultsApi";
 import StudentImport from "@/components/students/StudentImport";
+import { useGetStudentAttendanceQuery } from "@/lib/api/attendanceApi";
 import { PERMISSIONS, useCan } from "@/lib/auth/permissions";
 import { useActiveModules } from "@/lib/modules/useModules";
 import { useAppSelector } from "@/store/hooks";
@@ -265,7 +266,8 @@ export default function StudentDirectory() {
 }
 
 /** One student with their class history. */
-function StudentCard({ id, onClose }: { id: string; onClose: () => void }) {
+/** A student's record and results; also the content of /students/[id]. */
+export function StudentCard({ id, onClose }: { id: string; onClose: () => void }) {
   const student = useGetStudentQuery(id);
   const s = student.data;
   return (
@@ -315,6 +317,7 @@ function StudentCard({ id, onClose }: { id: string; onClose: () => void }) {
                   : "None"
               }
             />
+            <AttendanceLine studentId={s.id} />
             <div>
               <dt className="text-[13px] text-muted">Classes</dt>
               <dd className="mt-0.5">
@@ -341,6 +344,33 @@ function StudentCard({ id, onClose }: { id: string; onClose: () => void }) {
       </div>
       <div className="min-w-0">{s && <StudentResults studentId={s.id} />}</div>
     </section>
+  );
+}
+
+/** Absences and late arrivals over every register, when the school uses Attendance. */
+function AttendanceLine({ studentId }: { studentId: string }) {
+  const canSee = useCan(PERMISSIONS.attendanceView);
+  const modules = useActiveModules();
+  const on = canSee && modules.codes.has("attendance");
+  const data = useGetStudentAttendanceQuery(studentId, { skip: !on }).data;
+  if (!on || !data) return null;
+  const t = data.totals;
+  return (
+    <RecordLine
+      label="Attendance"
+      value={
+        t.days === 0 ? (
+          <span className="text-muted">No register yet</span>
+        ) : (
+          <span>
+            <strong className={t.absent > 0 ? "text-err" : ""}>{t.absent}</strong> absent · {t.excused} excused · {t.late} late
+            <span className="block text-xs text-muted">
+              {data.rate}% present over {t.days} registers
+            </span>
+          </span>
+        )
+      }
+    />
   );
 }
 

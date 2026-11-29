@@ -1,0 +1,40 @@
+# Render blueprint for the YESE backend (hosted demo).
+# Render -> New -> Blueprint -> pick this repository. Secrets marked
+# "sync: false" are typed in the Render dashboard, never stored here.
+services:
+  - type: web
+    name: yese-api
+    runtime: node
+    plan: free
+    region: frankfurt
+    rootDir: backend
+    branch: main
+    # devDependencies are needed to build (Nest CLI, TypeScript): --prod=false.
+    buildCommand: corepack enable && pnpm install --frozen-lockfile --prod=false && pnpm build
+    # Applies new database migrations, then starts the API.
+    startCommand: pnpm db:deploy && pnpm start:prod
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: NODE_VERSION
+        value: "24"
+      - key: NODE_ENV
+        value: production
+      # No sub-domain per school on the demo: the school is chosen on the sign-in page.
+      - key: TENANT_HEADER
+        value: allow
+      # Vercel and Render sit in front of the app.
+      - key: TRUST_PROXY
+        value: "2"
+      - key: JWT_SECRET
+        generateValue: true
+      - key: JWT_EXPIRES_IN
+        value: 15m
+      # Neon "demo" branch: pooled URL (with -pooler) and direct URL.
+      - key: DATABASE_URL
+        sync: false
+      - key: DIRECT_URL
+        sync: false
+      # The Vercel address of the frontend, e.g. https://yese-demo.vercel.app
+      - key: FRONTEND_URL
+        sync: false

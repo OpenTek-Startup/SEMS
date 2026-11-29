@@ -11,7 +11,10 @@ export const DEV_TENANT = process.env.NEXT_PUBLIC_TENANT ?? "northfield";
 // Development only: the sign-in page can switch school (or the platform) in this
 // browser without editing .env.local. The choice is kept in localStorage; it is
 // only a school name, never a token.
-export const DEV_TENANT_SWITCH = process.env.NODE_ENV !== "production";
+// A hosted demo can keep the switch with NEXT_PUBLIC_SCHOOL_SWITCH=on (the
+// backend must then allow the header: TENANT_HEADER=allow).
+export const DEV_TENANT_SWITCH =
+  process.env.NODE_ENV !== "production" || process.env.NEXT_PUBLIC_SCHOOL_SWITCH === "on";
 const DEV_TENANT_KEY = "yese.devTenant";
 
 /** The school sent as X-Tenant: the one chosen on the sign-in page, else NEXT_PUBLIC_TENANT. "" means the platform. */

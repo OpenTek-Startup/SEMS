@@ -29,3 +29,16 @@ body {
   color: var(--color-ink);
   font-family: var(--font-sans);
 }
+
+/* Paper: A4 pages, white background, colours kept (badges, PROVISIONAL mark). */
+@media print {
+  @page {
+    size: A4;
+    margin: 12mm;
+  }
+  body {
+    background: #ffffff;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+}

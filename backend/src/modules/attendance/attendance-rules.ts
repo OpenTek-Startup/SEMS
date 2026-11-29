@@ -1,0 +1,99 @@
+/**
+ * Attendance rules (mockup 09), free of Nest and Prisma so they are unit-tested.
+ *
+ *  - One register per section per school day. Every student on the class
+ *    list is present unless marked absent, late or excused.
+ *  - Today's register can be taken and corrected by its teacher. A past day
+ *    needs attendance.register.edit_late; a future day is refused.
+ *  - Report cards and the student page count, over a period: absences
+ *    (absent), excused absences, and late arrivals.
+ */
+import type { Problem } from '../academic/academic-rules';
+
+export const ATTENDANCE_STATUSES = ['present', 'absent', 'late', 'excused'] as const;
+export type AttendanceStatus = (typeof ATTENDANCE_STATUSES)[number];
+
+export interface Counts {
+  present: number;
+  absent: number;
+  late: number;
+  excused: number;
+}
+
+/** null: the register of `day` may be saved; otherwise why not. Days are "YYYY-MM-DD". */
+export function checkRegisterDay(day: string, today: string, canEditPast: boolean): Problem | null {
+  if (day > today) return { code: 'FUTURE_DAY', message: 'A register cannot be taken for a day that has not come yet.' };
+  if (day < today && !canEditPast) {
+    return { code: 'PAST_REGISTER', message: 'Only the administrator can take or change the register of a past day.' };
+  }
+  return null;
+}
+
+/** Saturday or Sunday (no register expected; it can still be taken). */
+export function isWeekend(day: string): boolean {
+  const d = new Date(`${day}T00:00:00Z`).getUTCDay();
+  return d === 0 || d === 6;
+}
+
+export interface LineInput {
+  studentId: string;
+  status: AttendanceStatus;
+  note?: string | null;
+}
+
+/**
+ * The lines to save for a register: one per student of the class list,
+ * present unless given otherwise. Lines for students not on the list are
+ * refused; a student given twice is refused.
+ */
+export function registerLines(
+  roster: readonly string[],
+  given: readonly LineInput[],
+): { ok: true; lines: { studentId: string; status: AttendanceStatus; note: string | null }[] } | { ok: false; problem: Problem } {
+  const onList = new Set(roster);
+  const seen = new Set<string>();
+  for (const g of given) {
+    if (!onList.has(g.studentId)) {
+      return { ok: false, problem: { code: 'NOT_IN_SECTION', message: 'A student on the register is not in this class.', studentId: g.studentId } };
+    }
+    if (seen.has(g.studentId)) {
+      return { ok: false, problem: { code: 'DUPLICATE_STUDENT', message: 'A student appears twice on the register.', studentId: g.studentId } };
+    }
+    seen.add(g.studentId);
+  }
+  const byId = new Map(given.map((g) => [g.studentId, g]));
+  return {
+    ok: true,
+    lines: roster.map((studentId) => {
+      const g = byId.get(studentId);
+      const note = g?.note?.trim() ? g.note.trim().slice(0, 200) : null;
+      return { studentId, status: g?.status ?? 'present', note };
+    }),
+  };
+}
+
+export function countStatuses(statuses: readonly AttendanceStatus[]): Counts {
+  const counts: Counts = { present: 0, absent: 0, late: 0, excused: 0 };
+  for (const s of statuses) counts[s]++;
+  return counts;
+}
+
+/** Per student over a period: absences, excused absences, late arrivals, and the days counted. */
+export function studentTotals(
+  records: readonly { studentId: string; status: AttendanceStatus }[],
+): Map<string, Counts & { days: number }> {
+  const totals = new Map<string, Counts & { days: number }>();
+  for (const r of records) {
+    const t = totals.get(r.studentId) ?? { present: 0, absent: 0, late: 0, excused: 0, days: 0 };
+    t[r.status]++;
+    t.days++;
+    totals.set(r.studentId, t);
+  }
+  return totals;
+}
+
+/** Attendance rate in %, 1 decimal: present or late out of the days counted. */
+export function attendanceRate(c: Counts): number | null {
+  const days = c.present + c.absent + c.late + c.excused;
+  return days === 0 ? null : Math.round(((c.present + c.late) / days) * 1000) / 10;
+}

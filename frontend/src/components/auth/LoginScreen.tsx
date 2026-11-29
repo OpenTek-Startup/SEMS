@@ -41,7 +41,7 @@ function DevSchoolSwitch({ current }: { current: string }) {
   return (
     <form onSubmit={apply} className="mt-4 rounded-lg border border-dashed border-line p-3">
       <label htmlFor="dev-school" className="text-xs font-semibold uppercase tracking-wide text-muted">
-        School (development only)
+        School
       </label>
       <div className="flex items-end gap-2">
         <input

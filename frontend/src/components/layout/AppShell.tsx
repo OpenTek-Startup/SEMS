@@ -8,6 +8,7 @@ import { useGetDashboardQuery } from "@/lib/api/dashboardApi";
 import { can, PERMISSIONS } from "@/lib/auth/permissions";
 import { useActiveModules } from "@/lib/modules/useModules";
 import { useAppSelector } from "@/store/hooks";
+import GlobalSearch from "@/components/layout/GlobalSearch";
 
 type NavItem = {
   href: string;
@@ -33,6 +34,7 @@ const GROUPS: { label: string; items: NavItem[] }[] = [
     label: "Academics",
     items: [
       { href: "/academic", label: "Academic structure", permission: PERMISSIONS.academicView, module: "academic" },
+      { href: "/attendance", label: "Attendance", permission: PERMISSIONS.attendanceTake, module: "attendance" },
       { href: "/assessment", label: "Assessments & marks", permission: PERMISSIONS.academicView, module: "assessment" },
       { href: "/results", label: "Results", permission: PERMISSIONS.resultsCompute, module: "results" },
     ],
@@ -81,6 +83,7 @@ export default function AppShell({ children }: { children: ReactNode }) {
   })).filter((g) => g.items.length > 0);
 
   const schoolName = user.school?.name ?? "YESE platform";
+  const canSearch = Boolean(user.school) && activeModules.has("student") && can(user, PERMISSIONS.studentView);
   const roleNames = user.isSuperAdmin && !user.school ? "Super Admin" : user.roles.map((r) => r.name).join(", ") || "No role yet";
   const fullName = `${user.firstName} ${user.lastName}`;
   const period = dashboard.data?.year
@@ -165,7 +168,14 @@ export default function AppShell({ children }: { children: ReactNode }) {
             </svg>
           </button>
           {period && (
-            <span className="rounded-full bg-brand-tint px-3 py-1.5 text-[13px] font-semibold text-brand">{period}</span>
+            <span className="hidden rounded-full bg-brand-tint px-3 py-1.5 text-[13px] font-semibold whitespace-nowrap text-brand md:inline">
+              {period}
+            </span>
+          )}
+          {canSearch && (
+            <div className="min-w-0 flex-1">
+              <GlobalSearch />
+            </div>
           )}
           <div className="ml-auto flex items-center gap-3">
             <div className="flex h-9 w-9 items-center justify-center rounded-full bg-brand text-sm font-semibold text-white" aria-hidden="true">

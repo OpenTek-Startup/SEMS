@@ -10,6 +10,8 @@ export interface SubjectLine {
   points: number | null;
   rank: number | null;
   appreciation: string | null;
+  /** each assessment of the subject (/20), in order; missing from older published copies */
+  marks?: { name: string; mark: number | null; absent: boolean }[];
 }
 
 export interface StudentResult {
@@ -79,6 +81,21 @@ export interface AnnualResults {
   stats: { size: number; classified: number; classAverage: number | null; promoted: number; repeat: number };
 }
 
+/** One student's report card for a term (GET /results/report-cards): the published copy, or provisional. */
+export interface ReportCardData {
+  school: { name: string };
+  published: boolean;
+  publishedAt: string | null;
+  year: { id: string; name: string };
+  term: { id: string; name: string };
+  section: { id: string; label: string };
+  result: StudentResult;
+  stats: ClassStats;
+  subjectStats: { subjectId: string; code: string; name: string; classAverage: number | null; highest: number | null; lowest: number | null }[];
+  /** the term's registers, when the school uses Attendance */
+  attendance?: { absent: number; excused: number; late: number; days: number };
+}
+
 /** One student's results over a year (GET /results/student). */
 export interface StudentYearResults {
   year: { id: string; name: string };
@@ -144,6 +161,11 @@ export const resultsApi = resultsBase.injectEndpoints({
       transformResponse: (response: ApiSuccess<SectionResults>) => response.data,
       providesTags: ["Assessment", "Enrollment", "Academic", "Publication"],
     }),
+    getReportCards: build.query<ReportCardData[], { termId: string; sectionId: string }>({
+      query: ({ termId, sectionId }) => `/results/report-cards?termId=${termId}&sectionId=${sectionId}`,
+      transformResponse: (response: ApiSuccess<ReportCardData[]>) => response.data,
+      providesTags: ["Assessment", "Enrollment", "Academic", "Publication"],
+    }),
     getStudentResults: build.query<StudentYearResults, string>({
       query: (studentId) => `/results/student?studentId=${studentId}`,
       transformResponse: (response: ApiSuccess<StudentYearResults>) => response.data,
@@ -182,6 +204,7 @@ export const {
   useGetAnnualQuery,
   useGetSummaryQuery,
   useGetStudentResultsQuery,
+  useGetReportCardsQuery,
   useGetPublicationsQuery,
   usePublishResultsMutation,
   useUnpublishResultsMutation,

@@ -19,6 +19,7 @@ import { StudentModule } from './modules/students/student.module';
 import { EnrollmentModule } from './modules/enrollment/enrollment.module';
 import { ResultsModule } from './modules/results/results.module';
 import { DashboardModule } from './modules/dashboard/dashboard.module';
+import { AttendanceModule } from './modules/attendance/attendance.module';
 
 @Module({
   imports: [
@@ -50,6 +51,7 @@ import { DashboardModule } from './modules/dashboard/dashboard.module';
     TeachingModule,
     AssessmentModule,
     ResultsModule,
+    AttendanceModule,
     DashboardModule,
   ],
 })
