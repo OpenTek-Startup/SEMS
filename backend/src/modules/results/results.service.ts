@@ -11,6 +11,8 @@ import type { AuthContext } from '../../core/auth/auth.types';
 import { currentTenant, currentTenantId } from '../../core/tenancy/tenant-context';
 import { TenantPrismaService } from '../../core/tenancy/tenant-prisma.service';
 import { naturalCompare, toSectionList } from '../academic/academic-rules';
+import { ModuleRegistryService } from '../../core/modules/module-registry.service';
+import { AttendanceService } from '../attendance/attendance.service';
 import { EnrollmentService } from '../enrollment/enrollment.service';
 import type { Problem } from '../staff/staff-rules';
 import {
@@ -106,6 +108,8 @@ export class ResultsService {
     private readonly tdb: TenantPrismaService,
     private readonly enrollment: EnrollmentService,
     private readonly audit: AuditService,
+    private readonly modules: ModuleRegistryService,
+    private readonly attendance: AttendanceService,
   ) {}
 
   private get db() {
@@ -212,7 +216,7 @@ export class ResultsService {
     this.requireSchool();
     const published = provisional ? null : await this.findPublication(termId, sectionId);
     const r = published ? (published.snapshot as unknown as SectionResults) : await this.compute(termId, sectionId, provisional);
-    return toReportCards(
+    const cards = toReportCards(
       {
         school: { name: currentTenant()?.name ?? '' },
         year: r.year,
@@ -223,6 +227,24 @@ export class ResultsService {
       },
       r.results,
     );
+    return this.withAttendance(cards, termId);
+  }
+
+  /** Adds each student's absences and late arrivals over the term, when the school uses Attendance. */
+  private async withAttendance(cards: ReportCardData[], termId: string): Promise<ReportCardData[]> {
+    const tenantId = currentTenantId();
+    if (!tenantId || cards.length === 0 || !(await this.modules.activeModules(tenantId)).has('attendance')) return cards;
+    const term = await this.db.term.findFirst({ where: { id: termId }, select: { startDate: true, endDate: true } });
+    if (!term) return cards;
+    const totals = await this.attendance.totalsFor(
+      cards.map((c) => c.result.student.studentId),
+      term.startDate,
+      term.endDate,
+    );
+    return cards.map((c) => {
+      const t = totals.get(c.result.student.studentId);
+      return { ...c, attendance: { absent: t?.absent ?? 0, excused: t?.excused ?? 0, late: t?.late ?? 0, days: t?.days ?? 0 } };
+    });
   }
 
   /** Every section of the term's year with its publication state (overview for the exam officer). */

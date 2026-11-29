@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useState } from "react";
 import { apiErrorMessage } from "@/lib/api/baseApi";
 import { useGetSectionsQuery, useGetYearsQuery } from "@/lib/api/academicApi";
@@ -65,6 +66,7 @@ function downloadCsv(r: SectionResults) {
 export default function ResultsBoard() {
   const schoolName = useAppSelector((state) => state.auth.user?.school?.name ?? "");
   const canView = useCan(PERMISSIONS.resultsCompute);
+  const canReportCards = useCan(PERMISSIONS.reportCards);
   const canPublish = useCan(PERMISSIONS.resultsPublish);
   const modules = useActiveModules();
   const active = modules.codes.has("results");
@@ -123,6 +125,11 @@ export default function ResultsBoard() {
           </div>
           {((view === "term" && r) || view === "summary") && (
             <div className="flex gap-2 print:hidden">
+              {view === "term" && r && canReportCards && (
+                <Link href={`/results/report-cards/${r.term.id}/${r.section.id}`} className={`${smallButton} inline-flex items-center`}>
+                  Report cards
+                </Link>
+              )}
               {view === "term" && r && (
                 <button type="button" className={smallButton} onClick={() => downloadCsv(r)}>
                   Download CSV

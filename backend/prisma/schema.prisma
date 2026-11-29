@@ -141,6 +141,8 @@ model Tenant {
   enrollments     Enrollment[]
   marks           Mark[]
   resultPublications ResultPublication[]
+  attendanceRegisters AttendanceRegister[]
+  attendanceRecords   AttendanceRecord[]
 
   @@map("tenants")
 }
@@ -391,6 +393,7 @@ model Section {
   assessments        Assessment[]
   enrollments        Enrollment[]
   publications       ResultPublication[]
+  attendanceRegisters AttendanceRegister[]
 
   @@unique([classId, name])
   @@index([tenantId])
@@ -525,6 +528,7 @@ model Student {
   tenant      Tenant       @relation(fields: [tenantId], references: [id], onDelete: Restrict)
   enrollments Enrollment[]
   marks       Mark[]
+  attendance  AttendanceRecord[]
 
   @@unique([tenantId, matricule])
   @@index([tenantId])
@@ -662,4 +666,57 @@ model AuditLog {
   @@index([tenantId, createdAt])
   @@index([actorUserId])
   @@map("audit_logs")
+}
+
+enum AttendanceStatus {
+  present
+  absent
+  late
+  excused
+
+  @@map("attendance_status")
+}
+
+/// The register of one section for one school day (Attendance module, mockup 09).
+/// Taking it again the same day updates it; past days need attendance.register.edit_late.
+model AttendanceRegister {
+  id            String   @id @default(uuid()) @db.Uuid
+  tenantId      String   @map("tenant_id") @db.Uuid
+  sectionId     String   @map("section_id") @db.Uuid
+  academicYearId String  @map("academic_year_id") @db.Uuid
+  day           DateTime @db.Date
+  takenByUserId String   @map("taken_by_user_id") @db.Uuid
+  takenByName   String   @map("taken_by_name")
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt     DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant  Tenant             @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  section Section            @relation(fields: [sectionId], references: [id], onDelete: Restrict)
+  records AttendanceRecord[]
+
+  @@unique([sectionId, day])
+  @@index([tenantId])
+  @@index([tenantId, day])
+  @@map("attendance_registers")
+}
+
+/// One student on a register: present, absent, late or excused, with an optional note.
+model AttendanceRecord {
+  id         String           @id @default(uuid()) @db.Uuid
+  tenantId   String           @map("tenant_id") @db.Uuid
+  registerId String           @map("register_id") @db.Uuid
+  studentId  String           @map("student_id") @db.Uuid
+  status     AttendanceStatus
+  note       String?
+  createdAt  DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt  DateTime         @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant   Tenant             @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  register AttendanceRegister @relation(fields: [registerId], references: [id], onDelete: Cascade)
+  student  Student            @relation(fields: [studentId], references: [id], onDelete: Restrict)
+
+  @@unique([registerId, studentId])
+  @@index([tenantId])
+  @@index([studentId])
+  @@map("attendance_records")
 }

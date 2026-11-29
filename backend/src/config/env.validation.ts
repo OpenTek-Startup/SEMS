@@ -1,6 +1,7 @@
 import { plainToInstance } from 'class-transformer';
 import {
   IsEnum,
+  IsIn,
   IsInt,
   IsNotEmpty,
   IsOptional,
@@ -63,6 +64,21 @@ class EnvironmentVariables {
   @Min(1)
   @Max(720)
   SESSION_MAX_HOURS?: number;
+
+  // A hosted demo without one sub-domain per school: "allow" lets the
+  // X-Tenant header choose the school in production too (sign-in still
+  // checks the account belongs to that school).
+  @IsOptional()
+  @IsIn(['allow', 'deny'])
+  TENANT_HEADER?: string;
+
+  // Behind a hosting proxy: how many proxies to trust for the client
+  // address (sign-in limit, audit log). Leave out when not behind one.
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(5)
+  TRUST_PROXY?: number;
 }
 
 /**

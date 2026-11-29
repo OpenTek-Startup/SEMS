@@ -19,12 +19,18 @@ import { isValidSlug, resolveTenantSlug } from './tenant-resolution';
 @Injectable()
 export class TenantMiddleware implements NestMiddleware {
   private readonly allowHeader: boolean;
+  private readonly useHost: boolean;
 
   constructor(
     private readonly directory: TenantDirectory,
     config: ConfigService,
   ) {
-    this.allowHeader = config.get<string>('nodeEnv') !== 'production';
+    // Development, or a hosted demo that sets TENANT_HEADER=allow.
+    const production = config.get<string>('nodeEnv') === 'production';
+    const demo = config.get<boolean>('tenantHeader') === true;
+    this.allowHeader = !production || demo;
+    // A hosted demo names the school with the header only: its host name is not a school.
+    this.useHost = !(production && demo);
   }
 
   async use(req: Request, _res: Response, next: NextFunction) {
@@ -32,6 +38,7 @@ export class TenantMiddleware implements NestMiddleware {
       headerValue: req.headers['x-tenant'],
       host: req.headers.host,
       allowHeader: this.allowHeader,
+      useHost: this.useHost,
     });
 
     if (!slug) return next();

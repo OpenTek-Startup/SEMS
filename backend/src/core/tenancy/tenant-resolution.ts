@@ -33,6 +33,8 @@ export function resolveTenantSlug(params: {
   headerValue: string | string[] | undefined;
   host: string | undefined;
   allowHeader: boolean;
+  /** false on a hosted demo, whose host name (yese-api.onrender.com) is not a school */
+  useHost?: boolean;
 }): string | undefined {
   if (params.allowHeader && params.headerValue !== undefined) {
     const raw = Array.isArray(params.headerValue)
@@ -41,5 +43,5 @@ export function resolveTenantSlug(params: {
     const slug = raw?.trim().toLowerCase();
     if (slug) return slug; // validated by the caller (unknown -> 404)
   }
-  return slugFromHost(params.host);
+  return params.useHost === false ? undefined : slugFromHost(params.host);
 }

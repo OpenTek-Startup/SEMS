@@ -26,6 +26,10 @@ export const PERMISSIONS = {
   marksOverride: "assessment.marks.override",
   resultsCompute: "results.compute",
   resultsPublish: "results.publish",
+  reportCards: "results.reportcard.generate",
+  attendanceTake: "attendance.register.take",
+  attendanceEditLate: "attendance.register.edit_late",
+  attendanceView: "attendance.report.view",
 } as const;
 
 /** True when the user holds every listed permission. */

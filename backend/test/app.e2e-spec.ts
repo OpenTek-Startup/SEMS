@@ -2268,6 +2268,102 @@ describe('YESE API (e2e)', () => {
         );
       });
 
+      it("attendance: the teacher takes today's register; past days only by the administrator; absences add up", async () => {
+        fakeDb.modules.push({ code: 'attendance', name: 'Attendance', category: 'business', dependsOn: ['enrollment'] });
+        fakeDb.activate(NORTHFIELD.id, ['staff', 'enrollment', 'assessment', 'results', 'attendance']);
+        app.get(ModuleRegistryService).invalidateAll();
+        for (const role of fakeDb.roles) {
+          if (role.archetype === 'admin') {
+            role.permissions = [...role.permissions, 'attendance.register.take', 'attendance.register.edit_late', 'attendance.report.view'];
+          }
+          if (role.id === ROLE_TEACHER) role.permissions = [...role.permissions, 'attendance.register.take', 'attendance.report.view'];
+        }
+        // A school year around today, so "today" is inside it whatever the date of the run.
+        const day = (offset: number) => new Date(Date.now() + offset * 86_400_000).toISOString().slice(0, 10);
+        const a = api(await as('admin@northfield.school'));
+        await a.post('/academic/years', { name: 'This year', startDate: day(-120), endDate: day(120) }).expect(201);
+        const math = (await a.post('/academic/subjects', { code: 'MATH', name: 'Mathematics' }).expect(201)).body.data;
+        const form1 = (await a.post('/academic/classes', { name: 'Form 1', level: 1 }).expect(201)).body.data;
+        await a.post(`/academic/classes/${form1.id}/sections`, { name: 'A' }).expect(201);
+        const [f1a, f1b] = (await a.post(`/academic/classes/${form1.id}/sections`, { name: 'B' }).expect(201)).body.data.sections;
+        await a.put(`/academic/classes/${form1.id}/subjects`, { subjects: [{ subjectId: math.id, coefficient: 4 }] }).expect(200);
+        const brenda = (await a.post('/staff', { firstName: 'Brenda', lastName: 'Ngwa', position: 'Mathematics teacher' }).expect(201)).body.data;
+        const userId = fakeDb.users.find((u) => u.email === 'teacher@northfield.school')!.id;
+        await a.put(`/staff/${brenda.id}/account`, { userId }).expect(200);
+        await a.put('/teaching/assignments', { sectionId: f1a.id, subjectId: math.id, staffMemberId: brenda.id }).expect(200);
+        const student = async (firstName: string, lastName: string) =>
+          (await a.post('/students', { firstName, lastName, gender: 'female' }).expect(201)).body.data;
+        const ada = await student('Ada', 'Abena');
+        const bih = await student('Clarisse', 'Bih');
+        const che = await student('Daniel', 'Che');
+        const eto = await student('Samuel', 'Eto');
+        await a.post('/enrollment', { sectionId: f1a.id, studentIds: [ada.id, bih.id, che.id], enrolledOn: day(-100) }).expect(201);
+        await a.post('/enrollment', { sectionId: f1b.id, studentIds: [eto.id], enrolledOn: day(-100) }).expect(201);
+        const teacher = api(await as('teacher@northfield.school'));
+
+        // Not taken yet: everyone is shown present, and the teacher may take it.
+        const fresh = (await teacher.get(`/attendance/register?sectionId=${f1a.id}`).expect(200)).body.data;
+        expect(fresh).toMatchObject({ section: { label: 'Form 1 A' }, day: day(0), taken: null, editable: true, counts: { present: 3, absent: 0 } });
+        expect(fresh.lines.map((l: any) => [l.fullName, l.status])).toEqual([
+          ['Abena Ada', 'present'],
+          ['Bih Clarisse', 'present'],
+          ['Che Daniel', 'present'],
+        ]);
+
+        // Only the students who are not present are sent.
+        const taken = (
+          await teacher
+            .put('/attendance/register', { sectionId: f1a.id, lines: [{ studentId: bih.id, status: 'absent', note: 'sick' }, { studentId: che.id, status: 'late' }] })
+            .expect(200)
+        ).body.data;
+        // The register keeps the name of the signed-in account that took it.
+        const account = fakeDb.users.find((u) => u.id === userId)!;
+        expect(taken.taken.by).toBe(`${account.firstName} ${account.lastName}`);
+        expect(taken.counts).toEqual({ present: 1, absent: 1, late: 1, excused: 0 });
+        expect(taken.lines.find((l: any) => l.studentId === bih.id)).toMatchObject({ status: 'absent', note: 'sick' });
+        expect(fakeDb.audit.some((e) => e.action === 'attendance.register.taken' && e.detail.absent === 1)).toBe(true);
+
+        // Taken again the same day: corrected, not duplicated.
+        await teacher.put('/attendance/register', { sectionId: f1a.id, lines: [{ studentId: bih.id, status: 'excused' }] }).expect(200);
+        expect(fakeDb.attendanceRegisters.rows).toHaveLength(1);
+        expect(fakeDb.attendanceRecords.rows.filter((r) => r.status === 'excused')).toHaveLength(1);
+        expect(fakeDb.audit.some((e) => e.action === 'attendance.register.corrected')).toBe(true);
+
+        // The teacher cannot touch yesterday, nor another class, nor tomorrow.
+        const past = await teacher.put('/attendance/register', { sectionId: f1a.id, day: day(-1), lines: [] }).expect(403);
+        expect(past.body.error.code).toBe('PAST_REGISTER');
+        const other = await teacher.get(`/attendance/register?sectionId=${f1b.id}`).expect(403);
+        expect(other.body.error.code).toBe('NOT_YOUR_CLASS');
+        expect((await a.put('/attendance/register', { sectionId: f1a.id, day: day(1), lines: [] }).expect(400)).body.error.code).toBe('FUTURE_DAY');
+        const stranger = await teacher.put('/attendance/register', { sectionId: f1a.id, lines: [{ studentId: eto.id, status: 'absent' }] }).expect(400);
+        expect(stranger.body.error.code).toBe('NOT_IN_SECTION');
+
+        // The administrator corrects a past day.
+        await a.put('/attendance/register', { sectionId: f1a.id, day: day(-1), lines: [{ studentId: bih.id, status: 'absent' }] }).expect(200);
+
+        // The day: the teacher sees her class, the administrator every class.
+        const mine = (await teacher.get('/attendance/day').expect(200)).body.data;
+        expect(mine.sections.map((x: any) => [x.label, x.size, x.taken !== null])).toEqual([['Form 1 A', 3, true]]);
+        const all = (await a.get('/attendance/day').expect(200)).body.data;
+        expect(all.sections.map((x: any) => [x.label, x.taken !== null])).toEqual([
+          ['Form 1 A', true],
+          ['Form 1 B', false],
+        ]);
+        // Today's register as last saved: only Bih (excused) was sent, so Ada and Che are present.
+        expect(all.totals).toEqual({ present: 2, absent: 0, late: 0, excused: 1 });
+
+        // Bih over the two days: one absence, one excused.
+        const bihDays = (await a.get(`/attendance/student?studentId=${bih.id}`).expect(200)).body.data;
+        expect(bihDays.totals).toEqual({ present: 0, absent: 1, late: 0, excused: 1, days: 2 });
+        expect(bihDays.rate).toBe(0);
+        expect(bihDays.days.map((d: any) => [d.day, d.status])).toEqual([
+          [day(0), 'excused'],
+          [day(-1), 'absent'],
+        ]);
+        const fromToday = (await a.get(`/attendance/student?studentId=${bih.id}&from=${day(0)}`).expect(200)).body.data;
+        expect(fromToday.totals.days).toBe(1);
+      });
+
       it('the teacher fills the mark sheet of their class, then submits it complete', async () => {
         const s = await school();
         const teacher = api(await as('teacher@northfield.school'));

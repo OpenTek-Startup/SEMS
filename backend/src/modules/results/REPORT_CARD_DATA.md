@@ -45,6 +45,12 @@ student's `fullName` and `matricule`.
 
 One row per entry of `result.subjects`: subject, coefficient, average,
 points, rank, appreciation, teacher. Show an empty cell when a value is `null`.
+`marks` lists each assessment of the subject (`name`, `mark` out of 20, `absent`)
+for the Seq 1 / Seq 2 columns; copies published before it was added have no
+`marks`, so treat it as optional.
+
+The page is built: `/results/report-cards/<termId>/<sectionId>` in the frontend
+(`components/reportcards/ReportCards.tsx`), one A4 page per student.
 
 Footer: `totalCoefficient`, `totalPoints`, `average`, "rank `rank` of
 `stats.classified`", `appreciation`, then from `stats`: class average,

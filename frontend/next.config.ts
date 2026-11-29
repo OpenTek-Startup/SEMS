@@ -8,8 +8,18 @@ const SECURITY_HEADERS = [
   { key: "Permissions-Policy", value: "camera=(), microphone=(), geolocation=()" },
 ];
 
+/**
+ * Hosted: the pages and the API share one address. Requests to /api/... are
+ * forwarded to the backend (BACKEND_URL), so the sign-in cookie belongs to
+ * this site and browsers keep it. Locally (no BACKEND_URL) nothing changes.
+ */
+const BACKEND_URL = process.env.BACKEND_URL?.replace(/\/$/, "");
+
 const nextConfig: NextConfig = {
   poweredByHeader: false,
+  async rewrites() {
+    return BACKEND_URL ? [{ source: "/api/:path*", destination: `${BACKEND_URL}/api/:path*` }] : [];
+  },
   async headers() {
     return [{ source: "/:path*", headers: SECURITY_HEADERS }];
   },
