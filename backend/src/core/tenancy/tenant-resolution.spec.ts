@@ -24,6 +24,12 @@ describe('tenant resolution', () => {
     expect(resolveTenantSlug({ headerValue: 'sunrise', host: 'localhost', allowHeader: false })).toBeUndefined();
   });
 
+  it('a hosted demo names the school with the header only, never with its own host name', () => {
+    const demo = { allowHeader: true, useHost: false };
+    expect(resolveTenantSlug({ headerValue: 'sunrise', host: 'yese-api.onrender.com', ...demo })).toBe('sunrise');
+    expect(resolveTenantSlug({ headerValue: undefined, host: 'yese-api.onrender.com', ...demo })).toBeUndefined();
+  });
+
   it('validates slugs', () => {
     expect(isValidSlug('northfield')).toBe(true);
     expect(isValidSlug('my-school-2')).toBe(true);

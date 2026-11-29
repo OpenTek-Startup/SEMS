@@ -1,0 +1,52 @@
+import { attendanceRate, checkRegisterDay, countStatuses, isWeekend, registerLines, studentTotals } from './attendance-rules';
+
+describe('attendance rules', () => {
+  it("today's register is open to its teacher; a past day needs edit_late; a future day never", () => {
+    expect(checkRegisterDay('2026-11-27', '2026-11-27', false)).toBeNull();
+    expect(checkRegisterDay('2026-11-26', '2026-11-27', false)?.code).toBe('PAST_REGISTER');
+    expect(checkRegisterDay('2026-11-26', '2026-11-27', true)).toBeNull();
+    expect(checkRegisterDay('2026-11-28', '2026-11-27', true)?.code).toBe('FUTURE_DAY');
+    expect(isWeekend('2026-11-28')).toBe(true);
+    expect(isWeekend('2026-11-27')).toBe(false);
+  });
+
+  it('every student on the class list gets a line, present unless marked otherwise', () => {
+    const r = registerLines(['ada', 'bih', 'che'], [
+      { studentId: 'bih', status: 'absent', note: '  sick  ' },
+      { studentId: 'che', status: 'late' },
+    ]);
+    expect(r).toEqual({
+      ok: true,
+      lines: [
+        { studentId: 'ada', status: 'present', note: null },
+        { studentId: 'bih', status: 'absent', note: 'sick' },
+        { studentId: 'che', status: 'late', note: null },
+      ],
+    });
+  });
+
+  it('refuses a student who is not in the class, or given twice', () => {
+    expect(registerLines(['ada'], [{ studentId: 'zed', status: 'absent' }])).toMatchObject({ ok: false, problem: { code: 'NOT_IN_SECTION', studentId: 'zed' } });
+    expect(
+      registerLines(['ada'], [
+        { studentId: 'ada', status: 'absent' },
+        { studentId: 'ada', status: 'late' },
+      ]),
+    ).toMatchObject({ ok: false, problem: { code: 'DUPLICATE_STUDENT' } });
+  });
+
+  it('counts statuses, per student totals and the attendance rate', () => {
+    expect(countStatuses(['present', 'absent', 'late', 'present', 'excused'])).toEqual({ present: 2, absent: 1, late: 1, excused: 1 });
+    const t = studentTotals([
+      { studentId: 'ada', status: 'present' },
+      { studentId: 'ada', status: 'absent' },
+      { studentId: 'ada', status: 'late' },
+      { studentId: 'bih', status: 'excused' },
+    ]);
+    expect(t.get('ada')).toEqual({ present: 1, absent: 1, late: 1, excused: 0, days: 3 });
+    expect(t.get('bih')).toEqual({ present: 0, absent: 0, late: 0, excused: 1, days: 1 });
+    // present or late: 2 of 3 days.
+    expect(attendanceRate(t.get('ada')!)).toBe(66.7);
+    expect(attendanceRate({ present: 0, absent: 0, late: 0, excused: 0 })).toBeNull();
+  });
+});

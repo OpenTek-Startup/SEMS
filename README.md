@@ -77,6 +77,25 @@ The demo seed sets up two configurations:
   structure are active, with its own classes, subjects, staff and students.
   Enrollment, Assessment and Results stay off, so their pages are hidden.
 
+## Hosted demo
+
+The demo runs on free plans: backend on **Render** (`render.yaml`), frontend
+on **Vercel**, database on a separate **Neon branch** (`demo`).
+
+- Render: New → Blueprint → this repository. Then set `DATABASE_URL`,
+  `DIRECT_URL` (the Neon `demo` branch) and `FRONTEND_URL` (the Vercel address).
+  Each deploy runs `pnpm db:deploy` (pending migrations), then starts the API.
+- Vercel: import the repository with **Root Directory `frontend`** and these
+  variables: `NEXT_PUBLIC_API_URL=/api`, `BACKEND_URL=https://<render-name>.onrender.com`,
+  `NEXT_PUBLIC_TENANT=northfield`, `NEXT_PUBLIC_SCHOOL_SWITCH=on`.
+  `/api` is forwarded to the backend, so the sign-in cookie stays on one site.
+- Demo data: from your computer, with `DATABASE_URL` and `DIRECT_URL` of the
+  `demo` branch and `SEED_DEFAULT_PASSWORD` set, run `pnpm db:deploy` then
+  `pnpm db:seed` in `backend`.
+- `TENANT_HEADER=allow` lets the school box of the sign-in page choose the
+  school (no sub-domain per school on the demo). The free Render plan sleeps
+  after 15 minutes: the first page after a pause takes about a minute.
+
 ## Useful commands
 
 | Where | Command | Does |

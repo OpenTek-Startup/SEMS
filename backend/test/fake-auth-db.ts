@@ -69,10 +69,13 @@ export class FakeTable {
   constructor(
     private readonly withId = true,
     private readonly defaults: Row = {},
+    /** stamped: fill createdAt / updatedAt like @default(now()) and @updatedAt */
+    private readonly stamped = false,
   ) {}
 
   private fresh(data: Row): Row {
-    return this.withId ? { id: randomUUID(), ...this.defaults, ...data } : { ...this.defaults, ...data };
+    const stamps = this.stamped ? { createdAt: new Date(), updatedAt: new Date() } : {};
+    return this.withId ? { id: randomUUID(), ...this.defaults, ...stamps, ...data } : { ...this.defaults, ...stamps, ...data };
   }
 
   private find(where: Row = {}): Row {
@@ -100,7 +103,7 @@ export class FakeTable {
     },
     update: async ({ where, data }: Row) => {
       const row = this.find(where);
-      Object.assign(row, data);
+      Object.assign(row, data, this.stamped ? { updatedAt: new Date() } : {});
       return { ...row };
     },
     updateMany: async ({ where, data }: Row) => {
@@ -170,6 +173,9 @@ export class FakeAuthDb {
   readonly marks = new FakeTable(true, { score: null, absent: false });
   /** Results (Phase 3) */
   readonly resultPublications = new FakeTable(true, { version: 1 });
+  /** Attendance (Phase 3) */
+  readonly attendanceRegisters = new FakeTable(true, {}, true);
+  readonly attendanceRecords = new FakeTable(true, { note: null }, true);
 
   reset() {
     this.tenants = [];
@@ -195,6 +201,8 @@ export class FakeAuthDb {
       this.enrollments,
       this.marks,
       this.resultPublications,
+      this.attendanceRegisters,
+      this.attendanceRecords,
     ];
     for (const t of tables) {
       t.rows = [];
@@ -446,6 +454,8 @@ export class FakeAuthDb {
       enrollment: this.enrollments.ops,
       mark: this.marks.ops,
       resultPublication: this.resultPublications.ops,
+      attendanceRegister: this.attendanceRegisters.ops,
+      attendanceRecord: this.attendanceRecords.ops,
     };
     const client: Row = {};
     for (const [key, ops] of Object.entries(models)) {

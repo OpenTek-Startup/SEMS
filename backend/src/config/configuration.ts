@@ -4,6 +4,10 @@ export default () => ({
   port: parseInt(process.env.PORT ?? '3001', 10),
   nodeEnv: process.env.NODE_ENV ?? 'development',
   frontendUrl: process.env.FRONTEND_URL ?? 'http://localhost:3000',
+  // Hosted demo: let the X-Tenant header choose the school in production too.
+  tenantHeader: process.env.TENANT_HEADER === 'allow',
+  // Number of proxies in front of the app (0: none).
+  trustProxy: parseInt(process.env.TRUST_PROXY ?? '0', 10),
   database: {
     url: process.env.DATABASE_URL,
   },

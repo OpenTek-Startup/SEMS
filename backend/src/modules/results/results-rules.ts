@@ -79,6 +79,14 @@ export interface TermInput {
 
 // ----------------------------------------------------------- output
 
+/** One assessment of a subject for a student, brought to /20 (the Seq 1, Seq 2 columns of the report card). */
+export interface SubjectMark {
+  name: string;
+  /** /20, 2 decimals; null = absent or no mark */
+  mark: number | null;
+  absent: boolean;
+}
+
 export interface SubjectLine {
   subjectId: string;
   code: string;
@@ -92,6 +100,8 @@ export interface SubjectLine {
   /** rank in the section for this subject */
   rank: number | null;
   appreciation: string | null;
+  /** each assessment of the subject, in name order (absent from copies published before this was added) */
+  marks?: SubjectMark[];
 }
 
 export interface StudentResult {
@@ -205,6 +215,14 @@ export function computeTerm(input: TermInput): TermResults {
   const markOf = new Map(input.marks.map((m) => [`${m.assessmentId}|${m.studentId}`, m]));
   const bySubject = new Map<string, ResultAssessment[]>();
   for (const a of input.assessments) bySubject.set(a.subjectId, [...(bySubject.get(a.subjectId) ?? []), a]);
+  // Sequence 1 before Sequence 2 before Sequence 10.
+  for (const list of bySubject.values()) list.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+  const marksOf = (subjectId: string, studentId: string): SubjectMark[] =>
+    (bySubject.get(subjectId) ?? []).map((a) => {
+      const m = markOf.get(`${a.id}|${studentId}`);
+      const scored = m !== undefined && !m.absent && m.score !== null;
+      return { name: a.name, mark: scored ? round2((m.score! / a.maxScore) * 20) : null, absent: m?.absent ?? false };
+    });
 
   // Raw (unrounded) subject averages per student.
   const raw = input.students.map((student) => ({
@@ -243,6 +261,7 @@ export function computeTerm(input: TermInput): TermResults {
         points: l.average === null ? null : round2(l.average * l.subject.coefficient),
         rank: subjectRanks.get(l.subject.subjectId)!.get(r.student.studentId) ?? null,
         appreciation: appreciation(r2(l.average)),
+        marks: marksOf(l.subject.subjectId, r.student.studentId),
       })),
       totalCoefficient: general.totalCoefficient,
       totalPoints: round2(general.totalPoints),
@@ -317,6 +336,8 @@ export interface ReportCardData {
   /** the section as a whole, for "class average", "highest", "rank x of y" */
   stats: ClassStats;
   subjectStats: SubjectStats[];
+  /** the term's registers, when the school uses the Attendance module */
+  attendance?: { absent: number; excused: number; late: number; days: number };
 }
 
 export function toReportCards(
@@ -576,5 +597,42 @@ export function termSummary(classes: readonly SummaryClassInput[]): TermSummary 
       passRate: percent(passed, allAverages.length),
       average: mean2(allAverages),
     },
+  };
+}
+
+// ---------------------------------------------- one student's year (student page)
+
+export interface StudentTerm {
+  termId: string;
+  name: string;
+  published: boolean;
+  /** the student's subject lines, average, rank and appreciation; null when not on the class list that term */
+  result: StudentResult | null;
+  /** students with an average in the class that term (the "out of" of the rank) */
+  classified: number;
+  classAverage: number | null;
+}
+
+export interface StudentYear {
+  terms: StudentTerm[];
+  /** the year average, rank and decision in the class; null when the student is not on its list */
+  annual: AnnualLine | null;
+  classified: number;
+}
+
+/** One student's results over the year, taken from the class results of each term. */
+export function studentYear(terms: readonly TermOfYear[], studentId: string): StudentYear {
+  const year = computeAnnual(terms);
+  return {
+    terms: terms.map((t) => ({
+      termId: t.termId,
+      name: t.name,
+      published: t.published,
+      result: t.results.students.find((s) => s.student.studentId === studentId) ?? null,
+      classified: t.results.stats.classified,
+      classAverage: t.results.stats.classAverage,
+    })),
+    annual: year.students.find((l) => l.student.studentId === studentId) ?? null,
+    classified: year.stats.classified,
   };
 }
