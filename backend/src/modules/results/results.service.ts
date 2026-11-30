@@ -512,7 +512,7 @@ export class ResultsService {
     await this.db.tenant.update({
       where: { id: tenant.id },
       // An empty override means the tier's default (a type-only Prisma import keeps the e2e tests free of the client runtime).
-      data: { grading: (reset ? {} : checked.value) as Prisma.InputJsonValue },
+      data: { grading: (reset ? {} : checked.value) as unknown as Prisma.InputJsonValue },
     });
     const after = await this.profile();
     await this.audit.record({
