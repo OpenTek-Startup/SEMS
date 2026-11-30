@@ -64,3 +64,15 @@ export class StudentAttendanceQueryDto {
   @Matches(DAY, DAY_MESSAGE)
   to?: string;
 }
+
+export class AlertsQueryDto {
+  /** Leave out for the start of the current term (or 30 days ago). */
+  @IsOptional()
+  @Matches(DAY, DAY_MESSAGE)
+  from?: string;
+
+  /** Leave out for today. */
+  @IsOptional()
+  @Matches(DAY, DAY_MESSAGE)
+  to?: string;
+}

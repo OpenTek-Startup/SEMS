@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { apiErrorMessage } from "@/lib/api/baseApi";
 import {
@@ -12,8 +13,11 @@ import {
   type Student,
   type StudentStatus,
 } from "@/lib/api/studentsApi";
-import { useGetStudentResultsQuery } from "@/lib/api/resultsApi";
+import { useGetGradingQuery, useGetStudentResultsQuery } from "@/lib/api/resultsApi";
+import { formatGpa, SECONDARY_GRADING, useTier } from "@/lib/tiers";
+import GuardianAccounts from "@/components/students/GuardianAccounts";
 import StudentImport from "@/components/students/StudentImport";
+import { francs, useGetStatementQuery } from "@/lib/api/financeApi";
 import { useGetStudentAttendanceQuery } from "@/lib/api/attendanceApi";
 import { PERMISSIONS, useCan } from "@/lib/auth/permissions";
 import { useActiveModules } from "@/lib/modules/useModules";
@@ -60,6 +64,7 @@ export default function StudentDirectory() {
   const [panel, setPanel] = useState<Panel>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [setStudentStatus] = useSetStudentStatusMutation();
+  const { words } = useTier();
 
   if (modules.isLoading) {
     return (
@@ -108,9 +113,10 @@ export default function StudentDirectory() {
         <div className="flex flex-wrap items-end justify-between gap-4">
           <div>
             <p className="text-sm text-muted">People</p>
-            <h1 className="mt-1 text-[28px] leading-tight font-semibold">Students &amp; guardians</h1>
+            <h1 className="mt-1 text-[28px] leading-tight font-semibold">{words.learners} &amp; guardians</h1>
             <p className="mt-1 text-sm text-muted">
-              Students of {me?.school?.name ?? "this school"}. Put them in classes on the Classes page.
+              {words.learners} of {me?.school?.name ?? "this school"}. Put them in {words.groups.toLowerCase()} on the Classes
+              page.
             </p>
           </div>
           {canEdit && panel?.kind !== "create" && panel?.kind !== "import" && (
@@ -199,7 +205,7 @@ export default function StudentDirectory() {
                   <th className="px-4 py-3 font-semibold">Matricule</th>
                   <th className="px-4 py-3 font-semibold">Name</th>
                   <th className="px-4 py-3 font-semibold">Born</th>
-                  <th className="px-4 py-3 font-semibold">Class</th>
+                  <th className="px-4 py-3 font-semibold">{words.group}</th>
                   <th className="px-4 py-3 font-semibold">Guardian</th>
                   <th className="px-4 py-3 font-semibold">
                     <span className="sr-only">Actions</span>
@@ -270,6 +276,7 @@ export default function StudentDirectory() {
 export function StudentCard({ id, onClose }: { id: string; onClose: () => void }) {
   const student = useGetStudentQuery(id);
   const s = student.data;
+  const { words } = useTier();
   return (
     <section aria-label="Student" className="mt-6 grid gap-5 lg:grid-cols-[300px_minmax(0,1fr)]">
       <div className="rounded-xl border border-line bg-white p-5">
@@ -301,7 +308,7 @@ export function StudentCard({ id, onClose }: { id: string; onClose: () => void }
         {s && (
           <dl className="mt-4 space-y-3 text-sm">
             <RecordLine label="Matricule" value={<span className="font-mono">{s.matricule}</span>} />
-            <RecordLine label="Class this year" value={s.current?.label ?? "No class"} />
+            <RecordLine label={`${words.group} this year`} value={s.current?.label ?? `No ${words.group.toLowerCase()}`} />
             <RecordLine
               label="Born"
               value={`${formatDay(s.dateOfBirth)}${s.placeOfBirth ? `, ${s.placeOfBirth}` : ""}`}
@@ -318,6 +325,7 @@ export function StudentCard({ id, onClose }: { id: string; onClose: () => void }
               }
             />
             <AttendanceLine studentId={s.id} />
+            <FeesLine studentId={s.id} />
             <div>
               <dt className="text-[13px] text-muted">Classes</dt>
               <dd className="mt-0.5">
@@ -342,7 +350,10 @@ export function StudentCard({ id, onClose }: { id: string; onClose: () => void }
           </dl>
         )}
       </div>
-      <div className="min-w-0">{s && <StudentResults studentId={s.id} />}</div>
+      <div className="min-w-0 space-y-4">
+        {s && <StudentResults studentId={s.id} />}
+        {s && <GuardianAccounts studentId={s.id} defaults={{ name: s.guardian?.name ?? null, relationship: s.guardian?.relationship ?? null }} />}
+      </div>
     </section>
   );
 }
@@ -374,6 +385,38 @@ function AttendanceLine({ studentId }: { studentId: string }) {
   );
 }
 
+/** The student's school fees for the year, when Finance is on and the user may see it. */
+function FeesLine({ studentId }: { studentId: string }) {
+  const canSee = useCan(PERMISSIONS.financeView);
+  const modules = useActiveModules();
+  const on = canSee && modules.codes.has("finance");
+  const data = useGetStatementQuery(studentId, { skip: !on }).data;
+  if (!on || !data) return null;
+  return (
+    <RecordLine
+      label="School fees"
+      value={
+        data.due === 0 ? (
+          <span className="text-muted">Nothing due this year</span>
+        ) : (
+          <span>
+            <strong className={data.overdue > 0 ? "text-err" : data.balance === 0 ? "text-ok" : ""}>
+              {data.balance === 0 ? "Paid up" : `${francs(data.balance)} owed`}
+            </strong>
+            <span className="block text-xs text-muted">
+              {francs(data.paid)} paid of {francs(data.due)}
+              {data.overdue > 0 && ` · ${francs(data.overdue)} overdue`} ·{" "}
+              <Link href="/finance" className="text-brand hover:underline">
+                Fees &amp; payments
+              </Link>
+            </span>
+          </span>
+        )
+      }
+    />
+  );
+}
+
 function RecordLine({ label, value }: { label: string; value: ReactNode }) {
   return (
     <div>
@@ -394,9 +437,14 @@ function StudentResults({ studentId }: { studentId: string }) {
   const modules = useActiveModules();
   const on = canSee && modules.codes.has("results");
   const results = useGetStudentResultsQuery(studentId, { skip: !on });
+  const grading = useGetGradingQuery(undefined, { skip: !on });
+  const { tier, words } = useTier();
   if (!on) return null;
+  const g = grading.data ?? SECONDARY_GRADING;
   const r = results.data;
   const decision = r?.annual?.decision;
+  const promoted = tier === "university" ? "Progresses" : "Promoted";
+  const repeat = tier === "university" ? "Repeats the level" : "Repeats the class";
   return (
     <div className="rounded-xl border border-line bg-white p-5">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -405,7 +453,7 @@ function StudentResults({ studentId }: { studentId: string }) {
         </h3>
         {decision && (
           <span className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${decision === "promoted" ? "bg-ok-bg text-ok" : "bg-err-bg text-err"}`}>
-            {decision === "promoted" ? "Promoted" : "Repeats the class"}
+            {decision === "promoted" ? promoted : repeat}
           </span>
         )}
       </div>
@@ -415,18 +463,24 @@ function StudentResults({ studentId }: { studentId: string }) {
           {apiErrorMessage(results.error)}
         </p>
       )}
-      {r && !r.section && <p className="mt-1 text-sm text-muted">Not in a class this year.</p>}
-      {r && r.section && r.terms.length === 0 && <p className="mt-1 text-sm text-muted">No term with final marks yet.</p>}
+      {r && !r.section && (
+        <p className="mt-1 text-sm text-muted">Not in a {words.group.toLowerCase()} this year.</p>
+      )}
+      {r && r.section && r.terms.length === 0 && (
+        <p className="mt-1 text-sm text-muted">No {words.period.toLowerCase()} with final marks yet.</p>
+      )}
       {r && r.terms.length > 0 && (
         <>
           <div className="mt-2 overflow-x-auto rounded-lg border border-line">
             <table className="w-full text-left text-sm">
               <thead className="border-b border-line bg-ground text-xs uppercase tracking-wider text-muted">
                 <tr>
-                  <th className="px-3 py-2 font-semibold">Term</th>
-                  <th className="px-3 py-2 text-right font-semibold">Average</th>
-                  <th className="px-3 py-2 text-right font-semibold">Rank</th>
-                  <th className="px-3 py-2 text-right font-semibold">Class average</th>
+                  <th className="px-3 py-2 font-semibold">{words.period}</th>
+                  <th className="px-3 py-2 text-right font-semibold">Average /{g.scale}</th>
+                  {g.gpa && <th className="px-3 py-2 text-right font-semibold">GPA</th>}
+                  {g.gpa && <th className="px-3 py-2 text-right font-semibold">Credits</th>}
+                  {g.ranking && <th className="px-3 py-2 text-right font-semibold">Rank</th>}
+                  <th className="px-3 py-2 text-right font-semibold">{g.tier === "university" ? "Group average" : "Class average"}</th>
                   <th className="px-3 py-2 font-semibold">Appreciation</th>
                   <th className="px-3 py-2 font-semibold">Status</th>
                 </tr>
@@ -438,9 +492,15 @@ function StudentResults({ studentId }: { studentId: string }) {
                     <td className={`px-3 py-1.5 text-right font-mono ${t.result && !t.result.passed && t.result.average !== null ? "text-err" : ""}`}>
                       {avg(t.result?.average)}
                     </td>
-                    <td className="px-3 py-1.5 text-right font-mono">
-                      {t.result?.rank ? `${t.result.rank} / ${t.classified}` : "—"}
-                    </td>
+                    {g.gpa && <td className="px-3 py-1.5 text-right font-mono font-semibold">{formatGpa(t.result?.gpa)}</td>}
+                    {g.gpa && (
+                      <td className="px-3 py-1.5 text-right font-mono text-xs">
+                        {t.result?.credits ? `${t.result.credits.earned}/${t.result.credits.attempted}` : "—"}
+                      </td>
+                    )}
+                    {g.ranking && (
+                      <td className="px-3 py-1.5 text-right font-mono">{t.result?.rank ? `${t.result.rank} / ${t.classified}` : "—"}</td>
+                    )}
                     <td className="px-3 py-1.5 text-right font-mono">{avg(t.classAverage)}</td>
                     <td className="px-3 py-1.5 text-xs">{t.result?.appreciation ?? "Not classified"}</td>
                     <td className="px-3 py-1.5 text-xs text-muted">{t.published ? "Published" : "Not published yet"}</td>
@@ -454,11 +514,15 @@ function StudentResults({ studentId }: { studentId: string }) {
                     <td className={`px-3 py-2 text-right font-mono font-semibold ${r.annual.decision === "repeat" ? "text-err" : ""}`}>
                       {avg(r.annual.average)}
                     </td>
-                    <td className="px-3 py-2 text-right font-mono">{r.annual.rank ? `${r.annual.rank} / ${r.classified}` : "—"}</td>
+                    {g.gpa && <td className="px-3 py-2 text-right font-mono font-semibold">{formatGpa(r.annual.gpa)}</td>}
+                    {g.gpa && <td className="px-3 py-2 text-right font-mono text-xs">{r.annual.creditsEarned ?? "—"}</td>}
+                    {g.ranking && (
+                      <td className="px-3 py-2 text-right font-mono">{r.annual.rank ? `${r.annual.rank} / ${r.classified}` : "—"}</td>
+                    )}
                     <td />
                     <td className="px-3 py-2 text-xs">{r.annual.appreciation ?? "Not classified"}</td>
                     <td className="px-3 py-2 text-xs font-semibold">
-                      {r.annual.decision === "promoted" ? "Promoted" : r.annual.decision === "repeat" ? "Repeats the class" : ""}
+                      {r.annual.decision === "promoted" ? promoted : r.annual.decision === "repeat" ? repeat : ""}
                     </td>
                   </tr>
                 </tfoot>
@@ -468,15 +532,23 @@ function StudentResults({ studentId }: { studentId: string }) {
           {r.terms.map((t) =>
             t.result ? (
               <details key={t.termId} className="mt-2 text-sm">
-                <summary className="cursor-pointer text-muted">Subjects, {t.name}</summary>
+                <summary className="cursor-pointer text-muted">
+                  {words.subjects}, {t.name}
+                </summary>
                 <ul className="mt-1 grid gap-x-6 gap-y-0.5 sm:grid-cols-2">
                   {t.result.subjects.map((l) => (
                     <li key={l.subjectId} className="flex justify-between gap-3">
                       <span>
-                        {l.name} <span className="text-xs text-muted">×{l.coefficient}</span>
+                        {l.name}{" "}
+                        {g.weighting !== "equal" && (
+                          <span className="text-xs text-muted">
+                            {g.weighting === "credits" ? `${l.coefficient} cr` : `×${l.coefficient}`}
+                          </span>
+                        )}
                       </span>
-                      <span className={`font-mono ${l.average !== null && l.average < 10 ? "text-err" : ""}`}>
+                      <span className={`font-mono ${l.average !== null && l.average < g.passMark ? "text-err" : ""}`}>
                         {avg(l.average)}
+                        {g.gpa && l.letter ? <span className="ml-2 text-xs font-semibold">{l.letter}</span> : null}
                         {l.rank ? <span className="ml-2 text-xs text-muted">rank {l.rank}</span> : null}
                       </span>
                     </li>
@@ -486,8 +558,9 @@ function StudentResults({ studentId }: { studentId: string }) {
             ) : null,
           )}
           <p className="mt-2 text-xs text-muted">
-            Published terms show the published results; the others count only locked marks. The year average is the mean of
-            the term averages; promotion at 10/20.
+            Published {words.periods.toLowerCase()} show the published results; the others count only locked marks. The year
+            average is the mean of the {words.period.toLowerCase()} averages; {promoted.toLowerCase()} at {g.passMark}/{g.scale}.
+            {g.gpa ? " GPA on 4.00, weighted by credits; a course earns its credits at the pass mark." : ""}
           </p>
         </>
       )}

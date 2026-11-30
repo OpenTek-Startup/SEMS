@@ -16,6 +16,7 @@ import {
 } from "@/lib/api/assessmentApi";
 import { useGetMyTeachingQuery } from "@/lib/api/teachingApi";
 import { PERMISSIONS, useCan } from "@/lib/auth/permissions";
+import { useTier } from "@/lib/tiers";
 import { useActiveModules } from "@/lib/modules/useModules";
 import { useAppSelector } from "@/store/hooks";
 import ValidationBoard from "@/components/assessment/ValidationBoard";
@@ -322,13 +323,15 @@ function CreateForm(props: {
   const [maxScore, setMaxScore] = useState("20");
   const [weight, setWeight] = useState("1");
   const [heldOn, setHeldOn] = useState("");
+  const { words } = useTier();
   const term = termId || props.defaultTermId || props.terms[0]?.id || "";
   const cell = props.cells.find((c) => c.key === cellKey) ?? props.cells[0];
 
   if (props.terms.length === 0) {
     return (
       <p className="mt-6 rounded-lg bg-ground p-4 text-sm text-muted">
-        The current year has no terms yet. Add them in Academic structure → Years &amp; terms.
+        The current year has no {words.periods.toLowerCase()} yet. Add them in Academic structure → Years &amp;{" "}
+        {words.periods.toLowerCase()}.
       </p>
     );
   }
@@ -361,7 +364,7 @@ function CreateForm(props: {
   return (
     <form onSubmit={submit} className="mt-6 flex flex-wrap items-end gap-3 rounded-lg border border-line bg-ground p-4">
       <label className="block w-40 text-xs font-medium text-muted">
-        Term
+        {words.period}
         <select value={term} onChange={(e) => setTermId(e.target.value)} className={selectClass}>
           {props.terms.map((t) => (
             <option key={t.id} value={t.id}>
@@ -371,7 +374,7 @@ function CreateForm(props: {
         </select>
       </label>
       <label className="block w-64 text-xs font-medium text-muted">
-        Class and subject
+        {words.group} and {words.subject.toLowerCase()}
         <select value={cell?.key ?? ""} onChange={(e) => setCellKey(e.target.value)} className={selectClass}>
           {props.cells.map((c) => (
             <option key={c.key} value={c.key}>
@@ -380,7 +383,7 @@ function CreateForm(props: {
           ))}
         </select>
       </label>
-      <Field label="Name" value={name} placeholder="Sequence 1" onChange={setName} width="w-40" />
+      <Field label="Name" value={name} placeholder={words.assessmentExample} onChange={setName} width="w-48" />
       <Field label="Out of" type="number" value={maxScore} onChange={setMaxScore} width="w-20" />
       <Field label="Weight" type="number" value={weight} onChange={setWeight} width="w-20" />
       <Field label="Date (optional)" type="date" value={heldOn} onChange={setHeldOn} width="w-40" required={false} />

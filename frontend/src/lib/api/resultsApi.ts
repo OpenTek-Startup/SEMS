@@ -1,5 +1,26 @@
 import { baseApi, type ApiSuccess } from "./baseApi";
 
+/** How a school grades (GET /results/grading): its tier's default with its own changes. */
+export interface GradingProfile {
+  tier: "primary" | "secondary" | "university";
+  /** averages are out of this */
+  scale: number;
+  passMark: number;
+  /** coefficient (secondary), equal (primary), credits (university) */
+  weighting: "coefficient" | "equal" | "credits";
+  ranking: boolean;
+  /** letter grades, grade points, GPA and credits (university) */
+  gpa: boolean;
+  /** highest first; the last starts at 0 */
+  bands: { min: number; remark: string; letter?: string; points?: number }[];
+}
+
+/** What the results were computed with; missing from older published copies (secondary). */
+export type GradingSummary = Omit<GradingProfile, "bands">;
+
+/** A school's changes; an empty object goes back to the tier's default. */
+export type GradingChanges = Partial<GradingProfile>;
+
 export interface SubjectLine {
   subjectId: string;
   code: string;
@@ -12,6 +33,11 @@ export interface SubjectLine {
   appreciation: string | null;
   /** each assessment of the subject (/20), in order; missing from older published copies */
   marks?: { name: string; mark: number | null; absent: boolean }[];
+  /** at or above the pass mark (null: no average); missing from older copies */
+  passed?: boolean | null;
+  /** university: letter grade and grade points (else null) */
+  letter?: string | null;
+  gradePoints?: number | null;
 }
 
 export interface StudentResult {
@@ -23,6 +49,9 @@ export interface StudentResult {
   rank: number | null;
   passed: boolean;
   appreciation: string | null;
+  /** university: GPA on 4.00 and credits (else null or missing) */
+  gpa?: number | null;
+  credits?: { attempted: number; earned: number } | null;
 }
 
 export interface ClassStats {
@@ -46,6 +75,7 @@ export interface SectionResults {
     students: StudentResult[];
     subjects: { subjectId: string; code: string; name: string; classAverage: number | null; highest: number | null; lowest: number | null }[];
     stats: ClassStats;
+    grading?: GradingSummary;
   };
   /** null: not published */
   publication: PublicationInfo | null;
@@ -77,6 +107,9 @@ export interface AnnualResults {
     rank: number | null;
     decision: "promoted" | "repeat" | null;
     appreciation: string | null;
+    /** university: the year's GPA and credits earned */
+    gpa?: number | null;
+    creditsEarned?: number | null;
   }[];
   stats: { size: number; classified: number; classAverage: number | null; promoted: number; repeat: number };
 }
@@ -94,6 +127,8 @@ export interface ReportCardData {
   subjectStats: { subjectId: string; code: string; name: string; classAverage: number | null; highest: number | null; lowest: number | null }[];
   /** the term's registers, when the school uses Attendance */
   attendance?: { absent: number; excused: number; late: number; days: number };
+  /** how the results were computed; missing from older published copies (secondary) */
+  grading?: GradingSummary;
 }
 
 /** One student's results over a year (GET /results/student). */
@@ -115,6 +150,9 @@ export interface StudentYearResults {
     rank: number | null;
     decision: "promoted" | "repeat" | null;
     appreciation: string | null;
+    /** university: the year's GPA and credits earned */
+    gpa?: number | null;
+    creditsEarned?: number | null;
   } | null;
   classified: number;
 }
@@ -181,6 +219,16 @@ export const resultsApi = resultsBase.injectEndpoints({
       transformResponse: (response: ApiSuccess<AnnualResults>) => response.data,
       providesTags: ["Assessment", "Enrollment", "Academic", "Publication"],
     }),
+    getGrading: build.query<GradingProfile, void>({
+      query: () => "/results/grading",
+      transformResponse: (response: ApiSuccess<GradingProfile>) => response.data,
+      providesTags: ["Academic"],
+    }),
+    saveGrading: build.mutation<GradingProfile, GradingChanges>({
+      query: (body) => ({ url: "/results/grading", method: "PUT", body }),
+      transformResponse: (response: ApiSuccess<GradingProfile>) => response.data,
+      invalidatesTags: ["Academic"],
+    }),
     getPublications: build.query<PublicationOverview, string>({
       query: (termId) => `/results/publications?termId=${termId}`,
       transformResponse: (response: ApiSuccess<PublicationOverview>) => response.data,
@@ -206,6 +254,8 @@ export const {
   useGetStudentResultsQuery,
   useGetReportCardsQuery,
   useGetPublicationsQuery,
+  useGetGradingQuery,
+  useSaveGradingMutation,
   usePublishResultsMutation,
   useUnpublishResultsMutation,
 } = resultsApi;

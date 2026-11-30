@@ -14,6 +14,7 @@ import {
   type SchoolClass,
   type Subject,
 } from "@/lib/api/academicApi";
+import { useTier } from "@/lib/tiers";
 import { Badge, dangerButton, Field, Notice, smallButton, smallPrimaryButton, type Message } from "./academicUi";
 
 type Run = (action: () => Promise<unknown>, ok: string) => Promise<boolean>;
@@ -27,6 +28,7 @@ export default function ClassesPanel({ canManage }: { canManage: boolean }) {
   const [adding, setAdding] = useState(false);
   const [name, setName] = useState("");
   const [level, setLevel] = useState("");
+  const { tier } = useTier();
 
   const run: Run = async (action, ok) => {
     setMessage(null);
@@ -57,7 +59,11 @@ export default function ClassesPanel({ canManage }: { canManage: boolean }) {
     <section>
       <div className="flex flex-wrap items-end justify-between gap-3">
         <p className="text-sm text-muted">
-          Students are enrolled into sections (Form 1 A, Form 1 B…). Coefficients weigh each subject in the averages.
+          {tier === "university"
+            ? "Students are enrolled into groups of a programme (Software Engineering L2 Group 1…). Each course counts by its credits."
+            : tier === "primary"
+              ? "Pupils are enrolled into classes (Class 6 A…). Every subject counts the same in the averages."
+              : "Students are enrolled into sections (Form 1 A, Form 1 B…). Coefficients weigh each subject in the averages."}
         </p>
         {canManage && !adding && (
           <button
@@ -120,6 +126,7 @@ function ClassCard(props: { schoolClass: SchoolClass; subjects: Subject[]; canMa
   const [level, setLevel] = useState(String(c.level));
   const [sectionName, setSectionName] = useState("");
   const [capacity, setCapacity] = useState("");
+  const { tier, words } = useTier();
   const [updateClass] = useUpdateClassMutation();
   const [deleteClass] = useDeleteClassMutation();
   const [createSection, creatingSection] = useCreateSectionMutation();
@@ -246,11 +253,16 @@ function ClassCard(props: { schoolClass: SchoolClass; subjects: Subject[]; canMa
         <div>
           <div className="flex items-center justify-between">
             <h3 className="text-xs font-semibold uppercase tracking-wider text-muted">
-              Subjects · total coefficient {c.totalCoefficient}
+              {words.subjects}
+              {tier === "university"
+                ? ` · ${c.totalCoefficient} credits`
+                : tier === "primary"
+                  ? ""
+                  : ` · total coefficient ${c.totalCoefficient}`}
             </h3>
             {canManage && !editingSubjects && (
               <button type="button" className={smallButton} onClick={() => setEditingSubjects(true)}>
-                Edit subjects
+                Edit {words.subjects.toLowerCase()}
               </button>
             )}
           </div>
@@ -262,7 +274,7 @@ function ClassCard(props: { schoolClass: SchoolClass; subjects: Subject[]; canMa
               onDone={() => setEditingSubjects(false)}
             />
           ) : c.subjects.length === 0 ? (
-            <p className="mt-2 text-sm text-muted">No subject yet.</p>
+            <p className="mt-2 text-sm text-muted">No {words.subject.toLowerCase()} yet.</p>
           ) : (
             <table className="mt-2 w-full text-sm">
               <tbody>
@@ -270,7 +282,9 @@ function ClassCard(props: { schoolClass: SchoolClass; subjects: Subject[]; canMa
                   <tr key={s.subjectId} className="border-t border-line first:border-t-0">
                     <td className="py-1.5 pr-2 font-mono text-xs text-muted">{s.code}</td>
                     <td className="py-1.5">{s.name}</td>
-                    <td className="py-1.5 text-right font-semibold">×{s.coefficient}</td>
+                    <td className="py-1.5 text-right font-semibold">
+                      {tier === "university" ? `${s.coefficient} cr` : tier === "primary" ? "" : `×${s.coefficient}`}
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -286,6 +300,7 @@ function ClassCard(props: { schoolClass: SchoolClass; subjects: Subject[]; canMa
 function SubjectsEditor(props: { schoolClass: SchoolClass; subjects: Subject[]; run: Run; onDone: () => void }) {
   const { schoolClass: c } = props;
   const [setClassSubjects, saving] = useSetClassSubjectsMutation();
+  const { tier, words } = useTier();
   // subjectId -> coefficient (as typed); absent = not taught in this class
   const [chosen, setChosen] = useState<Map<string, string>>(
     () => new Map(c.subjects.map((s) => [s.subjectId, String(s.coefficient)])),
@@ -340,12 +355,13 @@ function SubjectsEditor(props: { schoolClass: SchoolClass; subjects: Subject[]; 
                 <span className="font-mono text-xs text-muted">{s.code}</span>
                 {s.name}
               </label>
-              {on && (
+              {on && tier !== "primary" && (
                 <input
                   type="number"
                   min={1}
                   max={20}
-                  aria-label={`Coefficient of ${s.name}`}
+                  aria-label={`${tier === "university" ? "Credits" : "Coefficient"} of ${s.name}`}
+                  title={tier === "university" ? "Credits" : "Coefficient"}
                   value={chosen.get(s.id)}
                   onChange={(e) => setCoefficient(s.id, e.target.value)}
                   className="h-8 w-16 rounded border border-line px-2 text-right"
@@ -357,7 +373,7 @@ function SubjectsEditor(props: { schoolClass: SchoolClass; subjects: Subject[]; 
       </ul>
       <div className="mt-3 flex gap-2">
         <button type="submit" disabled={saving.isLoading} className={smallPrimaryButton}>
-          {saving.isLoading ? "Saving…" : "Save subjects"}
+          {saving.isLoading ? "Saving…" : `Save ${words.subjects.toLowerCase()}`}
         </button>
         <button type="button" className={smallButton} onClick={props.onDone}>
           Cancel

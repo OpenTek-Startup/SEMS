@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useTier } from "@/lib/tiers";
 import { useAppSelector } from "@/store/hooks";
 import { useGetAuditQuery, type AuditItem } from "@/lib/api/auditApi";
 import { useGetDashboardQuery, type DashboardView, type StatusCounts } from "@/lib/api/dashboardApi";
@@ -50,6 +51,19 @@ export default function Dashboard() {
             <p>You are signed in to the YESE platform as Super Admin.</p>
             <Link href="/platform" className="mt-2 inline-block text-sm text-brand hover:underline">
               Open the platform console (schools and modules)
+            </Link>
+          </section>
+        )}
+
+        {school && can(user, PERMISSIONS.portalView) && (
+          <section className="mt-6 rounded-xl border border-line bg-white p-5">
+            <h2 className="text-lg font-semibold">Your children</h2>
+            <p className="mt-1 text-sm text-muted">Published results, report cards, attendance and school fees of the children linked to you.</p>
+            <Link
+              href="/my-children"
+              className="mt-3 inline-flex h-10 items-center rounded-lg bg-brand px-4 text-sm font-semibold text-white hover:bg-brand-dark"
+            >
+              Open My children
             </Link>
           </section>
         )}
@@ -170,14 +184,17 @@ function Tile(props: { label: string; value: string; note?: string; href?: strin
 }
 
 function Tiles({ d }: { d: DashboardView }) {
+  const { words } = useTier();
   const tiles = [];
   if (d.students) {
     tiles.push(
       <Tile
         key="students"
-        label="Students enrolled"
+        label={`${words.learners} enrolled`}
         value={String(d.students.enrolled)}
-        note={`${d.students.girls} girls, ${d.students.boys} boys${d.students.withoutClass ? ` · ${d.students.withoutClass} without a class` : ""}`}
+        note={`${d.students.girls} girls, ${d.students.boys} boys${
+          d.students.withoutClass ? ` · ${d.students.withoutClass} without a ${words.group.toLowerCase()}` : ""
+        }`}
         href="/enrollment"
       />,
     );

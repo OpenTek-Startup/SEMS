@@ -5,20 +5,25 @@ import { useGetCurrentPeriodQuery, useGetYearsQuery, type AcademicYear } from "@
 import { PERMISSIONS, useCan } from "@/lib/auth/permissions";
 import { useActiveModules } from "@/lib/modules/useModules";
 import { useAppSelector } from "@/store/hooks";
+import { useGetGradingQuery } from "@/lib/api/resultsApi";
+import { useTier, type Vocabulary } from "@/lib/tiers";
 import ClassesPanel from "./ClassesPanel";
+import GradingPanel from "./GradingPanel";
 import SubjectsPanel from "./SubjectsPanel";
 import TeachersPanel from "./TeachersPanel";
 import YearsPanel from "./YearsPanel";
 import { formatDay } from "./academicUi";
 
-const TABS = [
-  { id: "years", label: "Years & terms" },
-  { id: "classes", label: "Classes & sections" },
-  { id: "subjects", label: "Subjects" },
-  { id: "teachers", label: "Teachers" },
-] as const;
+type TabId = "years" | "classes" | "subjects" | "teachers" | "grading";
 
-type TabId = (typeof TABS)[number]["id"];
+/** The tabs, in the school's words (Semesters, Programmes, Courses at a university). */
+const tabsFor = (words: Vocabulary): { id: TabId; label: string }[] => [
+  { id: "years", label: `Years & ${words.periods.toLowerCase()}` },
+  { id: "classes", label: words.group === "Class" ? "Classes & sections" : `${words.groups} & groups` },
+  { id: "subjects", label: words.subjects },
+  { id: "teachers", label: words.teacher === "Lecturer" ? "Lecturers" : "Teachers" },
+  { id: "grading", label: "Grading" },
+];
 
 /**
  * /academic — the school's academic structure (module "academic").
@@ -38,6 +43,8 @@ export default function AcademicSetup() {
   const years = useGetYearsQuery(undefined, { skip: !canView || !active });
   const currentYear = years.data?.find((y) => y.isCurrent);
   const [tab, setTab] = useState<TabId>("years");
+  const { words } = useTier();
+  const resultsActive = modules.codes.has("results");
 
   let blocked: string | null = null;
   if (!school) blocked = "The academic structure belongs to a school. Sign in to a school to see it.";
@@ -63,7 +70,7 @@ export default function AcademicSetup() {
                   Current year <strong className="text-ink">{current.data.year.name}</strong>
                   {current.data.term
                     ? ` · ${current.data.term.name} (until ${formatDay(current.data.term.endDate)})`
-                    : " · between terms"}
+                    : ` · between ${words.periods.toLowerCase()}`}
                 </>
               ) : (
                 "No current academic year yet."
@@ -71,10 +78,10 @@ export default function AcademicSetup() {
               {!canManage && " · read only"}
             </p>
 
-            {currentYear && <YearOverview year={currentYear} />}
+            {currentYear && <YearOverview year={currentYear} words={words} resultsActive={resultsActive} />}
 
             <div role="tablist" aria-label="Academic structure" className="mt-6 flex gap-1 border-b border-line">
-              {TABS.map((t) => (
+              {tabsFor(words).map((t) => (
                 <button
                   key={t.id}
                   type="button"
@@ -95,6 +102,7 @@ export default function AcademicSetup() {
               {tab === "classes" && <ClassesPanel canManage={canManage} />}
               {tab === "subjects" && <SubjectsPanel canManage={canManage} />}
               {tab === "teachers" && <TeachersPanel canAssign={canAssign} staffActive={modules.codes.has("staff")} />}
+              {tab === "grading" && <GradingPanel canManage={canManage} resultsActive={resultsActive} />}
             </div>
           </>
         )}
@@ -103,19 +111,10 @@ export default function AcademicSetup() {
   );
 }
 
-/** The grading scale used by the results (Cameroon: marks out of 20). */
-const SCALE: [string, string][] = [
-  ["18 – 20", "Excellent"],
-  ["16 – 17.99", "Very good"],
-  ["14 – 15.99", "Good"],
-  ["12 – 13.99", "Fairly good"],
-  ["10 – 11.99", "Average"],
-  ["8 – 9.99", "Weak"],
-  ["below 8", "Poor"],
-];
-
-/** The current year at a glance (mockup 06): its terms on a line, today marked, and the grading scale. */
-function YearOverview({ year }: { year: AcademicYear }) {
+/** The current year at a glance (mockup 06): its terms on a line, today marked, and the school's grading scale. */
+function YearOverview({ year, words, resultsActive }: { year: AcademicYear; words: Vocabulary; resultsActive: boolean }) {
+  const grading = useGetGradingQuery(undefined, { skip: !resultsActive });
+  const g = grading.data;
   const start = new Date(year.startDate).getTime();
   const end = new Date(year.endDate).getTime();
   const span = Math.max(1, end - start);
@@ -135,7 +134,9 @@ function YearOverview({ year }: { year: AcademicYear }) {
           </span>
         </div>
         {terms.length === 0 ? (
-          <p className="mt-3 text-sm text-muted">No term yet. Add the terms in Years &amp; terms.</p>
+          <p className="mt-3 text-sm text-muted">
+            No {words.period.toLowerCase()} yet. Add them in Years &amp; {words.periods.toLowerCase()}.
+          </p>
         ) : (
           <>
             <div className="relative mt-5 h-9 rounded-lg bg-ground" aria-hidden="true">
@@ -154,7 +155,7 @@ function YearOverview({ year }: { year: AcademicYear }) {
                 <div className="absolute -top-1.5 h-12 w-0.5 bg-err" style={{ left: `${at(today)}%` }} title="Today" />
               )}
             </div>
-            <ul className="mt-4 grid gap-2 text-sm sm:grid-cols-3">
+            <ul className={`mt-4 grid gap-2 text-sm ${terms.length === 2 ? "sm:grid-cols-2" : "sm:grid-cols-3"}`}>
               {terms.map((t) => (
                 <li key={t.id} className={`rounded-lg border px-3 py-2 ${t.isCurrent ? "border-brand bg-brand-tint" : "border-line"}`}>
                   <span className="font-semibold">{t.name}</span>
@@ -172,15 +173,29 @@ function YearOverview({ year }: { year: AcademicYear }) {
         <h2 id="scale-title" className="text-lg font-semibold">
           Grading scale
         </h2>
-        <p className="mt-0.5 text-xs text-muted">Marks out of 20 · pass mark 10</p>
-        <dl className="mt-3 space-y-1 text-sm">
-          {SCALE.map(([range, label]) => (
-            <div key={label} className="flex justify-between gap-3">
-              <dt className="font-mono text-xs text-muted">{range}</dt>
-              <dd className="font-medium">{label}</dd>
-            </div>
-          ))}
-        </dl>
+        {!g ? (
+          <p className="mt-0.5 text-xs text-muted">{resultsActive ? "Loading…" : "Results are not active for this school."}</p>
+        ) : (
+          <>
+            <p className="mt-0.5 text-xs text-muted">
+              Marks out of {g.scale} · pass mark {g.passMark}
+              {g.gpa ? " · GPA on 4.00" : ""}
+            </p>
+            <dl className="mt-3 space-y-1 text-sm">
+              {g.bands.map((b, i) => (
+                <div key={`${b.min}-${i}`} className="flex justify-between gap-3">
+                  <dt className="font-mono text-xs text-muted">
+                    {i === 0 ? `${b.min} – ${g.scale}` : b.min === 0 ? `below ${g.bands[i - 1].min}` : `${b.min} – ${(g.bands[i - 1].min - 0.01).toFixed(2)}`}
+                  </dt>
+                  <dd className="font-medium">
+                    {b.letter ? `${b.letter} · ` : ""}
+                    {b.remark}
+                  </dd>
+                </div>
+              ))}
+            </dl>
+          </>
+        )}
       </section>
     </div>
   );

@@ -15,8 +15,15 @@
  *  - demo marks: Sequence 1 marked and locked (so Results shows a ranking), Sequence 2 being marked
  *  - Form 1 A complete for the First Term (both sequences locked), so its results can be published in a demo
  *  - an Exam Officer account at Northfield (exams@northfield.school)
+ *  - finance at Northfield: fee items by level, payments in Form 1 A, and a Bursar (bursar@northfield.school)
+ *  - a parent at Northfield (parent@northfield.school) linked to two students of Form 1 A
  *  - Sunrise, the second configuration: only students, staff and academic structure are active,
  *    with its own classes, subjects (technical and commercial), staff and students
+ *  - Bright Future, a primary school: Class 1 to Class 6, every subject weighs the same,
+ *    Test 1 and Test 2 per term; Class 6 A has a complete First Term
+ *  - Mount Cameroon Institute, a university (Cameroon LMD): two programmes at Level 2,
+ *    courses with credits, semesters, Continuous Assessment (30%) and Final Exam (70%);
+ *    Software Engineering L2 has a complete First Semester (letter grades, GPA, credits)
  *
  * Passwords: set SEED_DEFAULT_PASSWORD in .env to choose one. Otherwise a random
  * password is generated and printed ONCE at the end. Every seeded account must
@@ -32,7 +39,7 @@ import type {
   ModuleCategory,
   RoleArchetype,
 } from '../src/generated/prisma/enums';
-import { BASE_ROLES, TEACHER_PERMISSIONS } from '../src/core/tenancy/school-template';
+import { BASE_ROLES, PARENT_PERMISSIONS, TEACHER_PERMISSIONS } from '../src/core/tenancy/school-template';
 
 const prisma = new PrismaClient({
   adapter: new PrismaPg({ connectionString: process.env.DATABASE_URL! }),
@@ -64,8 +71,10 @@ const MODULES: {
  * Northfield runs the full academic chain; Sunrise has only just started.
  */
 const ACTIVE_MODULES: Record<string, string[]> = {
-  northfield: ['student', 'staff', 'academic', 'enrollment', 'attendance', 'assessment', 'results'],
+  northfield: ['student', 'staff', 'academic', 'enrollment', 'attendance', 'assessment', 'results', 'finance'],
   sunrise: ['student', 'staff', 'academic'],
+  brightfuture: ['student', 'staff', 'academic', 'enrollment', 'attendance', 'assessment', 'results'],
+  mountcameroon: ['student', 'staff', 'academic', 'enrollment', 'attendance', 'assessment', 'results'],
 };
 
 // code -> description. The module is the first segment of the code.
@@ -100,6 +109,7 @@ const PERMISSIONS: Record<string, string> = {
   'finance.payment.record': 'Record payments',
   'finance.payment.void': 'Void or reverse payments',
   'finance.report.view': 'View finance reports',
+  'student.portal.view': 'See own linked children: published results, attendance, fees (parent portal)',
 };
 
 const EXAM_OFFICER_PERMISSIONS = [
@@ -114,9 +124,20 @@ const EXAM_OFFICER_PERMISSIONS = [
   'results.publish',
 ];
 
+const BURSAR_PERMISSIONS = [
+  'student.record.view',
+  'academic.structure.view',
+  'finance.fees.manage',
+  'finance.payment.record',
+  'finance.payment.void',
+  'finance.report.view',
+];
+
 const SCHOOLS: { slug: string; name: string; type: InstitutionType; adminEmail: string; adminFirst: string; adminLast: string }[] = [
   { slug: 'northfield', name: 'Northfield Bilingual College', type: 'secondary', adminEmail: 'admin@northfield.school', adminFirst: 'M.', adminLast: 'Ndzana' },
   { slug: 'sunrise', name: 'Sunrise Comprehensive College', type: 'secondary', adminEmail: 'admin@sunrise.school', adminFirst: 'School', adminLast: 'Administrator' },
+  { slug: 'brightfuture', name: 'Bright Future Nursery and Primary School', type: 'primary', adminEmail: 'admin@brightfuture.school', adminFirst: 'Head', adminLast: 'Teacher' },
+  { slug: 'mountcameroon', name: 'Mount Cameroon Institute of Technology', type: 'university', adminEmail: 'admin@mountcameroon.edu', adminFirst: 'Academic', adminLast: 'Affairs' },
 ];
 
 /** Northfield's demo academic structure (only missing rows are created). */
@@ -223,6 +244,159 @@ const SUNRISE_STUDENTS = {
   nameOffset: 11,
 };
 
+/**
+ * The other two tiers, so every kind of school can be shown and tested.
+ * Each runs the full academic chain; grading follows the school's tier
+ * (results/grading.ts): equal subjects for primary, LMD credits and GPA for
+ * the university.
+ */
+interface DemoSchool {
+  academic: AcademicSetup;
+  staff: typeof DEMO_STAFF;
+  /** staff number of whoever teaches this subject in this class */
+  teacherOf: (className: string, subjectCode: string) => string | undefined;
+  assessments: DemoAssessment[];
+  /** the period the assessments belong to */
+  period: string;
+  students: { groups: typeof DEMO_ENROLLMENT; enroll: boolean; nameOffset: number; prefix?: string };
+  /** this class gets a complete first period, ready to publish */
+  ready: { cls: string; section: string };
+  /** a teacher account linked to a staff record */
+  teacher: { email: string; firstName: string; lastName: string; staffNumber: string };
+  /** a role the school made itself, with an account */
+  customRole?: { name: string; description: string; permissions: string[]; account: { email: string; firstName: string; lastName: string } };
+}
+
+const PRIMARY_SUBJECTS: Record<string, number> = { ENG: 1, MATH: 1, FRE: 1, SCI: 1, SST: 1, ICT: 1, ART: 1, PE: 1 };
+/** Class teachers: in primary one teacher takes every subject of the class. */
+const BRIGHTFUTURE_CLASS_TEACHERS: Record<string, string> = {
+  'Class 1': 'STF-0001',
+  'Class 2': 'STF-0002',
+  'Class 3': 'STF-0003',
+  'Class 4': 'STF-0004',
+  'Class 5': 'STF-0005',
+  'Class 6': 'STF-0006',
+};
+const BRIGHTFUTURE: DemoSchool = {
+  academic: {
+    subjects: [
+      ['ENG', 'English Language'],
+      ['MATH', 'Mathematics'],
+      ['FRE', 'French'],
+      ['SCI', 'Science and Technology'],
+      ['SST', 'Social Studies'],
+      ['ICT', 'Computer Studies'],
+      ['ART', 'Arts and Crafts'],
+      ['PE', 'Physical Education'],
+    ],
+    classes: [1, 2, 3, 4, 5, 6].map((n) => ({ name: `Class ${n}`, level: n, sections: ['A'], coefficients: PRIMARY_SUBJECTS })),
+  },
+  staff: [
+    { staffNumber: 'STF-0001', firstName: 'Comfort', lastName: 'Etta', position: 'Class 1 teacher', category: 'teaching', hireDate: '2018-09-03' },
+    { staffNumber: 'STF-0002', firstName: 'Beatrice', lastName: 'Ngum', position: 'Class 2 teacher', category: 'teaching', hireDate: '2020-09-07' },
+    { staffNumber: 'STF-0003', firstName: 'Henry', lastName: 'Fomba', position: 'Class 3 teacher', category: 'teaching', hireDate: '2017-09-04' },
+    { staffNumber: 'STF-0004', firstName: 'Judith', lastName: 'Akoh', position: 'Class 4 teacher', category: 'teaching', hireDate: '2021-09-06' },
+    { staffNumber: 'STF-0005', firstName: 'Lucas', lastName: 'Ndze', position: 'Class 5 teacher', category: 'teaching', hireDate: '2019-09-02' },
+    { staffNumber: 'STF-0006', firstName: 'Martha', lastName: 'Tanyi', position: 'Class 6 teacher', category: 'teaching', hireDate: '2016-09-05' },
+    { staffNumber: 'STF-0007', firstName: 'Samuel', lastName: 'Ojong', position: 'Caretaker', category: 'non_teaching', hireDate: '2015-01-12' },
+  ],
+  teacherOf: (cls) => BRIGHTFUTURE_CLASS_TEACHERS[cls],
+  assessments: [
+    { name: 'Test 1', heldOn: '2026-10-09' },
+    { name: 'Test 2', heldOn: '2026-11-20' },
+  ],
+  period: DEMO_TERMS[0].name,
+  students: {
+    groups: [
+      { cls: 'Class 5', section: 'A', count: 16, born: 2016 },
+      { cls: 'Class 6', section: 'A', count: 18, born: 2015 },
+    ],
+    enroll: true,
+    nameOffset: 37,
+    prefix: 'BF-',
+  },
+  ready: { cls: 'Class 6', section: 'A' },
+  teacher: { email: 'm.tanyi@brightfuture.school', firstName: 'Martha', lastName: 'Tanyi', staffNumber: 'STF-0006' },
+};
+
+/** Semesters instead of terms (Cameroon LMD). */
+const SEMESTERS: typeof DEMO_TERMS = [
+  { name: 'First Semester', start: '2026-09-07', end: '2027-01-29' },
+  { name: 'Second Semester', start: '2027-02-08', end: '2027-06-30' },
+];
+/** Courses of Level 2, by credits (30 per semester per programme). */
+const SWE_L2: Record<string, number> = { SEN201: 6, SEN203: 6, SEN205: 5, MAT201: 5, NET201: 4, ENG201: 2, FRE201: 2 };
+const TEL_L2: Record<string, number> = { TEL201: 6, TEL203: 6, NET201: 5, MAT201: 5, PRG201: 4, ENG201: 2, FRE201: 2 };
+/** Lecturers by course. */
+const MCIT_LECTURERS: Record<string, string> = {
+  SEN201: 'STF-0001',
+  SEN203: 'STF-0001',
+  SEN205: 'STF-0002',
+  PRG201: 'STF-0002',
+  MAT201: 'STF-0003',
+  NET201: 'STF-0004',
+  TEL201: 'STF-0004',
+  TEL203: 'STF-0005',
+  ENG201: 'STF-0006',
+  FRE201: 'STF-0006',
+};
+const MOUNTCAMEROON: DemoSchool = {
+  academic: {
+    subjects: [
+      ['SEN201', 'Data Structures and Algorithms'],
+      ['SEN203', 'Database Systems'],
+      ['SEN205', 'Web Application Development'],
+      ['PRG201', 'Object-Oriented Programming'],
+      ['MAT201', 'Linear Algebra'],
+      ['NET201', 'Computer Networks'],
+      ['TEL201', 'Signals and Systems'],
+      ['TEL203', 'Digital Electronics'],
+      ['ENG201', 'Technical English'],
+      ['FRE201', 'Functional French'],
+    ],
+    classes: [
+      { name: 'Software Engineering L2', level: 2, sections: ['Group 1'], coefficients: SWE_L2 },
+      { name: 'Telecommunications L2', level: 2, sections: ['Group 1'], coefficients: TEL_L2 },
+    ],
+    terms: SEMESTERS,
+  },
+  staff: [
+    { staffNumber: 'STF-0001', firstName: 'Clement', lastName: 'Ebot', position: 'Senior Lecturer, Software Engineering', category: 'teaching', hireDate: '2014-10-01' },
+    { staffNumber: 'STF-0002', firstName: 'Nadia', lastName: 'Foncha', position: 'Lecturer, Software Engineering', category: 'teaching', hireDate: '2019-10-01' },
+    { staffNumber: 'STF-0003', firstName: 'Raymond', lastName: 'Ashu', position: 'Lecturer, Mathematics', category: 'teaching', hireDate: '2016-10-03' },
+    { staffNumber: 'STF-0004', firstName: 'Irene', lastName: 'Mokube', position: 'Senior Lecturer, Telecommunications', category: 'teaching', hireDate: '2012-10-01' },
+    { staffNumber: 'STF-0005', firstName: 'Victor', lastName: 'Nkemka', position: 'Lecturer, Electronics', category: 'teaching', hireDate: '2020-10-05' },
+    { staffNumber: 'STF-0006', firstName: 'Sylvie', lastName: 'Mbappe', position: 'Language Instructor', category: 'teaching', hireDate: '2021-10-04' },
+    { staffNumber: 'STF-0007', firstName: 'George', lastName: 'Enow', position: 'Registrar', category: 'non_teaching', hireDate: '2013-03-04' },
+  ],
+  teacherOf: (_cls, code) => MCIT_LECTURERS[code],
+  // CA out of 30 and the exam out of 70, weighted 3 and 7: the course mark is CA 30% + exam 70%, on /20.
+  assessments: [
+    { name: 'Continuous Assessment', heldOn: '2026-11-06', maxScore: 30, weight: 3 },
+    { name: 'Final Exam', heldOn: '2027-01-18', maxScore: 70, weight: 7 },
+  ],
+  period: SEMESTERS[0].name,
+  students: {
+    groups: [
+      { cls: 'Software Engineering L2', section: 'Group 1', count: 16, born: 2005 },
+      { cls: 'Telecommunications L2', section: 'Group 1', count: 14, born: 2005 },
+    ],
+    enroll: true,
+    nameOffset: 71,
+    prefix: 'MCIT26-',
+  },
+  ready: { cls: 'Software Engineering L2', section: 'Group 1' },
+  teacher: { email: 'c.ebot@mountcameroon.edu', firstName: 'Clement', lastName: 'Ebot', staffNumber: 'STF-0001' },
+  customRole: {
+    name: 'Registrar',
+    description: 'Validates and locks marks, publishes semester results and transcripts.',
+    permissions: EXAM_OFFICER_PERMISSIONS,
+    account: { email: 'registrar@mountcameroon.edu', firstName: 'George', lastName: 'Enow' },
+  },
+};
+
+const DEMO_SCHOOLS: Record<string, DemoSchool> = { brightfuture: BRIGHTFUTURE, mountcameroon: MOUNTCAMEROON };
+
 const SUPER_ADMIN_EMAIL = process.env.SEED_SUPERADMIN_EMAIL ?? 'superadmin@yese.local';
 
 // --------------------------------------------------------------- helpers
@@ -269,7 +443,10 @@ const day = (value: string) => new Date(`${value}T00:00:00.000Z`);
 
 interface AcademicSetup {
   subjects: [code: string, name: string][];
+  /** coefficients: the subject's weight (secondary), its credits (university); ignored by primary grading */
   classes: { name: string; level: number; sections: string[]; coefficients: Record<string, number> }[];
+  /** the periods of the year: terms (default) or semesters */
+  terms?: typeof DEMO_TERMS;
 }
 const NORTHFIELD_ACADEMIC: AcademicSetup = { subjects: DEMO_SUBJECTS, classes: DEMO_CLASSES };
 
@@ -281,7 +458,7 @@ async function seedAcademic(tenantId: string, setup: AcademicSetup = NORTHFIELD_
     update: {},
     create: { tenantId, name: DEMO_YEAR.name, startDate: day(DEMO_YEAR.start), endDate: day(DEMO_YEAR.end), isCurrent: !hasCurrent },
   });
-  for (const t of DEMO_TERMS) {
+  for (const t of setup.terms ?? DEMO_TERMS) {
     await prisma.term.upsert({
       where: { academicYearId_name: { academicYearId: year.id, name: t.name } },
       update: {},
@@ -340,22 +517,27 @@ async function seedStaff(tenantId: string, staff: typeof DEMO_STAFF = DEMO_STAFF
  * goes to its teacher in every section whose class studies it. Only empty
  * cells are filled, so the school's own choices are kept.
  */
-async function seedTeaching(tenantId: string) {
+async function seedTeaching(
+  tenantId: string,
+  teacherOf: (className: string, subjectCode: string) => string | undefined = (_c, code) => DEMO_TEACHERS[code],
+) {
   const year = await prisma.academicYear.findFirst({ where: { tenantId, name: DEMO_YEAR.name }, select: { id: true } });
   if (!year) return;
-  const [staff, subjects, sections, classSubjects] = await Promise.all([
+  const [staff, subjects, sections, classSubjects, classes] = await Promise.all([
     prisma.staffMember.findMany({ where: { tenantId, status: 'active', category: 'teaching' }, select: { id: true, staffNumber: true } }),
     prisma.subject.findMany({ where: { tenantId }, select: { id: true, code: true } }),
     prisma.section.findMany({ where: { tenantId }, select: { id: true, classId: true } }),
     prisma.classSubject.findMany({ where: { tenantId }, select: { classId: true, subjectId: true } }),
+    prisma.schoolClass.findMany({ where: { tenantId }, select: { id: true, name: true } }),
   ]);
+  const className = new Map(classes.map((c) => [c.id, c.name]));
   const staffId = new Map(staff.map((s) => [s.staffNumber, s.id]));
   const subjectCode = new Map(subjects.map((s) => [s.id, s.code]));
 
   const data: { tenantId: string; academicYearId: string; sectionId: string; subjectId: string; staffMemberId: string }[] = [];
   for (const section of sections) {
     for (const cs of classSubjects.filter((c) => c.classId === section.classId)) {
-      const number = DEMO_TEACHERS[subjectCode.get(cs.subjectId) ?? ''];
+      const number = teacherOf(className.get(section.classId) ?? '', subjectCode.get(cs.subjectId) ?? '');
       const teacher = number ? staffId.get(number) : undefined;
       if (teacher) {
         data.push({ tenantId, academicYearId: year.id, sectionId: section.id, subjectId: cs.subjectId, staffMemberId: teacher });
@@ -381,7 +563,11 @@ const DEMO_ENROLLMENT: { cls: string; section: string; count: number; born: numb
 /** Demo students and their enrollment; existing matricules and enrollments are kept. */
 async function seedStudents(
   tenantId: string,
-  options: { groups: typeof DEMO_ENROLLMENT; enroll: boolean; nameOffset: number } = { groups: DEMO_ENROLLMENT, enroll: true, nameOffset: 0 },
+  options: { groups: typeof DEMO_ENROLLMENT; enroll: boolean; nameOffset: number; prefix?: string } = {
+    groups: DEMO_ENROLLMENT,
+    enroll: true,
+    nameOffset: 0,
+  },
 ) {
   const year = await prisma.academicYear.findFirst({ where: { tenantId, name: DEMO_YEAR.name }, select: { id: true } });
   if (!year) return;
@@ -396,7 +582,7 @@ async function seedStudents(
       const girl = k % 2 === 0;
       const firstName = (girl ? GIRLS : BOYS)[Math.floor(k / 2) % 15];
       const lastName = FAMILY[(k * 7) % FAMILY.length];
-      const matricule = `STU-${String(n + 1).padStart(4, '0')}`;
+      const matricule = `${options.prefix ?? 'STU-'}${String(n + 1).padStart(4, '0')}`;
       const student = await prisma.student.upsert({
         where: { tenantId_matricule: { tenantId, matricule } },
         update: {},
@@ -425,17 +611,27 @@ async function seedStudents(
   }
 }
 
+/** One assessment of the first period, for every assigned class. */
+interface DemoAssessment {
+  name: string;
+  heldOn: string;
+  /** out of (default 20) */
+  maxScore?: number;
+  /** counted this many times in the subject average (default 1) */
+  weight?: number;
+}
+
 /** The two sequences of the First Term (Cameroon: two sequences per term, marked out of 20). */
-const DEMO_SEQUENCES = [
+const DEMO_SEQUENCES: DemoAssessment[] = [
   { name: 'Sequence 1', heldOn: '2026-10-12' },
   { name: 'Sequence 2', heldOn: '2026-11-16' },
 ];
 
 /** Demo assessments: one per sequence for each assigned class; existing ones are kept. */
-async function seedAssessments(tenantId: string) {
+async function seedAssessments(tenantId: string, list: DemoAssessment[] = DEMO_SEQUENCES, termName: string = DEMO_TERMS[0].name) {
   const year = await prisma.academicYear.findFirst({ where: { tenantId, name: DEMO_YEAR.name }, select: { id: true } });
   if (!year) return;
-  const term = await prisma.term.findFirst({ where: { academicYearId: year.id, name: DEMO_TERMS[0].name }, select: { id: true } });
+  const term = await prisma.term.findFirst({ where: { academicYearId: year.id, name: termName }, select: { id: true } });
   if (!term) return;
   const cells = await prisma.teacherAssignment.findMany({
     where: { tenantId, academicYearId: year.id },
@@ -443,7 +639,7 @@ async function seedAssessments(tenantId: string) {
   });
   await prisma.assessment.createMany({
     data: cells.flatMap((c) =>
-      DEMO_SEQUENCES.map((q) => ({
+      list.map((q) => ({
         tenantId,
         academicYearId: year.id,
         termId: term.id,
@@ -451,6 +647,8 @@ async function seedAssessments(tenantId: string) {
         subjectId: c.subjectId,
         name: q.name,
         heldOn: day(q.heldOn),
+        maxScore: q.maxScore ?? 20,
+        weight: q.weight ?? 1,
       })),
     ),
     // (term, section, subject, name) is unique: sequences that exist are skipped.
@@ -470,13 +668,13 @@ function demoMark(tenantId: string, a: { id: string; maxScore: number }, student
   const ability = noise(studentId);
   const luck = noise(`${studentId}|${a.id}`);
   const absent = luck > 0.97;
-  const raw = 4 + ability * 11 + luck * 5; // 4 to 20
+  const raw = 4 + ability * 11 + luck * 5; // 4 to 20, then brought to the assessment's scale
   return {
     tenantId,
     assessmentId: a.id,
     studentId,
     absent,
-    score: absent ? null : Math.min(a.maxScore, Math.round(raw * 2) / 2),
+    score: absent ? null : Math.min(a.maxScore, Math.round(((raw * a.maxScore) / 20) * 2) / 2),
   };
 }
 
@@ -486,11 +684,11 @@ function demoMark(tenantId: string, a: { id: string; maxScore: number }, student
  * of each list, still open, so a teacher can finish and submit it.
  * Assessments that already have marks, or were moved on by the school, are left alone.
  */
-async function seedMarks(tenantId: string) {
+async function seedMarks(tenantId: string, list: DemoAssessment[] = DEMO_SEQUENCES) {
   const year = await prisma.academicYear.findFirst({ where: { tenantId, name: DEMO_YEAR.name }, select: { id: true } });
   if (!year) return;
   const assessments = await prisma.assessment.findMany({
-    where: { tenantId, academicYearId: year.id, status: 'open', name: { in: DEMO_SEQUENCES.map((q) => q.name) } },
+    where: { tenantId, academicYearId: year.id, status: 'open', name: { in: list.map((q) => q.name) } },
     select: { id: true, name: true, sectionId: true, subjectId: true, maxScore: true },
   });
   const now = new Date();
@@ -502,7 +700,7 @@ async function seedMarks(tenantId: string) {
       orderBy: { studentId: 'asc' },
     });
     if (enrolled.length === 0) continue;
-    const first = a.name === DEMO_SEQUENCES[0].name;
+    const first = a.name === list[0].name;
     const marked = first ? enrolled : enrolled.slice(0, Math.max(0, enrolled.length - 3));
     await prisma.mark.createMany({
       data: marked.map((e) => demoMark(tenantId, a, e.studentId)),
@@ -525,11 +723,11 @@ const READY_SECTION = { cls: 'Form 1', section: 'A' };
  * marks and are locked. The results stay unpublished: publishing is done in the demo.
  * Assessments the school has already submitted, validated or locked are left alone.
  */
-async function seedReadyClass(tenantId: string) {
+async function seedReadyClass(tenantId: string, ready = READY_SECTION, list: DemoAssessment[] = DEMO_SEQUENCES) {
   const year = await prisma.academicYear.findFirst({ where: { tenantId, name: DEMO_YEAR.name }, select: { id: true } });
-  const schoolClass = await prisma.schoolClass.findFirst({ where: { tenantId, name: READY_SECTION.cls }, select: { id: true } });
+  const schoolClass = await prisma.schoolClass.findFirst({ where: { tenantId, name: ready.cls }, select: { id: true } });
   if (!year || !schoolClass) return;
-  const section = await prisma.section.findFirst({ where: { classId: schoolClass.id, name: READY_SECTION.section }, select: { id: true } });
+  const section = await prisma.section.findFirst({ where: { classId: schoolClass.id, name: ready.section }, select: { id: true } });
   if (!section) return;
   const enrolled = await prisma.enrollment.findMany({
     where: { academicYearId: year.id, sectionId: section.id, status: 'active' },
@@ -537,7 +735,7 @@ async function seedReadyClass(tenantId: string) {
   });
   if (enrolled.length === 0) return;
   const open = await prisma.assessment.findMany({
-    where: { tenantId, academicYearId: year.id, sectionId: section.id, status: 'open', name: { in: DEMO_SEQUENCES.map((q) => q.name) } },
+    where: { tenantId, academicYearId: year.id, sectionId: section.id, status: 'open', name: { in: list.map((q) => q.name) } },
     select: { id: true, maxScore: true },
   });
   const now = new Date();
@@ -551,6 +749,74 @@ async function seedReadyClass(tenantId: string) {
       where: { id: a.id },
       data: { status: 'locked', submittedAt: now, validatedAt: now, lockedAt: now },
     });
+  }
+}
+
+/**
+ * Demo fees for Northfield (XAF): tuition in two instalments by level, a PTA
+ * levy for every class, and payments from about two thirds of the students
+ * in Form 1 A (some paid up, some part-paid), so balances and the cashier
+ * report have something to show. Only runs on a year without fee items.
+ */
+const NORTHFIELD_FEES: { classes: string[] | null; name: string; amount: number; due: string | null }[] = [
+  { classes: null, name: 'PTA levy', amount: 10000, due: '2026-09-07' },
+  { classes: ['Form 1', 'Form 2', 'Form 3'], name: 'Tuition, 1st instalment', amount: 45000, due: '2026-09-07' },
+  { classes: ['Form 1', 'Form 2', 'Form 3'], name: 'Tuition, 2nd instalment', amount: 35000, due: '2027-01-11' },
+  { classes: ['Form 4', 'Form 5'], name: 'Tuition, 1st instalment', amount: 55000, due: '2026-09-07' },
+  { classes: ['Form 4', 'Form 5'], name: 'Tuition, 2nd instalment', amount: 40000, due: '2027-01-11' },
+  { classes: ['Lower Sixth', 'Upper Sixth'], name: 'Tuition, 1st instalment', amount: 65000, due: '2026-09-07' },
+  { classes: ['Lower Sixth', 'Upper Sixth'], name: 'Tuition, 2nd instalment', amount: 45000, due: '2027-01-11' },
+  { classes: ['Form 5', 'Upper Sixth'], name: 'Examination fee', amount: 15000, due: '2027-02-01' },
+];
+
+async function seedFinance(tenantId: string, recordedBy: { id: string; name: string }) {
+  const year = await prisma.academicYear.findFirst({ where: { tenantId, name: DEMO_YEAR.name }, select: { id: true } });
+  if (!year) return;
+  if ((await prisma.feeItem.count({ where: { tenantId, academicYearId: year.id } })) > 0) return;
+  const classes = await prisma.schoolClass.findMany({ where: { tenantId }, select: { id: true, name: true } });
+  const classId = new Map(classes.map((c) => [c.name, c.id]));
+  for (const f of NORTHFIELD_FEES) {
+    const targets = f.classes === null ? [null] : f.classes.map((n) => classId.get(n)).filter((id): id is string => Boolean(id));
+    for (const target of targets) {
+      await prisma.feeItem.create({
+        data: { tenantId, academicYearId: year.id, classId: target, name: f.name, amount: f.amount, dueDate: f.due ? day(f.due) : null },
+      });
+    }
+  }
+
+  // Payments in Form 1 A: what each student owes is PTA + two instalments = 90 000.
+  const schoolClass = await prisma.schoolClass.findFirst({ where: { tenantId, name: 'Form 1' }, select: { id: true } });
+  const section = schoolClass ? await prisma.section.findFirst({ where: { classId: schoolClass.id, name: 'A' }, select: { id: true } }) : null;
+  if (!section) return;
+  const enrolled = await prisma.enrollment.findMany({
+    where: { academicYearId: year.id, sectionId: section.id, status: 'active' },
+    select: { studentId: true },
+    orderBy: { studentId: 'asc' },
+  });
+  const methods = ['cash', 'mobile_money', 'cash', 'bank_transfer', 'mobile_money'] as const;
+  const plans = [[55000, 35000], [55000], [30000, 20000], [90000], [40000]];
+  let n = 0;
+  for (const [i, e] of enrolled.entries()) {
+    if (i % 3 === 2) continue; // a third have paid nothing yet
+    const plan = plans[i % plans.length];
+    for (const [k, amount] of plan.entries()) {
+      n++;
+      const method = methods[(i + k) % methods.length];
+      await prisma.payment.create({
+        data: {
+          tenantId,
+          academicYearId: year.id,
+          studentId: e.studentId,
+          amount,
+          method,
+          reference: method === 'mobile_money' ? `MOMO-${String(482100 + n)}` : method === 'bank_transfer' ? `BT-${String(9100 + n)}` : null,
+          receiptNumber: `RC-2026-${String(n).padStart(5, '0')}`,
+          paidOn: day(k === 0 ? `2026-09-${String(7 + (i % 20)).padStart(2, '0')}` : `2026-11-${String(2 + (i % 25)).padStart(2, '0')}`),
+          recordedByUserId: recordedBy.id,
+          recordedByName: recordedBy.name,
+        },
+      });
+    }
   }
 }
 
@@ -615,8 +881,14 @@ async function main() {
       roleIds.set(r.archetype, role.id);
     }
 
-    await grant(tenant.id, roleIds.get('admin')!, Object.keys(PERMISSIONS), permissionIds);
+    await grant(
+      tenant.id,
+      roleIds.get('admin')!,
+      Object.keys(PERMISSIONS).filter((code) => !PARENT_PERMISSIONS.includes(code)),
+      permissionIds,
+    );
     await grant(tenant.id, roleIds.get('staff')!, TEACHER_PERMISSIONS, permissionIds);
+    await grant(tenant.id, roleIds.get('parent')!, PARENT_PERMISSIONS, permissionIds);
 
     if (s.slug === 'northfield') {
       const examOfficer = await prisma.role.upsert({
@@ -663,6 +935,7 @@ async function main() {
       await seedStudents(tenant.id);
       await seedMarks(tenant.id);
       await seedReadyClass(tenant.id);
+      await seedFinance(tenant.id, { id: admin.user.id, name: `${s.adminFirst} ${s.adminLast}` });
 
       // A teacher account for Ngwa Brenda, linked to her staff record if that record has no account yet.
       const t = DEMO_TEACHER_ACCOUNT;
@@ -693,12 +966,98 @@ async function main() {
         });
         if (officer.created) createdAccounts.push(`${e.email}  (Exam Officer, northfield)`);
       }
+
+      // A Bursar: fees and payments only (FR-ID-01: a role the school made).
+      const bursarRole = await prisma.role.upsert({
+        where: { tenantId_name: { tenantId: tenant.id, name: 'Bursar' } },
+        update: {},
+        create: { tenantId: tenant.id, name: 'Bursar', description: 'Fees, payments, receipts and the cashier report.' },
+      });
+      await grant(tenant.id, bursarRole.id, BURSAR_PERMISSIONS, permissionIds);
+      const bursar = await upsertUser({ tenantId: tenant.id, email: 'bursar@northfield.school', firstName: 'Peter', lastName: 'Achu', passwordHash });
+      await prisma.userRole.upsert({
+        where: { userId_roleId: { userId: bursar.user.id, roleId: bursarRole.id } },
+        update: {},
+        create: { userId: bursar.user.id, roleId: bursarRole.id, tenantId: tenant.id },
+      });
+      if (!(await prisma.staffMember.findFirst({ where: { userId: bursar.user.id }, select: { id: true } }))) {
+        await prisma.staffMember.updateMany({ where: { tenantId: tenant.id, staffNumber: 'STF-0006', userId: null }, data: { userId: bursar.user.id } });
+      }
+      if (bursar.created) createdAccounts.push('bursar@northfield.school  (Bursar, northfield)');
+
+      // A parent following two children of Form 1 A (parent portal, FR-ID-04).
+      const parent = await upsertUser({ tenantId: tenant.id, email: 'parent@northfield.school', firstName: 'Grace', lastName: 'Abena', passwordHash });
+      await prisma.userRole.upsert({
+        where: { userId_roleId: { userId: parent.user.id, roleId: roleIds.get('parent')! } },
+        update: {},
+        create: { userId: parent.user.id, roleId: roleIds.get('parent')!, tenantId: tenant.id },
+      });
+      const form1 = await prisma.schoolClass.findFirst({ where: { tenantId: tenant.id, name: 'Form 1' }, select: { id: true } });
+      const f1a = form1 ? await prisma.section.findFirst({ where: { classId: form1.id, name: 'A' }, select: { id: true } }) : null;
+      if (f1a) {
+        const children = await prisma.enrollment.findMany({
+          where: { tenantId: tenant.id, sectionId: f1a.id, status: 'active' },
+          select: { studentId: true, student: { select: { matricule: true } } },
+        });
+        children.sort((a, b) => a.student.matricule.localeCompare(b.student.matricule));
+        for (const [i, c] of children.slice(0, 2).entries()) {
+          await prisma.guardianLink.upsert({
+            where: { userId_studentId: { userId: parent.user.id, studentId: c.studentId } },
+            update: {},
+            create: { tenantId: tenant.id, userId: parent.user.id, studentId: c.studentId, relationship: i === 0 ? 'Mother' : 'Guardian' },
+          });
+        }
+      }
+      if (parent.created) createdAccounts.push('parent@northfield.school  (Parent of two Form 1 A students, northfield)');
     }
 
     if (s.slug === 'sunrise') {
       await seedAcademic(tenant.id, SUNRISE_ACADEMIC);
       await seedStaff(tenant.id, SUNRISE_STAFF);
       await seedStudents(tenant.id, SUNRISE_STUDENTS);
+    }
+
+    const demo = DEMO_SCHOOLS[s.slug];
+    if (demo) {
+      await seedAcademic(tenant.id, demo.academic);
+      await seedStaff(tenant.id, demo.staff);
+      await seedTeaching(tenant.id, demo.teacherOf);
+      await seedAssessments(tenant.id, demo.assessments, demo.period);
+      await seedStudents(tenant.id, demo.students);
+      await seedMarks(tenant.id, demo.assessments);
+      await seedReadyClass(tenant.id, demo.ready, demo.assessments);
+
+      const t = demo.teacher;
+      const teacher = await upsertUser({ tenantId: tenant.id, email: t.email, firstName: t.firstName, lastName: t.lastName, passwordHash });
+      await prisma.userRole.upsert({
+        where: { userId_roleId: { userId: teacher.user.id, roleId: roleIds.get('staff')! } },
+        update: {},
+        create: { userId: teacher.user.id, roleId: roleIds.get('staff')!, tenantId: tenant.id },
+      });
+      if (!(await prisma.staffMember.findFirst({ where: { userId: teacher.user.id }, select: { id: true } }))) {
+        await prisma.staffMember.updateMany({
+          where: { tenantId: tenant.id, staffNumber: t.staffNumber, userId: null },
+          data: { userId: teacher.user.id },
+        });
+      }
+      if (teacher.created) createdAccounts.push(`${t.email}  (Staff / Teacher, ${s.slug})`);
+
+      if (demo.customRole) {
+        const c = demo.customRole;
+        const role = await prisma.role.upsert({
+          where: { tenantId_name: { tenantId: tenant.id, name: c.name } },
+          update: {},
+          create: { tenantId: tenant.id, name: c.name, description: c.description },
+        });
+        await grant(tenant.id, role.id, c.permissions, permissionIds);
+        const who = await upsertUser({ tenantId: tenant.id, ...c.account, passwordHash });
+        await prisma.userRole.upsert({
+          where: { userId_roleId: { userId: who.user.id, roleId: role.id } },
+          update: {},
+          create: { userId: who.user.id, roleId: role.id, tenantId: tenant.id },
+        });
+        if (who.created) createdAccounts.push(`${c.account.email}  (${c.name}, ${s.slug})`);
+      }
     }
   }
 

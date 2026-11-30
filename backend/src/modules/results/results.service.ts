@@ -33,6 +33,8 @@ import {
   termSummary,
   toReportCards,
 } from './results-rules';
+import { checkGradingOverride, type GradingProfile, resolveProfile, type Tier } from './grading';
+import type { GradingDto } from './dto/results.dto';
 
 /** Results of one section for one term, with what was counted. */
 export interface SectionResults {
@@ -183,6 +185,7 @@ export class ResultsService {
         })
       : [];
 
+    const profile = await this.profile();
     const results = computeTerm({
       subjects: resultSubjects,
       assessments: counted.map((a) => ({ id: a.id, subjectId: a.subjectId, name: a.name, maxScore: a.maxScore, weight: a.weight })),
@@ -194,7 +197,7 @@ export class ResultsService {
         absent: m.absent,
       })),
       students: roster.map((r) => ({ studentId: r.studentId, matricule: r.matricule, fullName: r.fullName })),
-    });
+    }, profile);
 
     return {
       year,
@@ -293,7 +296,7 @@ export class ResultsService {
       const final = r.pending === 0 && r.counted.length > 0;
       lines.push({ sectionId: s.id, label: s.label, state: final ? 'final' : 'in_progress', results: r.results });
     }
-    return { term: { id: term.id, name: term.name }, ...termSummary(lines) };
+    return { term: { id: term.id, name: term.name }, ...termSummary(lines, await this.profile()) };
   }
 
   /** Publishes (or republishes) the final results of a section for a term. */
@@ -387,7 +390,7 @@ export class ResultsService {
     this.requireSchool();
     const year = await this.findYear(yearId);
     const section = await this.findSection(sectionId);
-    return { year, section, ...computeAnnual(await this.termsOfYear(year.id, section.id)) };
+    return { year, section, ...computeAnnual(await this.termsOfYear(year.id, section.id), await this.profile()) };
   }
 
   /**
@@ -423,7 +426,12 @@ export class ResultsService {
       [...enrollments].sort((a, b) => new Date(b.enrolledOn).getTime() - new Date(a.enrolledOn).getTime())[0];
     if (!enrollment) return { year, student, section: null, terms: [], annual: null, classified: 0 };
     const section = await this.findSection(enrollment.sectionId);
-    return { year, student, section, ...studentYear(await this.termsOfYear(year.id, section.id), studentId) };
+    return {
+      year,
+      student,
+      section,
+      ...studentYear(await this.termsOfYear(year.id, section.id), studentId, await this.profile()),
+    };
   }
 
   /**
@@ -475,6 +483,53 @@ export class ResultsService {
     const term = await this.db.term.findFirst({ where: { id }, select: { id: true, name: true, academicYearId: true } });
     if (!term) throw fail(404, { code: 'TERM_NOT_FOUND', message: 'This term does not exist in your school.' });
     return { id: term.id, name: term.name, academicYearId: term.academicYearId };
+  }
+
+  /**
+   * The grading profile of the current school (GET /results/grading): its
+   * tier's default with the school's saved changes.
+   */
+  async profile(): Promise<GradingProfile> {
+    const tenant = currentTenant();
+    if (!tenant) throw fail(400, { code: 'SCHOOL_REQUIRED', message: 'This action needs a school.' });
+    const row = await this.db.tenant.findUnique({ where: { id: tenant.id }, select: { grading: true } });
+    return resolveProfile(tenant.type as Tier, row?.grading ?? null);
+  }
+
+  /**
+   * Saves the school's changes to its grading profile; an empty body goes
+   * back to the tier's default. Published results keep the grading they were
+   * computed with until they are republished.
+   */
+  async saveGrading(actor: AuthContext, dto: GradingDto, ip: string | null): Promise<GradingProfile> {
+    const tenant = currentTenant();
+    if (!tenant) throw fail(400, { code: 'SCHOOL_REQUIRED', message: 'This action needs a school.' });
+    const given = Object.fromEntries(Object.entries(dto).filter(([, v]) => v !== undefined));
+    const reset = Object.keys(given).length === 0;
+    const checked = checkGradingOverride(tenant.type as Tier, given);
+    if (!checked.ok) throw fail(400, { ...checked.problem });
+    const before = await this.profile();
+    await this.db.tenant.update({
+      where: { id: tenant.id },
+      // An empty override means the tier's default (a type-only Prisma import keeps the e2e tests free of the client runtime).
+      data: { grading: (reset ? {} : checked.value) as Prisma.InputJsonValue },
+    });
+    const after = await this.profile();
+    await this.audit.record({
+      action: 'results.grading.changed',
+      tenantId: tenant.id,
+      actorUserId: actor.userId,
+      entity: 'tenant',
+      entityId: tenant.id,
+      detail: {
+        reset,
+        before: { scale: before.scale, passMark: before.passMark, weighting: before.weighting, ranking: before.ranking },
+        after: { scale: after.scale, passMark: after.passMark, weighting: after.weighting, ranking: after.ranking },
+        bands: after.bands.length,
+      },
+      ipAddress: ip,
+    });
+    return after;
   }
 
   private requireSchool(): string {

@@ -20,6 +20,8 @@ import { EnrollmentModule } from './modules/enrollment/enrollment.module';
 import { ResultsModule } from './modules/results/results.module';
 import { DashboardModule } from './modules/dashboard/dashboard.module';
 import { AttendanceModule } from './modules/attendance/attendance.module';
+import { FinanceModule } from './modules/finance/finance.module';
+import { PortalModule } from './modules/portal/portal.module';
 
 @Module({
   imports: [
@@ -52,6 +54,8 @@ import { AttendanceModule } from './modules/attendance/attendance.module';
     AssessmentModule,
     ResultsModule,
     AttendanceModule,
+    FinanceModule,
+    PortalModule,
     DashboardModule,
   ],
 })

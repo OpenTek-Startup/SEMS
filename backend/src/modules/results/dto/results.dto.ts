@@ -1,4 +1,4 @@
-import { IsIn, IsOptional, IsString, IsUUID, MaxLength } from 'class-validator';
+import { ArrayMaxSize, IsArray, IsBoolean, IsIn, IsNumber, IsOptional, IsString, IsUUID, MaxLength } from 'class-validator';
 
 export class ResultsQueryDto {
   @IsUUID('all', { message: 'termId must be an id.' })
@@ -50,4 +50,33 @@ export class StudentResultsQueryDto {
   @IsOptional()
   @IsUUID('all', { message: 'yearId must be an id.' })
   yearId?: string;
+}
+
+/**
+ * A school's grading settings. Anything left out keeps the tier's default;
+ * an empty object goes back to the default. The service checks the values
+ * (results/grading.ts) and answers GRADING_INVALID in plain words.
+ */
+export class GradingDto {
+  @IsOptional()
+  @IsNumber({}, { message: 'scale must be a number.' })
+  scale?: number;
+
+  @IsOptional()
+  @IsNumber({}, { message: 'passMark must be a number.' })
+  passMark?: number;
+
+  @IsOptional()
+  @IsIn(['coefficient', 'equal', 'credits'], { message: 'weighting must be coefficient, equal or credits.' })
+  weighting?: 'coefficient' | 'equal' | 'credits';
+
+  @IsOptional()
+  @IsBoolean({ message: 'ranking must be true or false.' })
+  ranking?: boolean;
+
+  /** [{ min, remark, letter?, points? }], highest first; checked by the service */
+  @IsOptional()
+  @IsArray({ message: 'bands must be a list.' })
+  @ArrayMaxSize(15, { message: 'Give at most 15 grade bands.' })
+  bands?: unknown[];
 }

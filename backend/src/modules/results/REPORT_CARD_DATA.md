@@ -56,3 +56,15 @@ Footer: `totalCoefficient`, `totalPoints`, `average`, "rank `rank` of
 `stats.classified`", `appreciation`, then from `stats`: class average,
 highest, lowest, pass rate. `subjectStats` gives the class average per
 subject if the card shows it.
+
+## Grading profiles (primary, secondary, university)
+
+The numbers follow the school's grading profile (`grading.ts`, `GET
+/api/results/grading`). Each subject line also has `passed`, and for a
+university `letter` and `gradePoints`; the result has `gpa` (on 4.00) and
+`credits: { attempted, earned }`. `coefficient` is the weight actually used:
+1 for every subject in a primary school, the credits for a university.
+Ranks are `null` when the profile has no ranks (university by default), so
+show "–" rather than "rank of". The term results carry `grading` (tier, scale,
+pass mark, weighting, ranking, gpa); copies published before profiles
+existed have none and are secondary.

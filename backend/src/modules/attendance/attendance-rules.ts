@@ -97,3 +97,33 @@ export function attendanceRate(c: Counts): number | null {
   const days = c.present + c.absent + c.late + c.excused;
   return days === 0 ? null : Math.round(((c.present + c.late) / days) * 1000) / 10;
 }
+
+/**
+ * Chronic absence (SRS FR-AC-07). Only unexcused absences count. A student is
+ * flagged at 3 absences or more, or at 10% of the days counted or more (with
+ * at least 2 absences, over 5 days or more, so one bad day is not an alert).
+ * "severe" at 6 absences or more, or 20% of the days or more.
+ */
+export const ABSENCE_ALERT = { absences: 3, rate: 10, minAbsences: 2, minDays: 5, severeAbsences: 6, severeRate: 20 } as const;
+
+export interface AbsenceAlert extends Counts {
+  studentId: string;
+  days: number;
+  /** unexcused absences out of the days counted, in %, 1 decimal */
+  absenceRate: number;
+  level: 'warning' | 'severe';
+}
+
+export function absenceAlerts(totals: ReadonlyMap<string, Counts & { days: number }>): AbsenceAlert[] {
+  const out: AbsenceAlert[] = [];
+  for (const [studentId, t] of totals) {
+    if (t.days === 0 || t.absent === 0) continue;
+    const rate = Math.round((t.absent / t.days) * 1000) / 10;
+    const byCount = t.absent >= ABSENCE_ALERT.absences;
+    const byRate = t.days >= ABSENCE_ALERT.minDays && t.absent >= ABSENCE_ALERT.minAbsences && rate >= ABSENCE_ALERT.rate;
+    if (!byCount && !byRate) continue;
+    const severe = t.absent >= ABSENCE_ALERT.severeAbsences || (t.days >= ABSENCE_ALERT.minDays && rate >= ABSENCE_ALERT.severeRate);
+    out.push({ studentId, ...t, absenceRate: rate, level: severe ? 'severe' : 'warning' });
+  }
+  return out.sort((a, b) => b.absent - a.absent || b.absenceRate - a.absenceRate || a.studentId.localeCompare(b.studentId));
+}

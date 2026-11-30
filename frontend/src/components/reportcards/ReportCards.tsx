@@ -7,6 +7,7 @@ import { apiErrorMessage } from "@/lib/api/baseApi";
 import { useGetReportCardsQuery, type ReportCardData } from "@/lib/api/resultsApi";
 import { PERMISSIONS, useCan } from "@/lib/auth/permissions";
 import { useActiveModules } from "@/lib/modules/useModules";
+import { formatGpa, SECONDARY_GRADING, useTier, vocabulary } from "@/lib/tiers";
 
 const fmt = (v: number | null | undefined) => (v === null || v === undefined ? "" : v.toFixed(2));
 
@@ -16,8 +17,19 @@ function initials(name: string): string {
   return (words.length > 1 ? words.map((w) => w[0]) : [name.slice(0, 2)]).join("").slice(0, 3).toUpperCase();
 }
 
-/** "Sequence 1" -> "Seq 1" for the narrow columns. */
-const shortName = (name: string) => name.replace(/^Sequence\s*/i, "Seq ");
+/** "Sequence 1" -> "Seq 1", "Continuous Assessment" -> "CA", "Final Exam" -> "Exam", for the narrow columns. */
+const shortName = (name: string) =>
+  name
+    .replace(/^Sequence\s*/i, "Seq ")
+    .replace(/^Continuous Assessment/i, "CA")
+    .replace(/^Final Exam/i, "Exam");
+
+/** Who signs, by kind of school. */
+const SIGNATURES = {
+  primary: ["Class teacher", "Parent / guardian", "Head teacher"],
+  secondary: ["Class teacher", "Parent / guardian", "Principal"],
+  university: ["Head of Department", "Registrar", "Dean"],
+} as const;
 
 /**
  * /results/report-cards/[termId]/[sectionId] — the report cards of a class
@@ -32,9 +44,10 @@ export default function ReportCards() {
   const active = modules.codes.has("results");
   const cards = useGetReportCardsQuery({ termId, sectionId }, { skip: !canSee || !active });
   const [only, setOnly] = useState<string>("all");
+  const { words } = useTier();
 
   let blocked: string | null = null;
-  if (!canSee) blocked = "You do not have permission to print report cards.";
+  if (!canSee) blocked = `You do not have permission to print ${words.cards.toLowerCase()}.`;
   else if (!modules.isLoading && !active) blocked = "The Results module is not active for your school.";
 
   const list = cards.data ?? [];
@@ -50,17 +63,17 @@ export default function ReportCards() {
           </Link>
           <div className="mt-2 flex flex-wrap items-end justify-between gap-3">
             <div>
-              <p className="text-sm text-muted">Report cards</p>
+              <p className="text-sm text-muted">{words.cards}</p>
               <h1 className="mt-1 text-[28px] leading-tight font-semibold">
-                {first ? `${first.section.label} · ${first.term.name}` : "Report cards"}
+                {first ? `${first.section.label} · ${first.term.name}` : words.cards}
               </h1>
               {first && (
                 <p className="mt-1 text-sm text-muted">
-                  {list.length} student{list.length === 1 ? "" : "s"} · {first.year.name} ·{" "}
+                  {list.length} {list.length === 1 ? words.learner.toLowerCase() : words.learners.toLowerCase()} · {first.year.name} ·{" "}
                   {first.published ? (
                     <span className="font-semibold text-ok">published results</span>
                   ) : (
-                    <span className="font-semibold text-warn">not published: provisional cards</span>
+                    <span className="font-semibold text-warn">not published: provisional</span>
                   )}
                 </p>
               )}
@@ -74,7 +87,9 @@ export default function ReportCards() {
                     onChange={(e) => setOnly(e.target.value)}
                     className="mt-1 h-10 w-56 rounded-lg border border-line bg-white px-2 text-sm text-ink outline-none focus:border-brand"
                   >
-                    <option value="all">Every student ({list.length})</option>
+                    <option value="all">
+                      Every {words.learner.toLowerCase()} ({list.length})
+                    </option>
                     {list.map((c) => (
                       <option key={c.result.student.studentId} value={c.result.student.studentId}>
                         {c.result.student.fullName}
@@ -87,15 +102,15 @@ export default function ReportCards() {
                   onClick={() => window.print()}
                   className="h-10 rounded-lg bg-brand px-4 text-sm font-semibold text-white hover:bg-brand-dark"
                 >
-                  Print {shown.length === 1 ? "this card" : `${shown.length} cards`}
+                  Print {shown.length === 1 ? "this one" : `${shown.length} ${words.cards.toLowerCase()}`}
                 </button>
               </div>
             )}
           </div>
           {first && !first.published && (
             <p className="mt-4 rounded-lg bg-warn-bg p-3 text-sm text-warn">
-              These results are not published yet, so each card is printed with a PROVISIONAL mark. Publish the results on the
-              Results page to print the official cards.
+              These results are not published yet, so each {words.card.toLowerCase()} is printed with a PROVISIONAL mark. Publish
+              the results on the Results page to print the official ones.
             </p>
           )}
         </div>
@@ -105,13 +120,15 @@ export default function ReportCards() {
             {blocked}
           </p>
         ) : cards.isLoading || modules.isLoading ? (
-          <p className="mt-6 text-sm text-muted">Preparing the report cards…</p>
+          <p className="mt-6 text-sm text-muted">Preparing the {words.cards.toLowerCase()}…</p>
         ) : cards.error ? (
           <p role="alert" className="mt-6 text-sm text-err">
             {apiErrorMessage(cards.error)}
           </p>
         ) : list.length === 0 ? (
-          <p className="mt-6 rounded-lg bg-ground p-4 text-sm text-muted">No student in this class for this term.</p>
+          <p className="mt-6 rounded-lg bg-ground p-4 text-sm text-muted">
+            No {words.learner.toLowerCase()} in this {words.group.toLowerCase()} for this {words.period.toLowerCase()}.
+          </p>
         ) : (
           <div className="mt-6 space-y-8 print:mt-0 print:space-y-0">
             {shown.map((c) => (
@@ -134,8 +151,12 @@ function Box({ label, children, className = "" }: { label: string; children: Rea
 }
 
 /** One A4 report card. */
-function ReportCard({ card }: { card: ReportCardData }) {
+export function ReportCard({ card }: { card: ReportCardData }) {
   const r = card.result;
+  // The grading the results were computed with; older published copies are secondary.
+  const g = card.grading ?? SECONDARY_GRADING;
+  const words = vocabulary(g.tier);
+  const weighted = g.weighting !== "equal";
   const columns = [...new Set(r.subjects.flatMap((l) => (l.marks ?? []).map((m) => m.name)))].sort((a, b) =>
     a.localeCompare(b, undefined, { numeric: true }),
   );
@@ -144,7 +165,7 @@ function ReportCard({ card }: { card: ReportCardData }) {
 
   return (
     <article
-      aria-label={`Report card of ${r.student.fullName}`}
+      aria-label={`${words.card} of ${r.student.fullName}`}
       className="relative mx-auto w-full max-w-[210mm] overflow-hidden rounded-lg border border-line bg-white p-8 text-[13px] text-ink shadow-sm print:max-w-none print:break-after-page print:rounded-none print:border-0 print:p-0 print:shadow-none"
     >
       {!card.published && (
@@ -178,21 +199,23 @@ function ReportCard({ card }: { card: ReportCardData }) {
           <p className="text-lg leading-tight font-bold">{card.school.name}</p>
         </div>
         <div className="text-right">
-          <p className="text-base font-bold tracking-wide uppercase">{card.term.name} report card</p>
+          <p className="text-base font-bold tracking-wide uppercase">
+            {card.term.name} {words.card.toLowerCase()}
+          </p>
           <p className="text-xs text-muted">Academic year {card.year.name}</p>
         </div>
       </div>
 
       <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-4 print:grid-cols-4">
-        <Box label="Student">
+        <Box label={words.learner}>
           <p className="font-semibold">{r.student.fullName}</p>
         </Box>
         <Box label="Matricule">
           <p className="font-mono">{r.student.matricule}</p>
         </Box>
-        <Box label="Class">
+        <Box label={words.group}>
           <p className="font-semibold">
-            {card.section.label} · {card.stats.size} students
+            {card.section.label} · {card.stats.size} {words.learners.toLowerCase()}
           </p>
         </Box>
         <Box label="Results">
@@ -203,18 +226,25 @@ function ReportCard({ card }: { card: ReportCardData }) {
       <table className="mt-4 w-full border-collapse text-left text-[12px]">
         <thead>
           <tr className="bg-ground print:bg-transparent">
-            <th className="border border-ink/30 px-2 py-1.5 font-semibold">Subject</th>
+            <th className="border border-ink/30 px-2 py-1.5 font-semibold">{words.subject}</th>
             {columns.map((name) => (
               <th key={name} className="border border-ink/30 px-1.5 py-1.5 text-right font-semibold whitespace-nowrap">
                 {shortName(name)}
               </th>
             ))}
-            <th className="border border-ink/30 px-1.5 py-1.5 text-right font-semibold">Average /20</th>
-            <th className="border border-ink/30 px-1.5 py-1.5 text-right font-semibold">Coef</th>
-            <th className="border border-ink/30 px-1.5 py-1.5 text-right font-semibold">Avg × coef</th>
-            <th className="border border-ink/30 px-1.5 py-1.5 text-right font-semibold">Rank</th>
-            <th className="border border-ink/30 px-1.5 py-1.5 text-right font-semibold">Class avg</th>
-            <th className="border border-ink/30 px-2 py-1.5 font-semibold">Teacher</th>
+            <th className="border border-ink/30 px-1.5 py-1.5 text-right font-semibold">Average /{g.scale}</th>
+            {weighted && <th className="border border-ink/30 px-1.5 py-1.5 text-right font-semibold">{words.weight ?? "Coef"}</th>}
+            {g.gpa ? (
+              <>
+                <th className="border border-ink/30 px-1.5 py-1.5 text-center font-semibold">Grade</th>
+                <th className="border border-ink/30 px-1.5 py-1.5 text-right font-semibold">Points</th>
+              </>
+            ) : (
+              weighted && <th className="border border-ink/30 px-1.5 py-1.5 text-right font-semibold">Avg × coef</th>
+            )}
+            {g.ranking && <th className="border border-ink/30 px-1.5 py-1.5 text-right font-semibold">Rank</th>}
+            <th className="border border-ink/30 px-1.5 py-1.5 text-right font-semibold">{g.tier === "university" ? "Group avg" : "Class avg"}</th>
+            <th className="border border-ink/30 px-2 py-1.5 font-semibold">{words.teacher}</th>
             <th className="border border-ink/30 px-2 py-1.5 font-semibold">Remark</th>
           </tr>
         </thead>
@@ -231,9 +261,18 @@ function ReportCard({ card }: { card: ReportCardData }) {
                 );
               })}
               <td className="border border-ink/30 px-1.5 py-1 text-right font-mono font-semibold">{fmt(l.average)}</td>
-              <td className="border border-ink/30 px-1.5 py-1 text-right">{l.coefficient}</td>
-              <td className="border border-ink/30 px-1.5 py-1 text-right font-mono">{fmt(l.points)}</td>
-              <td className="border border-ink/30 px-1.5 py-1 text-right">{l.rank ?? ""}</td>
+              {weighted && <td className="border border-ink/30 px-1.5 py-1 text-right">{l.coefficient}</td>}
+              {g.gpa ? (
+                <>
+                  <td className="border border-ink/30 px-1.5 py-1 text-center font-semibold">{l.letter ?? ""}</td>
+                  <td className="border border-ink/30 px-1.5 py-1 text-right font-mono">
+                    {l.gradePoints === null || l.gradePoints === undefined ? "" : l.gradePoints.toFixed(2)}
+                  </td>
+                </>
+              ) : (
+                weighted && <td className="border border-ink/30 px-1.5 py-1 text-right font-mono">{fmt(l.points)}</td>
+              )}
+              {g.ranking && <td className="border border-ink/30 px-1.5 py-1 text-right">{l.rank ?? ""}</td>}
               <td className="border border-ink/30 px-1.5 py-1 text-right font-mono text-muted">{fmt(classAverageOf(l.subjectId))}</td>
               <td className="border border-ink/30 px-2 py-1 text-[11px]">{l.teacher ?? ""}</td>
               <td className="border border-ink/30 px-2 py-1 text-[11px]">{l.appreciation ?? ""}</td>
@@ -245,27 +284,51 @@ function ReportCard({ card }: { card: ReportCardData }) {
               <td key={name} className="border border-ink/30" />
             ))}
             <td className="border border-ink/30" />
-            <td className="border border-ink/30 px-1.5 py-1 text-right">{r.totalCoefficient}</td>
-            <td className="border border-ink/30 px-1.5 py-1 text-right font-mono">{fmt(r.totalPoints)}</td>
-            <td className="border border-ink/30" colSpan={4} />
+            {weighted && <td className="border border-ink/30 px-1.5 py-1 text-right">{r.totalCoefficient}</td>}
+            {g.gpa ? (
+              <td className="border border-ink/30 px-1.5 py-1 text-right" colSpan={2}>
+                {r.credits ? `${r.credits.earned} of ${r.credits.attempted} credits earned` : ""}
+              </td>
+            ) : (
+              weighted && <td className="border border-ink/30 px-1.5 py-1 text-right font-mono">{fmt(r.totalPoints)}</td>
+            )}
+            <td className="border border-ink/30" colSpan={g.ranking ? 4 : 3} />
           </tr>
         </tbody>
       </table>
 
       <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-4 print:grid-cols-4">
-        <Box label="Term average" className="border-2 border-ink">
+        <Box label={`${words.period} average`} className="border-2 border-ink">
           <p className="text-2xl font-bold">
             {r.average !== null ? r.average.toFixed(2) : "—"}
-            <span className="text-sm font-normal text-muted"> /20</span>
+            <span className="text-sm font-normal text-muted"> /{g.scale}</span>
           </p>
         </Box>
-        <Box label="Rank">
-          <p className="text-2xl font-bold">
-            {r.rank ?? "—"}
-            <span className="text-sm font-normal text-muted"> of {card.stats.classified}</span>
-          </p>
-        </Box>
-        <Box label="Class average">
+        {g.gpa ? (
+          <Box label="GPA">
+            <p className="text-2xl font-bold">
+              {formatGpa(r.gpa)}
+              <span className="text-sm font-normal text-muted"> / 4.00</span>
+            </p>
+            {r.credits && (
+              <p className="text-[11px] text-muted">
+                {r.credits.earned} of {r.credits.attempted} credits earned
+              </p>
+            )}
+          </Box>
+        ) : g.ranking ? (
+          <Box label="Rank">
+            <p className="text-2xl font-bold">
+              {r.rank ?? "—"}
+              <span className="text-sm font-normal text-muted"> of {card.stats.classified}</span>
+            </p>
+          </Box>
+        ) : (
+          <Box label="Classified">
+            <p className="text-2xl font-bold">{card.stats.classified}</p>
+          </Box>
+        )}
+        <Box label={g.tier === "university" ? "Group average" : "Class average"}>
           <p className="text-lg font-semibold">{fmt(card.stats.classAverage) || "—"}</p>
           <p className="text-[11px] text-muted">
             Highest {fmt(card.stats.highest) || "—"} · Lowest {fmt(card.stats.lowest) || "—"}
@@ -273,12 +336,20 @@ function ReportCard({ card }: { card: ReportCardData }) {
         </Box>
         <Box label="Overall remark">
           <p className="text-lg font-semibold">{r.appreciation ?? "Not classified"}</p>
-          <p className="text-[11px] text-muted">{r.passed ? "At or above the pass mark (10)" : "Below the pass mark (10)"}</p>
+          <p className="text-[11px] text-muted">
+            {g.tier === "university"
+              ? r.passed
+                ? `${words.period} validated (${g.passMark}/${g.scale} or above)`
+                : `${words.period} not validated (below ${g.passMark}/${g.scale})`
+              : r.passed
+                ? `At or above the pass mark (${g.passMark})`
+                : `Below the pass mark (${g.passMark})`}
+          </p>
         </Box>
       </div>
 
       {card.attendance && (
-        <Box label="Attendance this term" className="mt-4">
+        <Box label={`Attendance this ${words.period.toLowerCase()}`} className="mt-4">
           <p>
             Absences: <strong>{card.attendance.absent}</strong> · Excused absences: <strong>{card.attendance.excused}</strong> · Late
             arrivals: <strong>{card.attendance.late}</strong>
@@ -287,12 +358,12 @@ function ReportCard({ card }: { card: ReportCardData }) {
         </Box>
       )}
 
-      <Box label="Class teacher’s comment" className="mt-4">
+      <Box label={g.tier === "university" ? "Remarks of the jury" : "Class teacher’s comment"} className="mt-4">
         <div className="h-14" />
       </Box>
 
       <div className="mt-6 grid grid-cols-3 gap-6 text-center text-[11px] text-muted">
-        {["Class teacher", "Parent / guardian", "Principal"].map((who) => (
+        {SIGNATURES[g.tier].map((who) => (
           <div key={who}>
             <div className="h-12 border-b border-ink/40" />
             <p className="mt-1">{who}</p>
@@ -305,7 +376,7 @@ function ReportCard({ card }: { card: ReportCardData }) {
           Printed by YESE on {printed}{" "}
           {card.published && card.publishedAt
             ? `from the results published on ${new Date(card.publishedAt).toLocaleDateString()}`
-            : "· PROVISIONAL, not an official report card"}
+            : `· PROVISIONAL, not an official ${words.card.toLowerCase()}`}
         </span>
         <span>
           {r.student.matricule} · {card.term.name} {card.year.name}

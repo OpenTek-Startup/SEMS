@@ -979,6 +979,7 @@ describe('YESE API (e2e)', () => {
           'student.record.view',
           'staff.record.view',
           'academic.structure.view',
+          'student.portal.view',
         ].map((code, i) => ({ id: `f0000000-0000-4000-8000-00000000000${i}`, code }));
       });
 
@@ -1004,13 +1005,14 @@ describe('YESE API (e2e)', () => {
 
         const roles = fakeDb.roles.filter((r) => r.tenantId === school.id);
         expect(roles.map((r) => r.name).sort()).toEqual(['Administrator', 'Parent', 'Staff / Teacher', 'Student']);
-        expect(roles.find((r) => r.archetype === 'admin')!.permissions).toHaveLength(fakeDb.permissions.length);
+        // Everything but the parent portal, which the Parent role gets.
+        expect(roles.find((r) => r.archetype === 'admin')!.permissions).toHaveLength(fakeDb.permissions.length - 1);
         expect(roles.find((r) => r.archetype === 'staff')!.permissions.sort()).toEqual([
           'academic.structure.view',
           'staff.record.view',
           'student.record.view',
         ]);
-        expect(roles.find((r) => r.archetype === 'parent')!.permissions).toEqual([]);
+        expect(roles.find((r) => r.archetype === 'parent')!.permissions).toEqual(['student.portal.view']);
 
         const audit = fakeDb.audit.find((a) => a.action === 'tenant.created');
         expect(audit).toMatchObject({ tenantId: school.id, entity: 'tenant', entityId: school.id, detail: { slug: 'hillside' } });
@@ -1403,7 +1405,8 @@ describe('YESE API (e2e)', () => {
 
         // Names are unique per school only.
         await post(sunrise, '/classes', { name: 'Form 1', level: 1 }).expect(201);
-        expect(fakeDb.classes.rows.map((c) => c.tenantId).sort()).toEqual([NORTHFIELD.id, SUNRISE.id].sort());
+        const byId = (x: unknown, y: unknown) => String(x).localeCompare(String(y));
+        expect(fakeDb.classes.rows.map((c) => c.tenantId).sort(byId)).toEqual([NORTHFIELD.id, SUNRISE.id].sort(byId));
       });
 
       it('every change is written to the audit log of the school', async () => {
@@ -2362,6 +2365,26 @@ describe('YESE API (e2e)', () => {
         ]);
         const fromToday = (await a.get(`/attendance/student?studentId=${bih.id}&from=${day(0)}`).expect(200)).body.data;
         expect(fromToday.totals.days).toBe(1);
+
+        // Absence alerts: Bih misses two more days (3 absences), Eto (Form 1 B) three days.
+        for (const offset of [-2, -3]) {
+          await a.put('/attendance/register', { sectionId: f1a.id, day: day(offset), lines: [{ studentId: bih.id, status: 'absent' }] }).expect(200);
+        }
+        for (const offset of [-1, -2, -3]) {
+          await a.put('/attendance/register', { sectionId: f1b.id, day: day(offset), lines: [{ studentId: eto.id, status: 'absent' }] }).expect(200);
+        }
+        const school = (await a.get(`/attendance/alerts?from=${day(-10)}`).expect(200)).body.data;
+        expect(school).toMatchObject({ from: day(-10), to: day(0), period: null });
+        // Bih: 3 absences out of 4 days (the excused one does not count); Eto: 3 out of 3.
+        expect(school.alerts.map((x: any) => [x.student.fullName, x.section, x.absent, x.excused, x.days, x.level])).toEqual([
+          ['Eto Samuel', 'Form 1 B', 3, 0, 3, 'warning'],
+          ['Bih Clarisse', 'Form 1 A', 3, 1, 4, 'warning'],
+        ]);
+        // The teacher sees only her class; with no term, the default period is the last 30 days.
+        const hers = (await teacher.get('/attendance/alerts').expect(200)).body.data;
+        expect(hers.from).toBe(day(-30));
+        expect(hers.alerts.map((x: any) => x.student.fullName)).toEqual(['Bih Clarisse']);
+        expect((await a.get(`/attendance/alerts?from=${day(0)}&to=${day(-5)}`).expect(400)).body.error.code).toBe('INVALID_PERIOD');
       });
 
       it('the teacher fills the mark sheet of their class, then submits it complete', async () => {
@@ -2519,6 +2542,255 @@ describe('YESE API (e2e)', () => {
         await exams.get(`/results?termId=${s.term.id}`).expect(400);
         const sunrise = api(await as('admin@sunrise.school', 'sunrise'));
         expect((await sunrise.get(url).expect(403)).body.error.code).toBe('MODULE_INACTIVE');
+      });
+
+      it('grades by the school tier: a university gets letters, GPA and credits; the admin can change the profile', async () => {
+        const s = await school();
+        const exams = api(await as('exams@northfield.school'));
+        const teacher = api(await as('teacher@northfield.school'));
+        expect((await exams.get('/results/grading').expect(200)).body.data).toMatchObject({
+          tier: 'secondary',
+          scale: 20,
+          passMark: 10,
+          weighting: 'coefficient',
+          ranking: true,
+          gpa: false,
+        });
+        // Teachers can read it (academic.structure.view), to label their pages.
+        expect((await teacher.get('/results/grading').expect(200)).body.data.tier).toBe('secondary');
+
+        // Northfield becomes a university: MATH's coefficient 4 is now its credits.
+        fakeDb.tenants.find((t) => t.id === NORTHFIELD.id)!.type = 'university';
+        app.get(TenantDirectory).invalidateAll();
+        const seq = await create(teacher, s, { name: 'Final exam' });
+        await save(teacher, seq.id, [[s.ada.id, 16], [s.bih.id, 'ABS'], [s.che.id, 8]]).expect(200);
+        await teacher.post(`/assessments/${seq.id}/submit`).expect(201);
+        await exams.post(`/assessments/${seq.id}/validate`).expect(201);
+        await exams.post(`/assessments/${seq.id}/lock`).expect(201);
+
+        const url = `/results?termId=${s.term.id}&sectionId=${s.f1a.id}`;
+        const uni = (await exams.get(url).expect(200)).body.data.results;
+        expect(uni.grading).toMatchObject({ tier: 'university', weighting: 'credits', ranking: false, gpa: true });
+        // No ranks: name order. 16 is an A (4.00), 8 a D (1.30) and earns no credits.
+        expect(uni.students.map((x: any) => [x.student.fullName, x.average, x.rank, x.gpa, x.credits])).toEqual([
+          ['Abena Ada', 16, null, 4, { attempted: 4, earned: 4 }],
+          ['Bih Clarisse', null, null, null, { attempted: 0, earned: 0 }],
+          ['Che Daniel', 8, null, 1.3, { attempted: 4, earned: 0 }],
+        ]);
+        expect(uni.students[0].subjects.find((l: any) => l.code === 'MATH')).toMatchObject({ letter: 'A', gradePoints: 4, passed: true, rank: null });
+
+        // Changing the profile: only with academic.structure.manage, and only sensible values.
+        expect((await teacher.put('/results/grading', { passMark: 12 }).expect(403)).body.error.code).toBe('PERMISSION_DENIED');
+        expect((await s.a.put('/results/grading', { passMark: 30 }).expect(400)).body.error.code).toBe('GRADING_INVALID');
+        expect((await s.a.put('/results/grading', { bands: [{ min: 10, remark: 'Pass' }, { min: 0, remark: 'Fail' }] }).expect(400)).body.error.message).toMatch(
+          /letter grade/,
+        );
+        await s.a.put('/results/grading', { weird: 1 }).expect(400);
+        const saved = (await s.a.put('/results/grading', { passMark: 12, ranking: true }).expect(200)).body.data;
+        expect(saved).toMatchObject({ tier: 'university', passMark: 12, ranking: true, gpa: true });
+        const ranked = (await exams.get(url).expect(200)).body.data.results;
+        expect(ranked.students.map((x: any) => [x.student.fullName, x.rank, x.passed])).toEqual([
+          ['Abena Ada', 1, true],
+          ['Che Daniel', 2, false],
+          ['Bih Clarisse', null, false],
+        ]);
+        expect(fakeDb.audit.filter((x) => x.action === 'results.grading.changed').map((x) => x.detail)).toEqual([
+          expect.objectContaining({ reset: false, before: expect.objectContaining({ passMark: 10 }), after: expect.objectContaining({ passMark: 12 }) }),
+        ]);
+
+        // An empty body goes back to the tier's default.
+        expect((await s.a.put('/results/grading', {}).expect(200)).body.data).toMatchObject({ passMark: 10, ranking: false });
+      });
+
+      it('a primary school: every subject weighs the same', async () => {
+        const s = await school();
+        const exams = api(await as('exams@northfield.school'));
+        const teacher = api(await as('teacher@northfield.school'));
+        fakeDb.tenants.find((t) => t.id === NORTHFIELD.id)!.type = 'primary';
+        app.get(TenantDirectory).invalidateAll();
+        const lock = async (who: ReturnType<typeof api>, over: object, marks: [string, unknown][]) => {
+          const x = await create(who, s, over);
+          await save(who, x.id, marks).expect(200);
+          await who.post(`/assessments/${x.id}/submit`).expect(201);
+          await exams.post(`/assessments/${x.id}/validate`).expect(201);
+          await exams.post(`/assessments/${x.id}/lock`).expect(201);
+        };
+        await lock(teacher, { name: 'Test 1' }, [[s.ada.id, 16], [s.bih.id, 10], [s.che.id, 8]]);
+        await lock(s.a, { name: 'Test 1', subjectId: s.eng.id }, [[s.ada.id, 10], [s.bih.id, 16], [s.che.id, 9]]);
+        const r = (await exams.get(`/results?termId=${s.term.id}&sectionId=${s.f1a.id}`).expect(200)).body.data.results;
+        // MATH (coefficient 4) and ENG (3) count the same: (16 + 10) / 2 = 13 for both Ada and Bih.
+        expect(r.students.map((x: any) => [x.student.fullName, x.average, x.rank, x.appreciation])).toEqual([
+          ['Abena Ada', 13, 1, 'Fairly good'],
+          ['Bih Clarisse', 13, 1, 'Fairly good'],
+          ['Che Daniel', 8.5, 3, 'Needs improvement'],
+        ]);
+        expect(r.students[0].subjects.map((l: any) => l.coefficient)).toEqual([1, 1]);
+      });
+
+      it('finance: fee items per class, payments with numbered receipts, voids (never deletes), balances, collections', async () => {
+        fakeDb.modules.push({ code: 'finance', name: 'Finance', category: 'business', dependsOn: ['student'] });
+        fakeDb.activate(NORTHFIELD.id, ['finance']);
+        app.get(ModuleRegistryService).invalidateAll();
+        for (const role of fakeDb.roles) {
+          if (role.archetype === 'admin') {
+            role.permissions = [...role.permissions, 'finance.fees.manage', 'finance.payment.record', 'finance.payment.void', 'finance.report.view'];
+          }
+        }
+        const s = await school();
+        const a = s.a;
+        const teacher = api(await as('teacher@northfield.school'));
+        const form1 = fakeDb.classes.rows.find((c) => c.name === 'Form 1')!.id;
+
+        // Fee items: two instalments for Form 1, a levy for every class.
+        await a.post('/finance/fees', { classId: form1, name: 'Tuition, 1st instalment', amount: 50000, dueDate: '2026-09-07' }).expect(201);
+        await a.post('/finance/fees', { classId: form1, name: 'Tuition, 2nd instalment', amount: 40000, dueDate: '2027-01-15' }).expect(201);
+        const levy = (await a.post('/finance/fees', { name: 'PTA levy', amount: 10000 }).expect(201)).body.data;
+        expect(levy).toMatchObject({ className: 'Every class', classId: null, amount: 10000 });
+        expect((await a.post('/finance/fees', { name: 'PTA levy', amount: 5000 }).expect(409)).body.error.code).toBe('FEE_EXISTS');
+        await a.post('/finance/fees', { name: 'Free', amount: 0 }).expect(400);
+        expect((await teacher.post('/finance/fees', { name: 'Sports', amount: 2000 }).expect(403)).body.error.code).toBe('PERMISSION_DENIED');
+        const fees = (await a.get('/finance/fees').expect(200)).body.data;
+        expect(fees.fees.map((f: any) => [f.className, f.name, f.amount])).toEqual([
+          ['Every class', 'PTA levy', 10000],
+          ['Form 1', 'Tuition, 1st instalment', 50000],
+          ['Form 1', 'Tuition, 2nd instalment', 40000],
+        ]);
+
+        // Payments: numbered receipts, never more than what is owed.
+        const first = (await a.post('/finance/payments', { studentId: s.ada.id, amount: 30000, method: 'cash' }).expect(201)).body.data;
+        expect(first.payment).toMatchObject({ receiptNumber: 'RC-2026-00001', amount: 30000, method: 'cash', voided: null });
+        expect(first.balance).toMatchObject({ due: 100000, paid: 30000, balance: 70000, status: 'partial' });
+        expect(first).toMatchObject({ student: { fullName: 'Abena Ada' }, section: { label: 'Form 1 A' }, school: { name: NORTHFIELD.name } });
+        const over = await a.post('/finance/payments', { studentId: s.ada.id, amount: 80000, method: 'cash' }).expect(409);
+        expect(over.body.error).toMatchObject({ code: 'OVERPAYMENT', balance: 70000 });
+        const second = (
+          await a.post('/finance/payments', { studentId: s.ada.id, amount: 70000, method: 'mobile_money', reference: ' MOMO-7781 ' }).expect(201)
+        ).body.data;
+        expect(second.payment).toMatchObject({ receiptNumber: 'RC-2026-00002', reference: 'MOMO-7781' });
+        expect(second.balance).toMatchObject({ balance: 0, status: 'paid' });
+        expect((await a.post('/finance/payments', { studentId: s.ada.id, amount: 1, method: 'cash' }).expect(409)).body.error.code).toBe('NOTHING_OWED');
+        expect((await a.post('/finance/payments', { studentId: s.bih.id, amount: 1000, method: 'cash', paidOn: '2099-01-01' }).expect(400)).body.error.code).toBe(
+          'FUTURE_DAY',
+        );
+        await a.post('/finance/payments', { studentId: s.bih.id, amount: 1000, method: 'cheque' }).expect(400);
+        expect((await teacher.post('/finance/payments', { studentId: s.bih.id, amount: 1000, method: 'cash' }).expect(403)).body.error.code).toBe(
+          'PERMISSION_DENIED',
+        );
+
+        // A wrong payment is voided with a reason; it stays on record and no longer counts.
+        const url = `/finance/payments/${second.payment.id}/void`;
+        expect((await a.post(url, { reason: 'typo' }).expect(400)).body.error.code).toBe('REASON_REQUIRED');
+        const voided = (await a.post(url, { reason: 'Mobile money transfer was reversed by the operator' }).expect(201)).body.data;
+        expect(voided.payment.voided).toMatchObject({ reason: 'Mobile money transfer was reversed by the operator' });
+        expect(voided.balance).toMatchObject({ paid: 30000, balance: 70000, status: 'partial' });
+        expect((await a.post(url, { reason: 'Mobile money transfer was reversed by the operator' }).expect(409)).body.error.code).toBe('ALREADY_VOIDED');
+        expect(fakeDb.payments.rows).toHaveLength(2);
+        expect(fakeDb.audit.filter((x) => x.action.startsWith('finance.payment.')).map((x) => x.action)).toEqual([
+          'finance.payment.recorded',
+          'finance.payment.recorded',
+          'finance.payment.voided',
+        ]);
+        // The next receipt keeps counting up.
+        const third = (await a.post('/finance/payments', { studentId: s.eto.id, amount: 25000, method: 'bank_transfer' }).expect(201)).body.data;
+        expect(third.payment.receiptNumber).toBe('RC-2026-00003');
+
+        // Balances: Form 1 owes 100 000 per student (both sections).
+        const all = (await a.get('/finance/balances').expect(200)).body.data;
+        expect(all.totals).toMatchObject({ students: 4, due: 400000, paid: 55000, balance: 345000, paidUp: 0, partial: 2, unpaid: 2 });
+        expect(all.students.map((x: any) => [x.section.label, x.student.fullName, x.paid, x.status])).toEqual([
+          ['Form 1 A', 'Abena Ada', 30000, 'partial'],
+          ['Form 1 A', 'Bih Clarisse', 0, 'unpaid'],
+          ['Form 1 A', 'Che Daniel', 0, 'unpaid'],
+          ['Form 1 B', 'Eto Samuel', 25000, 'partial'],
+        ]);
+        expect((await a.get(`/finance/balances?sectionId=${s.f1b.id}`).expect(200)).body.data.totals.students).toBe(1);
+
+        const statement = (await a.get(`/finance/statement?studentId=${s.ada.id}`).expect(200)).body.data;
+        expect(statement.fees).toHaveLength(3);
+        expect(statement.payments.map((p: any) => [p.receiptNumber, p.voided !== null])).toEqual([
+          ['RC-2026-00002', true],
+          ['RC-2026-00001', false],
+        ]);
+
+        // Today's collections leave the voided payment out.
+        const today = (await a.get('/finance/collections').expect(200)).body.data;
+        expect(today).toMatchObject({ total: 55000, count: 2, voided: 1, byMethod: { cash: 30000, bank_transfer: 25000, mobile_money: 0 } });
+        expect(today.payments).toHaveLength(3);
+
+        const sunrise = api(await as('admin@sunrise.school', 'sunrise'));
+        expect((await sunrise.get('/finance/fees').expect(403)).body.error.code).toBe('MODULE_INACTIVE');
+      });
+
+      it('guardians and the parent portal: a parent sees only their own children, and only published results', async () => {
+        fakeDb.roles.push({
+          id: 'a0000000-0000-4000-8000-000000000009',
+          tenantId: NORTHFIELD.id,
+          name: 'Parent',
+          archetype: 'parent',
+          permissions: ['student.portal.view'],
+        });
+        for (const role of fakeDb.roles) {
+          if (role.archetype === 'admin') role.permissions = [...role.permissions, 'student.guardian.manage'];
+        }
+        const s = await school();
+        const teacher = api(await as('teacher@northfield.school'));
+        const exams = api(await as('exams@northfield.school'));
+        const seq = await create(teacher, s);
+        await save(teacher, seq.id, [[s.ada.id, 16], [s.bih.id, 'ABS'], [s.che.id, 8]]).expect(200);
+        await teacher.post(`/assessments/${seq.id}/submit`).expect(201);
+        await exams.post(`/assessments/${seq.id}/validate`).expect(201);
+        await exams.post(`/assessments/${seq.id}/lock`).expect(201);
+        await exams.post('/results/publish', { termId: s.term.id, sectionId: s.f1a.id }).expect(201);
+
+        // The school gives Ada's mother an account; the temporary password is shown once.
+        const made = (
+          await s.a
+            .post(`/students/${s.ada.id}/guardians`, { email: 'Grace.Abena@Mail.cm', firstName: 'Grace', lastName: 'Abena', relationship: 'Mother' })
+            .expect(201)
+        ).body.data;
+        expect(made).toMatchObject({
+          created: true,
+          guardian: { email: 'grace.abena@mail.cm', fullName: 'Grace Abena', relationship: 'Mother', pending: true },
+        });
+        expect(made.temporaryPassword).toMatch(/^[A-Za-z0-9]{4}-[A-Za-z0-9]{4}-[A-Za-z0-9]{4}$/);
+        // Her other child (Form 1 B): the same account, no new password.
+        const sibling = (await s.a.post(`/students/${s.eto.id}/guardians`, { email: 'grace.abena@mail.cm', relationship: 'Mother' }).expect(201)).body.data;
+        expect(sibling).toMatchObject({ created: false, temporaryPassword: null });
+        expect((await s.a.post(`/students/${s.ada.id}/guardians`, { email: 'grace.abena@mail.cm' }).expect(409)).body.error.code).toBe('ALREADY_LINKED');
+        expect((await s.a.post(`/students/${s.bih.id}/guardians`, { email: 'someone@mail.cm' }).expect(400)).body.error.code).toBe('NAME_REQUIRED');
+        expect((await teacher.post(`/students/${s.bih.id}/guardians`, { email: 'x@mail.cm', firstName: 'X', lastName: 'Y' }).expect(403)).body.error.code).toBe(
+          'PERMISSION_DENIED',
+        );
+        expect((await teacher.get(`/students/${s.ada.id}/guardians`).expect(200)).body.data.map((g: any) => g.fullName)).toEqual(['Grace Abena']);
+
+        // She signs in (her own password by now) and sees her two children, nothing else.
+        const mother = fakeDb.users.find((u) => u.email === 'grace.abena@mail.cm')!;
+        Object.assign(mother, { passwordHash, mustChangePassword: false });
+        const p = api(await as('grace.abena@mail.cm'));
+        const kids = (await p.get('/portal/children').expect(200)).body.data;
+        expect(kids.map((k: any) => [k.student.fullName, k.section.label, k.relationship])).toEqual([
+          ['Abena Ada', 'Form 1 A', 'Mother'],
+          ['Eto Samuel', 'Form 1 B', 'Mother'],
+        ]);
+        expect(kids[0].results).toEqual([expect.objectContaining({ name: 'First Term', average: 16, rank: 1, classified: 2, passed: true })]);
+        expect(kids[1].results).toEqual([]); // Form 1 B is not published
+        expect(kids[0]).toMatchObject({ attendance: null, fees: null }); // modules off here
+
+        const card = (await p.get(`/portal/report-card?studentId=${s.ada.id}&termId=${s.term.id}`).expect(200)).body.data;
+        expect(card).toMatchObject({ published: true, result: { student: { fullName: 'Abena Ada' }, average: 16 } });
+        expect((await p.get(`/portal/report-card?studentId=${s.eto.id}&termId=${s.term.id}`).expect(404)).body.error.code).toBe('NOT_PUBLISHED');
+        expect((await p.get(`/portal/report-card?studentId=${s.bih.id}&termId=${s.term.id}`).expect(404)).body.error.code).toBe('STUDENT_NOT_FOUND');
+        expect((await p.get('/students').expect(403)).body.error.code).toBe('PERMISSION_DENIED');
+        expect((await p.get(`/results?termId=${s.term.id}&sectionId=${s.f1a.id}`).expect(403)).body.error.code).toBe('PERMISSION_DENIED');
+        expect((await s.a.get('/portal/children').expect(403)).body.error.code).toBe('PERMISSION_DENIED');
+
+        await s.a.del(`/students/${s.eto.id}/guardians/${mother.id}`).expect(200);
+        expect((await p.get('/portal/children').expect(200)).body.data).toHaveLength(1);
+        expect(fakeDb.audit.filter((x) => x.action.startsWith('student.guardian.')).map((x) => x.action)).toEqual([
+          'student.guardian.linked',
+          'student.guardian.linked',
+          'student.guardian.unlinked',
+        ]);
       });
 
       it('deleting an open assessment deletes its marks', async () => {

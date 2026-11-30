@@ -15,26 +15,31 @@
  *     rank and the next rank is skipped (1, 2, 2, 4). No average, no rank.
  *  5. The pass mark is 10/20.
  * Averages are rounded to 2 decimals only when they leave these rules.
+ *
+ * That is the secondary profile. A school's grading profile (grading.ts)
+ * changes the scale, the pass mark, the subject weights (coefficients,
+ * equal for primary, credits for university), the remarks and whether
+ * there are ranks; a university profile adds letter grades, grade points,
+ * the GPA and credits earned.
  */
+
+import { bandFor, defaultProfile, type GradingProfile, weightOf } from './grading';
+
+export type { GradingProfile } from './grading';
 
 export const SCALE = 20;
 export const PASS_MARK = 10;
+
+const SECONDARY = defaultProfile('secondary');
 
 /** Rounds to 2 decimals (12.345 -> 12.35), away from binary noise. */
 export function round2(value: number): number {
   return Math.round((value + Number.EPSILON) * 100) / 100;
 }
 
-/** The usual appreciation for an average out of 20. */
-export function appreciation(average: number | null): string | null {
-  if (average === null) return null;
-  if (average >= 18) return 'Excellent';
-  if (average >= 16) return 'Very good';
-  if (average >= 14) return 'Good';
-  if (average >= 12) return 'Fairly good';
-  if (average >= 10) return 'Average';
-  if (average >= 8) return 'Weak';
-  return 'Poor';
+/** The remark for an average, from the profile's bands (secondary by default). */
+export function appreciation(average: number | null, profile: GradingProfile = SECONDARY): string | null {
+  return bandFor(profile, average)?.remark ?? null;
 }
 
 // ------------------------------------------------------------ input
@@ -102,6 +107,11 @@ export interface SubjectLine {
   appreciation: string | null;
   /** each assessment of the subject, in name order (absent from copies published before this was added) */
   marks?: SubjectMark[];
+  /** at or above the pass mark; null without an average */
+  passed?: boolean | null;
+  /** letter grade and grade points (GPA profiles only, else null) */
+  letter?: string | null;
+  gradePoints?: number | null;
 }
 
 export interface StudentResult {
@@ -115,6 +125,10 @@ export interface StudentResult {
   rank: number | null;
   passed: boolean;
   appreciation: string | null;
+  /** GPA profiles: grade point average over the courses with an average, weighted by credits (else null) */
+  gpa?: number | null;
+  /** GPA profiles: credits of the courses with an average, and of those passed (else null) */
+  credits?: { attempted: number; earned: number } | null;
 }
 
 export interface SubjectStats {
@@ -139,26 +153,48 @@ export interface ClassStats {
   passRate: number | null;
 }
 
+/** How the results were computed (kept with published copies). */
+export interface GradingSummary {
+  tier: GradingProfile['tier'];
+  scale: number;
+  passMark: number;
+  weighting: GradingProfile['weighting'];
+  ranking: boolean;
+  gpa: boolean;
+}
+
+export const gradingSummary = (p: GradingProfile): GradingSummary => ({
+  tier: p.tier,
+  scale: p.scale,
+  passMark: p.passMark,
+  weighting: p.weighting,
+  ranking: p.ranking,
+  gpa: p.gpa,
+});
+
 export interface TermResults {
   /** by rank, then name; unclassified last */
   students: StudentResult[];
   subjects: SubjectStats[];
   stats: ClassStats;
+  /** absent from copies published before grading profiles existed (they are secondary) */
+  grading?: GradingSummary;
 }
 
 // --------------------------------------------------------- the rules
 
-/** Weighted mean on /20 of one student's scores in one subject; null if none. */
+/** Weighted mean on /scale (20 by default) of one student's scores in one subject; null if none. */
 export function subjectAverage(
   assessments: readonly ResultAssessment[],
   scoreOf: (assessmentId: string) => ResultMark | undefined,
+  scale: number = SCALE,
 ): number | null {
   let sum = 0;
   let weights = 0;
   for (const a of assessments) {
     const mark = scoreOf(a.id);
     if (!mark || mark.absent || mark.score === null) continue;
-    sum += (mark.score / a.maxScore) * SCALE * a.weight;
+    sum += (mark.score / a.maxScore) * scale * a.weight;
     weights += a.weight;
   }
   return weights === 0 ? null : sum / weights;
@@ -210,8 +246,25 @@ function stats(values: readonly number[]): { mean: number | null; highest: numbe
 
 const r2 = (v: number | null) => (v === null ? null : round2(v));
 
-/** Results of one section for one term. */
-export function computeTerm(input: TermInput): TermResults {
+/** Credit-weighted grade points of the lines with an average (GPA profiles). */
+function gpaOf(
+  profile: GradingProfile,
+  lines: readonly { average: number | null; weight: number }[],
+): { gpa: number | null; attempted: number; earned: number } {
+  let points = 0;
+  let attempted = 0;
+  let earned = 0;
+  for (const l of lines) {
+    if (l.average === null) continue;
+    points += (bandFor(profile, l.average)?.points ?? 0) * l.weight;
+    attempted += l.weight;
+    if (l.average >= profile.passMark) earned += l.weight;
+  }
+  return { gpa: attempted === 0 ? null : round2(points / attempted), attempted, earned };
+}
+
+/** Results of one section for one term, by the school's grading profile (secondary by default). */
+export function computeTerm(input: TermInput, profile: GradingProfile = SECONDARY): TermResults {
   const markOf = new Map(input.marks.map((m) => [`${m.assessmentId}|${m.studentId}`, m]));
   const bySubject = new Map<string, ResultAssessment[]>();
   for (const a of input.assessments) bySubject.set(a.subjectId, [...(bySubject.get(a.subjectId) ?? []), a]);
@@ -221,7 +274,7 @@ export function computeTerm(input: TermInput): TermResults {
     (bySubject.get(subjectId) ?? []).map((a) => {
       const m = markOf.get(`${a.id}|${studentId}`);
       const scored = m !== undefined && !m.absent && m.score !== null;
-      return { name: a.name, mark: scored ? round2((m.score! / a.maxScore) * 20) : null, absent: m?.absent ?? false };
+      return { name: a.name, mark: scored ? round2((m.score! / a.maxScore) * profile.scale) : null, absent: m?.absent ?? false };
     });
 
   // Raw (unrounded) subject averages per student.
@@ -229,46 +282,62 @@ export function computeTerm(input: TermInput): TermResults {
     student,
     lines: input.subjects.map((subject) => ({
       subject,
-      average: subjectAverage(bySubject.get(subject.subjectId) ?? [], (id) => markOf.get(`${id}|${student.studentId}`)),
+      weight: weightOf(profile, subject.coefficient),
+      average: subjectAverage(
+        bySubject.get(subject.subjectId) ?? [],
+        (id) => markOf.get(`${id}|${student.studentId}`),
+        profile.scale,
+      ),
     })),
   }));
 
   // Subject ranks.
   const subjectRanks = new Map<string, Map<string, number | null>>();
-  for (const subject of input.subjects) {
+  for (const subject of profile.ranking ? input.subjects : []) {
     const ranks = rank(raw, (r) => r.lines.find((l) => l.subject.subjectId === subject.subjectId)!.average);
     subjectRanks.set(subject.subjectId, new Map([...ranks].map(([r, n]) => [r.student.studentId, n])));
   }
 
   const results = raw.map((r) => {
-    const general = generalAverage(r.lines.map((l) => ({ average: l.average, coefficient: l.subject.coefficient })));
+    const general = generalAverage(r.lines.map((l) => ({ average: l.average, coefficient: l.weight })));
     return { r, general };
   });
-  const generalRanks = rank(results, (x) => x.general.average);
+  const generalRanks = profile.ranking ? rank(results, (x) => x.general.average) : new Map<(typeof results)[number], number | null>();
 
   const students: StudentResult[] = results.map((entry) => {
     const { r, general } = entry;
     const average = r2(general.average);
+    const rounded = r.lines.map((l) => ({ average: r2(l.average), weight: l.weight }));
+    const g = profile.gpa ? gpaOf(profile, rounded) : null;
     return {
       student: r.student,
-      subjects: r.lines.map((l) => ({
-        subjectId: l.subject.subjectId,
-        code: l.subject.code,
-        name: l.subject.name,
-        coefficient: l.subject.coefficient,
-        teacher: l.subject.teacher ?? null,
-        average: r2(l.average),
-        points: l.average === null ? null : round2(l.average * l.subject.coefficient),
-        rank: subjectRanks.get(l.subject.subjectId)!.get(r.student.studentId) ?? null,
-        appreciation: appreciation(r2(l.average)),
-        marks: marksOf(l.subject.subjectId, r.student.studentId),
-      })),
+      subjects: r.lines.map((l) => {
+        const avg = r2(l.average);
+        const band = profile.gpa ? bandFor(profile, avg) : null;
+        return {
+          subjectId: l.subject.subjectId,
+          code: l.subject.code,
+          name: l.subject.name,
+          coefficient: l.weight,
+          teacher: l.subject.teacher ?? null,
+          average: avg,
+          points: l.average === null ? null : round2(l.average * l.weight),
+          rank: subjectRanks.get(l.subject.subjectId)?.get(r.student.studentId) ?? null,
+          appreciation: appreciation(avg, profile),
+          marks: marksOf(l.subject.subjectId, r.student.studentId),
+          passed: avg === null ? null : avg >= profile.passMark,
+          letter: band?.letter ?? null,
+          gradePoints: band?.points ?? null,
+        };
+      }),
       totalCoefficient: general.totalCoefficient,
       totalPoints: round2(general.totalPoints),
       average,
       rank: generalRanks.get(entry) ?? null,
-      passed: average !== null && average >= PASS_MARK,
-      appreciation: appreciation(average),
+      passed: average !== null && average >= profile.passMark,
+      appreciation: appreciation(average, profile),
+      gpa: g?.gpa ?? null,
+      credits: g ? { attempted: g.attempted, earned: g.earned } : null,
     };
   });
 
@@ -307,6 +376,7 @@ export function computeTerm(input: TermInput): TermResults {
       passed,
       passRate: averages.length === 0 ? null : Math.round((passed / averages.length) * 1000) / 10,
     },
+    grading: gradingSummary(profile),
   };
 }
 
@@ -338,13 +408,21 @@ export interface ReportCardData {
   subjectStats: SubjectStats[];
   /** the term's registers, when the school uses the Attendance module */
   attendance?: { absent: number; excused: number; late: number; days: number };
+  /** how the results were computed (absent for copies published before grading profiles: secondary) */
+  grading?: GradingSummary;
 }
 
 export function toReportCards(
   header: Pick<ReportCardData, 'school' | 'year' | 'term' | 'section' | 'published' | 'publishedAt'>,
   results: TermResults,
 ): ReportCardData[] {
-  return results.students.map((result) => ({ ...header, result, stats: results.stats, subjectStats: results.subjects }));
+  return results.students.map((result) => ({
+    ...header,
+    result,
+    stats: results.stats,
+    subjectStats: results.subjects,
+    ...(results.grading ? { grading: results.grading } : {}),
+  }));
 }
 
 // -------------------------------------------------------- publication
@@ -427,9 +505,13 @@ export interface AnnualLine {
   /** mean of the term averages the student has; null when none */
   average: number | null;
   rank: number | null;
-  /** promoted at PASS_MARK or more, repeat below; null when not classified */
+  /** promoted at the pass mark or more, repeat below; null when not classified */
   decision: Decision | null;
   appreciation: string | null;
+  /** GPA profiles: the year's GPA over every course, weighted by credits (else null) */
+  gpa?: number | null;
+  /** GPA profiles: credits earned over the year (else null) */
+  creditsEarned?: number | null;
 }
 
 export interface AnnualResults {
@@ -445,7 +527,7 @@ export interface AnnualResults {
  * the promotion decision at the pass mark. Students are those of the
  * latest term given (the current class list).
  */
-export function computeAnnual(terms: readonly TermOfYear[]): AnnualResults {
+export function computeAnnual(terms: readonly TermOfYear[], profile: GradingProfile = SECONDARY): AnnualResults {
   const last = terms[terms.length - 1];
   const students = last ? last.results.students.map((s) => s.student) : [];
   const termLookup = terms.map((t) => new Map(t.results.students.map((s) => [s.student.studentId, s])));
@@ -455,17 +537,28 @@ export function computeAnnual(terms: readonly TermOfYear[]): AnnualResults {
       const r = termLookup[i].get(student.studentId);
       return { termId: t.termId, average: r?.average ?? null, rank: r?.rank ?? null };
     });
-    return { student, terms: perTerm, raw: annualAverage(perTerm.map((p) => p.average)) };
+    // GPA profiles: every course of every term, by its credits.
+    const courses = profile.gpa
+      ? terms.flatMap((_, i) =>
+          (termLookup[i].get(student.studentId)?.subjects ?? []).map((s) => ({ average: s.average, weight: s.coefficient })),
+        )
+      : [];
+    return { student, terms: perTerm, raw: annualAverage(perTerm.map((p) => p.average)), courses };
   });
-  const ranks = rank(lines, (l) => l.raw);
-  const out: AnnualLine[] = lines.map((l) => ({
-    student: l.student,
-    terms: l.terms,
-    average: l.raw,
-    rank: ranks.get(l) ?? null,
-    decision: l.raw === null ? null : l.raw >= PASS_MARK ? 'promoted' : 'repeat',
-    appreciation: appreciation(l.raw),
-  }));
+  const ranks = profile.ranking ? rank(lines, (l) => l.raw) : new Map<(typeof lines)[number], number | null>();
+  const out: AnnualLine[] = lines.map((l) => {
+    const g = profile.gpa ? gpaOf(profile, l.courses) : null;
+    return {
+      student: l.student,
+      terms: l.terms,
+      average: l.raw,
+      rank: ranks.get(l) ?? null,
+      decision: l.raw === null ? null : l.raw >= profile.passMark ? 'promoted' : 'repeat',
+      appreciation: appreciation(l.raw, profile),
+      gpa: g?.gpa ?? null,
+      creditsEarned: g ? g.earned : null,
+    };
+  });
   out.sort(
     (a, b) =>
       (a.rank ?? Infinity) - (b.rank ?? Infinity) ||
@@ -542,7 +635,7 @@ const mean2 = (values: readonly number[]): number | null =>
  * over every class, and the school totals. Works the same on live results and
  * on published copies (it only reads the students' lines).
  */
-export function termSummary(classes: readonly SummaryClassInput[]): TermSummary {
+export function termSummary(classes: readonly SummaryClassInput[], profile: GradingProfile = SECONDARY): TermSummary {
   const subjects = new Map<string, { code: string; name: string; values: number[]; byClass: Record<string, number | null> }>();
   const allAverages: number[] = [];
   let size = 0;
@@ -578,7 +671,7 @@ export function termSummary(classes: readonly SummaryClassInput[]): TermSummary 
   return {
     classes: lines,
     subjects: [...subjects.entries()].map(([subjectId, e]) => {
-      const ok = e.values.filter((v) => v >= PASS_MARK).length;
+      const ok = e.values.filter((v) => v >= profile.passMark).length;
       return {
         subjectId,
         code: e.code,
@@ -621,8 +714,8 @@ export interface StudentYear {
 }
 
 /** One student's results over the year, taken from the class results of each term. */
-export function studentYear(terms: readonly TermOfYear[], studentId: string): StudentYear {
-  const year = computeAnnual(terms);
+export function studentYear(terms: readonly TermOfYear[], studentId: string, profile: GradingProfile = SECONDARY): StudentYear {
+  const year = computeAnnual(terms, profile);
   return {
     terms: terms.map((t) => ({
       termId: t.termId,

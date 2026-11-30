@@ -159,7 +159,7 @@ export class AssessmentService {
     const term = await this.db.term.findFirst({ where: { id: dto.termId }, select: TERM_SELECT });
     if (!term) throw fail(404, { code: 'TERM_NOT_FOUND', message: 'This term does not exist in your school.' });
     const place = await this.place(dto.sectionId, dto.subjectId);
-    await this.assertOwnClass(actor, { academicYearId: term.academicYearId, ...dto });
+    await this.assertOwnClass(actor, { academicYearId: term.academicYearId, sectionId: dto.sectionId, subjectId: dto.subjectId });
 
     const name = cleanName(dto.name);
     const maxScore = dto.maxScore ?? 20;

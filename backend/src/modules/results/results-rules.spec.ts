@@ -134,14 +134,17 @@ describe('results rules', () => {
         subjectId: 'math', code: 'MATH', name: 'Mathematics', coefficient: 4, teacher: 'Ngwa Brenda', average: 15.33, points: 61.33, rank: 2, appreciation: 'Good',
         // 30/40 is 15/20.
         marks: [{ name: 'Sequence 1', mark: 16, absent: false }, { name: 'Sequence 2', mark: 15, absent: false }],
+        passed: true, letter: null, gradePoints: null,
       },
       {
         subjectId: 'eng', code: 'ENG', name: 'English Language', coefficient: 3, teacher: null, average: 12, points: 36, rank: 1, appreciation: 'Fairly good',
         marks: [{ name: 'Sequence 1', mark: 12, absent: false }],
+        passed: true, letter: null, gradePoints: null,
       },
       {
         subjectId: 'civ', code: 'CIV', name: 'Citizenship Education', coefficient: 1, teacher: null, average: 18, points: 18, rank: 1, appreciation: 'Excellent',
         marks: [{ name: 'Sequence 1', mark: 18, absent: false }],
+        passed: true, letter: null, gradePoints: null,
       },
     ]);
     // Bih was absent in Sequence 1 of Mathematics.

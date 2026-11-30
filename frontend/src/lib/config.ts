@@ -6,7 +6,8 @@ export const API_URL =
 // Development only: which school (tenant) the app talks to, sent as X-Tenant.
 // In production the school comes from the subdomain (northfield.yese.app) and
 // the backend ignores this header.
-export const DEV_TENANT = process.env.NEXT_PUBLIC_TENANT ?? "northfield";
+// An empty value falls back to northfield too; the platform is chosen on the sign-in page.
+export const DEV_TENANT = process.env.NEXT_PUBLIC_TENANT || "northfield";
 
 // Development only: the sign-in page can switch school (or the platform) in this
 // browser without editing .env.local. The choice is kept in localStorage; it is

@@ -1,8 +1,8 @@
-import { Body, Controller, Get, Post, Query, Req } from '@nestjs/common';
+import { Body, Controller, Get, Post, Put, Query, Req } from '@nestjs/common';
 import type { Request } from 'express';
 import type { AuthContext } from '../../core/auth/auth.types';
 import { CurrentAuth, RequireModule, RequirePermission } from '../../core/auth/decorators';
-import { AnnualQueryDto, PublishDto, ResultsQueryDto, StudentResultsQueryDto, TermQueryDto, UnpublishDto } from './dto/results.dto';
+import { AnnualQueryDto, GradingDto, PublishDto, ResultsQueryDto, StudentResultsQueryDto, TermQueryDto, UnpublishDto } from './dto/results.dto';
 import { ResultsService } from './results.service';
 
 const ip = (req: Request) => req.ip ?? null;
@@ -15,6 +15,8 @@ const ip = (req: Request) => req.ip ?? null;
  *   GET  /results/annual?sectionId=&yearId=            year averages over the terms, ranks, promotion decisions  (results.compute)
  *   GET  /results/student?studentId=&yearId=           one student's terms and year: averages, ranks, decision  (results.compute)
  *   GET  /results/summary?termId=                      the school's figures for the term: classes, subjects, totals  (results.compute)
+ *   GET  /results/grading                              the school's grading profile (scale, pass mark, weights, bands)  (academic.structure.view)
+ *   PUT  /results/grading     { scale?, passMark?, weighting?, ranking?, bands? }   change it; {} = tier default  (academic.structure.manage)
  *   POST /results/publish     { termId, sectionId }            publish or republish final results  (results.publish)
  *   POST /results/unpublish   { termId, sectionId, reason }    withdraw published results  (results.publish)
  *
@@ -60,6 +62,18 @@ export class ResultsController {
   @RequirePermission('results.compute')
   summary(@Query() query: TermQueryDto) {
     return this.results.summary(query.termId);
+  }
+
+  @Get('grading')
+  @RequirePermission('academic.structure.view')
+  grading() {
+    return this.results.profile();
+  }
+
+  @Put('grading')
+  @RequirePermission('academic.structure.manage')
+  saveGrading(@CurrentAuth() auth: AuthContext, @Body() dto: GradingDto, @Req() req: Request) {
+    return this.results.saveGrading(auth, dto, ip(req));
   }
 
   @Post('publish')

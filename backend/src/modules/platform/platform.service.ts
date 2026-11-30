@@ -4,7 +4,7 @@ import { AuditService } from '../../core/audit/audit.service';
 import { normalizeEmail } from '../../core/auth/auth-rules';
 import type { AuthContext } from '../../core/auth/auth.types';
 import { ModuleRegistryService, type SchoolModules } from '../../core/modules/module-registry.service';
-import { BASE_ROLES, TEACHER_PERMISSIONS } from '../../core/tenancy/school-template';
+import { BASE_ROLES, PARENT_PERMISSIONS, TEACHER_PERMISSIONS } from '../../core/tenancy/school-template';
 import { TenantDirectory } from '../../core/tenancy/tenant-directory.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { generateTemporaryPassword } from '../users/user-rules';
@@ -78,8 +78,10 @@ export class PlatformService {
         }
 
         const grants = [
-          { roleId: roleIds.get('admin')!, ids: catalogue.map((p) => p.id) },
+          // Every permission but the parent portal's (an administrator follows no child through it).
+          { roleId: roleIds.get('admin')!, ids: catalogue.filter((p) => !PARENT_PERMISSIONS.includes(p.code)).map((p) => p.id) },
           { roleId: roleIds.get('staff')!, ids: permissionIdsFor(TEACHER_PERMISSIONS, catalogue) },
+          { roleId: roleIds.get('parent')!, ids: permissionIdsFor(PARENT_PERMISSIONS, catalogue) },
         ];
         for (const g of grants) {
           if (g.ids.length === 0) continue;

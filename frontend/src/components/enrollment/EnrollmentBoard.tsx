@@ -12,6 +12,7 @@ import {
   type SectionCount,
 } from "@/lib/api/enrollmentApi";
 import { useGetStudentsQuery } from "@/lib/api/studentsApi";
+import { useTier } from "@/lib/tiers";
 import { PERMISSIONS, useCan } from "@/lib/auth/permissions";
 import { useActiveModules } from "@/lib/modules/useModules";
 import { Badge, Notice, smallButton, smallPrimaryButton, dangerButton, type Message } from "@/components/academic/academicUi";
@@ -37,16 +38,17 @@ export default function EnrollmentBoard() {
   const sections = overview.data?.sections ?? [];
   const section: SectionCount | undefined = sections.find((s) => s.sectionId === picked) ?? sections[0];
   const [message, setMessage] = useState<Message>(null);
+  const { words } = useTier();
 
   let blocked: string | null = null;
-  if (!canView) blocked = "You do not have permission to see the classes of this school.";
+  if (!canView) blocked = `You do not have permission to see the ${words.groups.toLowerCase()} of this school.`;
   else if (!modules.isLoading && !active) blocked = "The Enrollment module is not active for your school.";
 
   return (
     <div className="flex flex-1 flex-col">
       <main className="mx-auto w-full max-w-6xl flex-1 px-6 py-8">
         <p className="text-sm text-muted">People</p>
-        <h1 className="mt-1 text-[28px] leading-tight font-semibold">Classes &amp; enrollment</h1>
+        <h1 className="mt-1 text-[28px] leading-tight font-semibold">{words.groups} &amp; enrollment</h1>
         {blocked ? (
           <p role="alert" className="mt-4 rounded-lg bg-warn-bg p-4 text-sm text-warn">
             {blocked}

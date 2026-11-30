@@ -1,4 +1,4 @@
-import { attendanceRate, checkRegisterDay, countStatuses, isWeekend, registerLines, studentTotals } from './attendance-rules';
+import { absenceAlerts, attendanceRate, checkRegisterDay, countStatuses, isWeekend, registerLines, studentTotals } from './attendance-rules';
 
 describe('attendance rules', () => {
   it("today's register is open to its teacher; a past day needs edit_late; a future day never", () => {
@@ -48,5 +48,27 @@ describe('attendance rules', () => {
     // present or late: 2 of 3 days.
     expect(attendanceRate(t.get('ada')!)).toBe(66.7);
     expect(attendanceRate({ present: 0, absent: 0, late: 0, excused: 0 })).toBeNull();
+  });
+});
+
+describe('absence alerts', () => {
+  const t = (absent: number, days: number, excused = 0) => ({ present: days - absent - excused, absent, late: 0, excused, days });
+  it('flags 3 absences, or 10% of the days; excused absences do not count', () => {
+    const alerts = absenceAlerts(
+      new Map([
+        ['three', t(3, 40)], // 3 absences: warning
+        ['rate', t(2, 10)], // 20% over 10 days: severe by rate
+        ['short', t(2, 4)], // 2 of 4 days: too few days to judge by rate
+        ['once', t(1, 5)], // one absence: never
+        ['excused', t(0, 10, 6)], // only excused
+        ['many', t(7, 60)], // 7 absences: severe
+        ['none', t(0, 0)],
+      ]),
+    );
+    expect(alerts.map((a) => [a.studentId, a.absent, a.absenceRate, a.level])).toEqual([
+      ['many', 7, 11.7, 'severe'],
+      ['three', 3, 7.5, 'warning'],
+      ['rate', 2, 20, 'severe'],
+    ]);
   });
 });
