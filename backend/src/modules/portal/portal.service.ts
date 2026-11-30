@@ -97,22 +97,20 @@ export class PortalService {
       where: { id: { in: links.map((l) => l.userId) } },
       select: { id: true, email: true, firstName: true, lastName: true, status: true, lastLoginAt: true },
     });
-    return links
-      .map((l) => {
-        const u = users.find((x) => x.id === l.userId);
-        return u
-          ? {
-              userId: u.id,
-              fullName: `${u.firstName} ${u.lastName}`,
-              email: u.email,
-              relationship: l.relationship,
-              status: u.status,
-              pending: !u.lastLoginAt,
-            }
-          : null;
-      })
-      .filter((g): g is GuardianView => g !== null)
-      .sort((a, b) => a.fullName.localeCompare(b.fullName));
+    const out: GuardianView[] = [];
+    for (const l of links) {
+      const u = users.find((x) => x.id === l.userId);
+      if (!u) continue;
+      out.push({
+        userId: u.id,
+        fullName: `${u.firstName} ${u.lastName}`,
+        email: u.email,
+        relationship: l.relationship,
+        status: String(u.status),
+        pending: !u.lastLoginAt,
+      });
+    }
+    return out.sort((a, b) => a.fullName.localeCompare(b.fullName));
   }
 
   /**
