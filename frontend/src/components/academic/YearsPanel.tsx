@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, type FormEvent } from "react";
+import { useTier } from "@/lib/tiers";
 import { apiErrorMessage } from "@/lib/api/baseApi";
 import {
   useCreateTermMutation,
@@ -103,6 +104,7 @@ type Run = (action: () => Promise<unknown>, ok: string) => Promise<boolean>;
 function YearCard({ year, canManage, run }: { year: AcademicYear; canManage: boolean; run: Run }) {
   const [editing, setEditing] = useState(false);
   const [addingTerm, setAddingTerm] = useState(false);
+  const { words } = useTier();
   const [updateYear, updating] = useUpdateYearMutation();
   const [setCurrent] = useSetCurrentYearMutation();
   const [deleteYear] = useDeleteYearMutation();
@@ -169,21 +171,21 @@ function YearCard({ year, canManage, run }: { year: AcademicYear; canManage: boo
 
       <div className="px-5 py-4">
         <div className="flex items-center justify-between">
-          <h3 className="text-xs font-semibold uppercase tracking-wider text-muted">Terms</h3>
+          <h3 className="text-xs font-semibold uppercase tracking-wider text-muted">{words.periods}</h3>
           {canManage && !addingTerm && (
             <button type="button" className={smallButton} onClick={() => setAddingTerm(true)}>
-              Add a term
+              Add a {words.period.toLowerCase()}
             </button>
           )}
         </div>
 
         {addingTerm && (
           <DatedForm
-            title={`New term of ${year.name}`}
-            namePlaceholder="First Term"
+            title={`New ${words.period.toLowerCase()} of ${year.name}`}
+            namePlaceholder={`First ${words.period}`}
             initial={EMPTY}
             busy={creatingTerm.isLoading}
-            submitLabel="Add term"
+            submitLabel={`Add ${words.period.toLowerCase()}`}
             onCancel={() => setAddingTerm(false)}
             onSubmit={async (value) => {
               const done = await run(

@@ -6,13 +6,16 @@ import { apiErrorMessage } from "@/lib/api/baseApi";
 import { useGetSectionsQuery, useGetYearsQuery } from "@/lib/api/academicApi";
 import {
   useGetAnnualQuery,
+  useGetGradingQuery,
   useGetPublicationsQuery,
   useGetSummaryQuery,
   useGetResultsQuery,
   usePublishResultsMutation,
   useUnpublishResultsMutation,
+  type GradingSummary,
   type SectionResults,
 } from "@/lib/api/resultsApi";
+import { formatGpa, SECONDARY_GRADING, useTier, type Vocabulary } from "@/lib/tiers";
 import { PERMISSIONS, useCan } from "@/lib/auth/permissions";
 import { useActiveModules } from "@/lib/modules/useModules";
 import { useAppSelector } from "@/store/hooks";
@@ -26,6 +29,19 @@ const pct = (v: number | null) => (v === null ? "—" : `${v}%`);
 
 type View = "term" | "year" | "summary";
 
+/** The school's grading (scale, pass mark, ranks, GPA); secondary until it is loaded. */
+function useGrading(skip = false): GradingSummary {
+  const { data } = useGetGradingQuery(undefined, { skip });
+  return data ?? SECONDARY_GRADING;
+}
+
+/** "Coef. 4", "6 credits", or nothing when every subject weighs the same. */
+function weightLabel(g: GradingSummary, coefficient: number): string | null {
+  if (g.weighting === "equal") return null;
+  if (g.weighting === "credits") return `${coefficient} cr`;
+  return `×${coefficient}`;
+}
+
 /** One CSV field: quoted when it holds a comma, a quote or a line break. */
 function csvField(value: string | number | null): string {
   const text = value === null ? "" : String(value);
@@ -33,19 +49,37 @@ function csvField(value: string | number | null): string {
 }
 
 /** Downloads the term results of the class shown as a CSV file (opens in Excel). */
-function downloadCsv(r: SectionResults) {
+function downloadCsv(r: SectionResults, g: GradingSummary, words: Vocabulary) {
   const subjects = r.results.students[0]?.subjects ?? [];
+  const weight = (c: number) => (g.weighting === "equal" ? "" : g.weighting === "credits" ? ` (${c} credits)` : ` (x${c})`);
   const rows: (string | number | null)[][] = [
-    ["Rank", "Matricule", "Student", ...subjects.map((s) => `${s.code} (x${s.coefficient})`), "Average", "Appreciation"],
+    [
+      ...(g.ranking ? ["Rank"] : []),
+      "Matricule",
+      words.learner,
+      ...subjects.flatMap((s) => (g.gpa ? [`${s.code}${weight(s.coefficient)}`, `${s.code} grade`] : [`${s.code}${weight(s.coefficient)}`])),
+      `Average /${g.scale}`,
+      ...(g.gpa ? ["GPA", "Credits earned"] : []),
+      "Appreciation",
+    ],
     ...r.results.students.map((st) => [
-      st.rank,
+      ...(g.ranking ? [st.rank] : []),
       st.student.matricule,
       st.student.fullName,
-      ...st.subjects.map((l) => l.average),
+      ...st.subjects.flatMap((l) => (g.gpa ? [l.average, l.letter ?? null] : [l.average])),
       st.average,
+      ...(g.gpa ? [st.gpa ?? null, st.credits ? `${st.credits.earned}/${st.credits.attempted}` : null] : []),
       st.appreciation ?? "Not classified",
     ]),
-    ["", "", "Class average", ...r.results.subjects.map((s) => s.classAverage), r.results.stats.classAverage, ""],
+    [
+      ...(g.ranking ? [""] : []),
+      "",
+      "Class average",
+      ...r.results.subjects.flatMap((s) => (g.gpa ? [s.classAverage, ""] : [s.classAverage])),
+      r.results.stats.classAverage,
+      ...(g.gpa ? ["", ""] : []),
+      "",
+    ],
   ];
   const text = rows.map((row) => row.map(csvField).join(",")).join("\r\n");
   // The byte order mark lets Excel read the accents correctly.
@@ -71,6 +105,8 @@ export default function ResultsBoard() {
   const modules = useActiveModules();
   const active = modules.codes.has("results");
   const skip = !canView || !active;
+  const { words } = useTier();
+  const profile = useGrading(skip);
   const years = useGetYearsQuery(undefined, { skip });
   const sections = useGetSectionsQuery(undefined, { skip });
   const year = years.data?.find((y) => y.isCurrent);
@@ -93,6 +129,8 @@ export default function ResultsBoard() {
 
   const r = results.data;
   const subjects = r?.results.students[0]?.subjects ?? [];
+  // The grading the results were computed with (a published copy keeps its own).
+  const g = r?.results.grading ?? profile;
 
   return (
     <div className="flex flex-1 flex-col">
@@ -127,11 +165,11 @@ export default function ResultsBoard() {
             <div className="flex gap-2 print:hidden">
               {view === "term" && r && canReportCards && (
                 <Link href={`/results/report-cards/${r.term.id}/${r.section.id}`} className={`${smallButton} inline-flex items-center`}>
-                  Report cards
+                  {words.cards}
                 </Link>
               )}
               {view === "term" && r && (
-                <button type="button" className={smallButton} onClick={() => downloadCsv(r)}>
+                <button type="button" className={smallButton} onClick={() => downloadCsv(r, g, words)}>
                   Download CSV
                 </button>
               )}
@@ -149,7 +187,7 @@ export default function ResultsBoard() {
           <p className="mt-4 text-sm text-muted">Loading…</p>
         ) : !year || year.terms.length === 0 ? (
           <p className="mt-4 rounded-lg bg-ground p-4 text-sm text-muted">
-            The current academic year has no terms yet. Set them up in Academic structure.
+            The current academic year has no {words.periods.toLowerCase()} yet. Set them up in Academic structure.
           </p>
         ) : (
           <>
@@ -157,7 +195,7 @@ export default function ResultsBoard() {
               <ViewTabs value={view} onChange={setView} />
               {view !== "year" && (
               <label className="block w-48 text-xs font-medium text-muted">
-                Term
+                {words.period}
                 <select value={term} onChange={(e) => setTermId(e.target.value)} className={selectClass}>
                   {year.terms.map((t) => (
                     <option key={t.id} value={t.id}>
@@ -168,8 +206,8 @@ export default function ResultsBoard() {
               </label>
               )}
               {view !== "summary" && (
-              <label className="block w-48 text-xs font-medium text-muted">
-                Class
+              <label className="block w-56 text-xs font-medium text-muted">
+                {words.group}
                 <select value={section} onChange={(e) => setSectionId(e.target.value)} className={selectClass}>
                   {(sections.data ?? []).map((s) => (
                     <option key={s.id} value={s.id}>
@@ -223,31 +261,39 @@ export default function ResultsBoard() {
                     {r.pending > 0 && `, ${r.pending} not counted yet`}
                   </span>
                 </p>
-                <KeyFigures results={r} />
+                <KeyFigures results={r} g={g} words={words} />
 
                 {r.results.students.length === 0 ? (
-                  <p className="mt-4 rounded-lg bg-ground p-4 text-sm text-muted">No student in this class.</p>
+                  <p className="mt-4 rounded-lg bg-ground p-4 text-sm text-muted">No {words.learner.toLowerCase()} in this {words.group.toLowerCase()}.</p>
                 ) : (
                   <div className="mt-4 overflow-x-auto rounded-xl border border-line bg-white">
                     <table className="w-full text-left text-sm">
                       <thead className="border-b border-line bg-ground text-xs uppercase tracking-wider text-muted">
                         <tr>
-                          <th className="px-3 py-2 font-semibold">Rank</th>
-                          <th className="px-3 py-2 font-semibold">Student</th>
+                          {g.ranking && <th className="px-3 py-2 font-semibold">Rank</th>}
+                          <th className="px-3 py-2 font-semibold">{words.learner}</th>
                           {subjects.map((s) => (
-                            <th key={s.subjectId} className="px-2 py-2 text-right font-semibold" title={`${s.name}, coefficient ${s.coefficient}`}>
+                            <th
+                              key={s.subjectId}
+                              className="px-2 py-2 text-right font-semibold"
+                              title={`${s.name}${words.weight ? `, ${words.weight.toLowerCase()} ${s.coefficient}` : ""}`}
+                            >
                               {s.code}
-                              <span className="block font-normal normal-case">×{s.coefficient}</span>
+                              {weightLabel(g, s.coefficient) && (
+                                <span className="block font-normal normal-case">{weightLabel(g, s.coefficient)}</span>
+                              )}
                             </th>
                           ))}
                           <th className="px-3 py-2 text-right font-semibold">Average</th>
+                          {g.gpa && <th className="px-3 py-2 text-right font-semibold">GPA</th>}
+                          {g.gpa && <th className="px-3 py-2 text-right font-semibold">Credits</th>}
                           <th className="px-3 py-2 font-semibold">Appreciation</th>
                         </tr>
                       </thead>
                       <tbody>
                         {r.results.students.map((st) => (
                           <tr key={st.student.studentId} className="border-b border-line last:border-0">
-                            <td className="px-3 py-1.5 font-semibold">{st.rank ?? "—"}</td>
+                            {g.ranking && <td className="px-3 py-1.5 font-semibold">{st.rank ?? "—"}</td>}
                             <td className="px-3 py-1.5">
                               {st.student.fullName}
                               <span className="ml-1 font-mono text-xs text-muted">{st.student.matricule}</span>
@@ -255,20 +301,27 @@ export default function ResultsBoard() {
                             {st.subjects.map((l) => (
                               <td
                                 key={l.subjectId}
-                                className={`px-2 py-1.5 text-right font-mono ${l.average !== null && l.average < 10 ? "text-err" : ""}`}
+                                className={`px-2 py-1.5 text-right font-mono ${l.average !== null && l.average < g.passMark ? "text-err" : ""}`}
                               >
                                 {fmt(l.average)}
+                                {g.gpa && l.letter && <span className="ml-1 text-xs font-semibold">{l.letter}</span>}
                               </td>
                             ))}
                             <td className={`px-3 py-1.5 text-right font-mono font-semibold ${st.passed ? "" : "text-err"}`}>{fmt(st.average)}</td>
+                            {g.gpa && <td className="px-3 py-1.5 text-right font-mono font-semibold">{formatGpa(st.gpa)}</td>}
+                            {g.gpa && (
+                              <td className="px-3 py-1.5 text-right font-mono text-xs">
+                                {st.credits ? `${st.credits.earned}/${st.credits.attempted}` : "—"}
+                              </td>
+                            )}
                             <td className="px-3 py-1.5 text-xs">{st.appreciation ?? "Not classified"}</td>
                           </tr>
                         ))}
                       </tbody>
                       <tfoot className="border-t border-line bg-ground text-xs text-muted">
                         <tr>
-                          <td className="px-3 py-2" colSpan={2}>
-                            Class average per subject
+                          <td className="px-3 py-2" colSpan={g.ranking ? 2 : 1}>
+                            Class average per {words.subject.toLowerCase()}
                           </td>
                           {r.results.subjects.map((s) => (
                             <td key={s.subjectId} className="px-2 py-2 text-right font-mono">
@@ -276,6 +329,7 @@ export default function ResultsBoard() {
                             </td>
                           ))}
                           <td className="px-3 py-2 text-right font-mono">{fmt(r.results.stats.classAverage)}</td>
+                          {g.gpa && <td colSpan={2} />}
                           <td />
                         </tr>
                       </tfoot>
@@ -294,6 +348,7 @@ export default function ResultsBoard() {
 /** Publication state of the class shown, with Publish / Republish / Withdraw for holders of results.publish. */
 function PublicationBar(props: { results: SectionResults; canPublish: boolean; onMessage: (m: Message) => void }) {
   const r = props.results;
+  const { words } = useTier();
   const [publish, publishing] = usePublishResultsMutation();
   const [unpublish, withdrawing] = useUnpublishResultsMutation();
   const p = r.publication;
@@ -304,8 +359,8 @@ function PublicationBar(props: { results: SectionResults; canPublish: boolean; o
   async function doPublish() {
     const again = p !== null;
     const question = again
-      ? `Republish the results of ${r.section.label} for ${r.term.name}? Report cards will print the new results.`
-      : `Publish the results of ${r.section.label} for ${r.term.name}? Report cards will print these results.`;
+      ? `Republish the results of ${r.section.label} for ${r.term.name}? ${words.cards} will print the new results.`
+      : `Publish the results of ${r.section.label} for ${r.term.name}? ${words.cards} will print these results.`;
     if (!window.confirm(question)) return;
     props.onMessage(null);
     try {
@@ -322,7 +377,7 @@ function PublicationBar(props: { results: SectionResults; canPublish: boolean; o
     props.onMessage(null);
     try {
       await unpublish({ ...target, reason }).unwrap();
-      props.onMessage({ kind: "ok", text: `Results of ${r.section.label} withdrawn. Report cards are provisional again.` });
+      props.onMessage({ kind: "ok", text: `Results of ${r.section.label} withdrawn. ${words.cards} are provisional again.` });
     } catch (err) {
       props.onMessage({ kind: "error", text: apiErrorMessage(err) });
     }
@@ -353,13 +408,13 @@ function PublicationBar(props: { results: SectionResults; canPublish: boolean; o
         <p className="mt-1.5 text-sm leading-relaxed text-muted">
           {state === "published" && p && (
             <>
-              Published on {new Date(p.publishedAt).toLocaleString()} by {p.publishedBy || "—"}. Report cards and the student page
+              Published on {new Date(p.publishedAt).toLocaleString()} by {p.publishedBy || "—"}. {words.cards} and the {words.learner.toLowerCase()} page
               show this copy, even if a mark is changed later.
             </>
           )}
-          {state === "changed" && "Republishing would change the results below. Until then, report cards keep the published copy."}
+          {state === "changed" && `Republishing would change the results below. Until then, ${words.cards.toLowerCase()} keep the published copy.`}
           {state === "final" &&
-            "Publishing freezes a copy of these results. Report cards and the student page show the published copy, even if a mark is changed later. You can republish or withdraw it, with a reason."}
+            `Publishing freezes a copy of these results. ${words.cards} and the ${words.learner.toLowerCase()} page show the published copy, even if a mark is changed later. You can republish or withdraw it, with a reason.`}
           {state === "open" &&
             (r.provisional
               ? "This preview counts assessments that are not locked yet. Untick the preview to see the official results."
@@ -438,23 +493,39 @@ function FigureCards({ cards }: { cards: { label: string; value: string; note: s
 }
 
 /** The class figures at a glance, as cards. */
-function KeyFigures({ results }: { results: SectionResults }) {
+function KeyFigures({ results, g, words }: { results: SectionResults; g: GradingSummary; words: Vocabulary }) {
   const s = results.results.stats;
   const below = s.classified - s.passed;
+  const gpas = results.results.students.map((x) => x.gpa).filter((v): v is number => typeof v === "number");
+  const meanGpa = gpas.length ? gpas.reduce((a, b) => a + b, 0) / gpas.length : null;
   const cards: { label: string; value: string; note: string; alert?: boolean }[] = [
     {
       label: "Classified",
       value: `${s.classified} / ${s.size}`,
-      note: s.classified === s.size ? "every student has an average" : `${s.size - s.classified} without an average`,
+      note: s.classified === s.size ? `every ${words.learner.toLowerCase()} has an average` : `${s.size - s.classified} without an average`,
     },
-    { label: "Class average", value: fmt(s.classAverage), note: "out of 20", alert: s.classAverage !== null && s.classAverage < 10 },
+    {
+      label: g.gpa ? "Mean GPA" : "Class average",
+      value: g.gpa ? formatGpa(meanGpa) : fmt(s.classAverage),
+      note: g.gpa ? `class average ${fmt(s.classAverage)} / ${g.scale}` : `out of ${g.scale}`,
+      alert: s.classAverage !== null && s.classAverage < g.passMark,
+    },
     {
       label: "Highest · lowest",
       value: `${fmt(s.highest)} · ${fmt(s.lowest)}`,
       note: s.highest !== null && s.lowest !== null ? `a spread of ${(s.highest - s.lowest).toFixed(2)} points` : "—",
     },
-    { label: "At 10 or above", value: String(s.passed), note: s.passRate !== null ? `${s.passRate}% of those classified` : "—" },
-    { label: "Below 10", value: String(below), note: below > 0 ? "to follow up with the class teacher" : "nobody", alert: below > 0 },
+    {
+      label: g.gpa ? "Semester validated" : `At ${g.passMark} or above`,
+      value: String(s.passed),
+      note: s.passRate !== null ? `${s.passRate}% of those classified` : "—",
+    },
+    {
+      label: g.gpa ? "Not validated" : `Below ${g.passMark}`,
+      value: String(below),
+      note: below > 0 ? (g.tier === "university" ? "to see the academic adviser" : "to follow up with the class teacher") : "nobody",
+      alert: below > 0,
+    },
   ];
   return <FigureCards cards={cards} />;
 }
@@ -462,7 +533,11 @@ function KeyFigures({ results }: { results: SectionResults }) {
 /** Year results of a class: each term's average, the year average, rank and decision. */
 function AnnualView({ sectionId }: { sectionId: string }) {
   const annual = useGetAnnualQuery(sectionId);
+  const g = useGrading();
+  const { tier, words } = useTier();
   const a = annual.data;
+  const promoted = tier === "university" ? "Progresses" : "Promoted";
+  const repeat = tier === "university" ? "Repeats the level" : "Repeats the class";
   if (annual.isLoading) return <p className="mt-6 text-sm text-muted">Computing…</p>;
   if (annual.error) {
     return (
@@ -482,19 +557,23 @@ function AnnualView({ sectionId }: { sectionId: string }) {
           {" "}
           ·{" "}
           {a.terms.length === 0
-            ? "no term with locked marks yet"
+            ? `no ${words.period.toLowerCase()} with locked marks yet`
             : a.terms.map((t) => `${t.name}${t.published ? " (published)" : " (not published)"}`).join(", ")}
         </span>
       </p>
       <FigureCards
         cards={[
           {
-            label: "Promoted",
+            label: promoted,
             value: String(a.stats.promoted),
             note: a.stats.classified > 0 ? `${Math.round((a.stats.promoted / a.stats.classified) * 100)}% of those classified` : "—",
           },
-          { label: "Repeat the class", value: String(a.stats.repeat), note: "year average below 10", alert: a.stats.repeat > 0 },
-          { label: "Class average, year", value: fmt(a.stats.classAverage), note: "mean of the term averages" },
+          { label: repeat, value: String(a.stats.repeat), note: `year average below ${g.passMark}`, alert: a.stats.repeat > 0 },
+          {
+            label: "Average, year",
+            value: fmt(a.stats.classAverage),
+            note: `mean of the ${words.period.toLowerCase()} averages, out of ${g.scale}`,
+          },
           {
             label: "Classified",
             value: `${a.stats.classified} / ${a.stats.size}`,
@@ -507,21 +586,23 @@ function AnnualView({ sectionId }: { sectionId: string }) {
           <table className="w-full text-left text-sm">
             <thead className="border-b border-line bg-ground text-xs uppercase tracking-wider text-muted">
               <tr>
-                <th className="px-3 py-2 font-semibold">Rank</th>
-                <th className="px-3 py-2 font-semibold">Student</th>
+                {g.ranking && <th className="px-3 py-2 font-semibold">Rank</th>}
+                <th className="px-3 py-2 font-semibold">{words.learner}</th>
                 {a.terms.map((t) => (
                   <th key={t.termId} className="px-2 py-2 text-right font-semibold">
                     {t.name}
                   </th>
                 ))}
                 <th className="px-3 py-2 text-right font-semibold">Year</th>
+                {g.gpa && <th className="px-3 py-2 text-right font-semibold">GPA</th>}
+                {g.gpa && <th className="px-3 py-2 text-right font-semibold">Credits</th>}
                 <th className="px-3 py-2 font-semibold">Decision</th>
               </tr>
             </thead>
             <tbody>
               {a.students.map((l) => (
                 <tr key={l.student.studentId} className="border-b border-line last:border-0">
-                  <td className="px-3 py-1.5 font-semibold">{l.rank ?? "—"}</td>
+                  {g.ranking && <td className="px-3 py-1.5 font-semibold">{l.rank ?? "—"}</td>}
                   <td className="px-3 py-1.5">
                     {l.student.fullName}
                     <span className="ml-1 font-mono text-xs text-muted">{l.student.matricule}</span>
@@ -534,11 +615,13 @@ function AnnualView({ sectionId }: { sectionId: string }) {
                   <td className={`px-3 py-1.5 text-right font-mono font-semibold ${l.decision === "repeat" ? "text-err" : ""}`}>
                     {fmt(l.average)}
                   </td>
+                  {g.gpa && <td className="px-3 py-1.5 text-right font-mono font-semibold">{formatGpa(l.gpa)}</td>}
+                  {g.gpa && <td className="px-3 py-1.5 text-right font-mono text-xs">{l.creditsEarned ?? "—"}</td>}
                   <td className="px-3 py-1.5 text-xs">
                     {l.decision === "promoted" ? (
-                      <span className="rounded-full bg-ok-bg px-2.5 py-0.5 font-semibold text-ok">Promoted</span>
+                      <span className="rounded-full bg-ok-bg px-2.5 py-0.5 font-semibold text-ok">{promoted}</span>
                     ) : l.decision === "repeat" ? (
-                      <span className="rounded-full bg-err-bg px-2.5 py-0.5 font-semibold text-err">Repeats the class</span>
+                      <span className="rounded-full bg-err-bg px-2.5 py-0.5 font-semibold text-err">{repeat}</span>
                     ) : (
                       <span className="text-muted">Not classified</span>
                     )}
@@ -550,8 +633,10 @@ function AnnualView({ sectionId }: { sectionId: string }) {
         </div>
       )}
       <p className="mt-2 text-xs text-muted print:hidden">
-        Year average: the mean of the term averages. Promoted at 10/20 or above; below, the student repeats the class. The class council
-        confirms the decisions.
+        Year average: the mean of the {words.period.toLowerCase()} averages. {promoted} at {g.passMark}/{g.scale} or above; below,
+        the {words.learner.toLowerCase()} {repeat.toLowerCase()}.
+        {g.gpa ? " GPA and credits count every course of the year, weighted by its credits." : ""} The{" "}
+        {tier === "university" ? "jury" : "class council"} confirms the decisions.
       </p>
     </>
   );
@@ -566,6 +651,8 @@ const STATE_LABEL = {
 /** The school's figures for a term: each class, each subject over every class, and the totals. */
 function SummaryView({ termId }: { termId: string }) {
   const summary = useGetSummaryQuery(termId, { skip: !termId });
+  const g = useGrading();
+  const { words } = useTier();
   const sm = summary.data;
   if (summary.isLoading) return <p className="mt-6 text-sm text-muted">Computing…</p>;
   if (summary.error) {
@@ -577,7 +664,11 @@ function SummaryView({ termId }: { termId: string }) {
   }
   if (!sm) return null;
   if (sm.classes.length === 0) {
-    return <p className="mt-6 rounded-lg bg-ground p-4 text-sm text-muted">No class has students for this term yet.</p>;
+    return (
+      <p className="mt-6 rounded-lg bg-ground p-4 text-sm text-muted">
+        No {words.group.toLowerCase()} has {words.learners.toLowerCase()} for this {words.period.toLowerCase()} yet.
+      </p>
+    );
   }
   const t = sm.totals;
   return (
@@ -585,32 +676,36 @@ function SummaryView({ termId }: { termId: string }) {
       <FigureCards
         cards={[
           {
-            label: "Classes",
+            label: words.groups,
             value: String(sm.classes.length),
             note: `${sm.classes.filter((c) => c.state === "published").length} published · ${
               sm.classes.filter((c) => c.state === "final").length
             } final · ${sm.classes.filter((c) => c.state === "in_progress").length} in progress`,
           },
-          { label: "Students classified", value: `${t.classified} / ${t.size}`, note: sm.term.name },
-          { label: "School average", value: fmt(t.average), note: "out of 20", alert: t.average !== null && t.average < 10 },
-          { label: "At 10 or above", value: pct(t.passRate), note: `${t.passed} of ${t.classified} students` },
+          { label: `${words.learners} classified`, value: `${t.classified} / ${t.size}`, note: sm.term.name },
+          { label: "School average", value: fmt(t.average), note: `out of ${g.scale}`, alert: t.average !== null && t.average < g.passMark },
+          {
+            label: `At ${g.passMark} or above`,
+            value: pct(t.passRate),
+            note: `${t.passed} of ${t.classified} ${words.learners.toLowerCase()}`,
+          },
         ]}
       />
       <p className="mt-2 text-xs text-muted">
         Published classes use their published copy; the others count only their locked assessments.
       </p>
 
-      <h2 className="mt-6 text-sm font-semibold uppercase tracking-wider text-muted">Classes</h2>
+      <h2 className="mt-6 text-sm font-semibold uppercase tracking-wider text-muted">{words.groups}</h2>
       <div className="mt-2 overflow-x-auto rounded-xl border border-line bg-white">
         <table className="w-full text-left text-sm">
           <thead className="border-b border-line bg-ground text-xs uppercase tracking-wider text-muted">
             <tr>
-              <th className="px-3 py-2 font-semibold">Class</th>
+              <th className="px-3 py-2 font-semibold">{words.group}</th>
               <th className="px-3 py-2 font-semibold">Status</th>
-              <th className="px-3 py-2 text-right font-semibold">Students</th>
+              <th className="px-3 py-2 text-right font-semibold">{words.learners}</th>
               <th className="px-3 py-2 text-right font-semibold">Classified</th>
-              <th className="px-3 py-2 text-right font-semibold">Class average</th>
-              <th className="px-3 py-2 text-right font-semibold">At 10 or above</th>
+              <th className="px-3 py-2 text-right font-semibold">Average</th>
+              <th className="px-3 py-2 text-right font-semibold">At {g.passMark} or above</th>
               <th className="px-3 py-2 text-right font-semibold">Pass rate</th>
             </tr>
           </thead>
@@ -623,7 +718,7 @@ function SummaryView({ termId }: { termId: string }) {
                 </td>
                 <td className="px-3 py-1.5 text-right font-mono">{c.size}</td>
                 <td className="px-3 py-1.5 text-right font-mono">{c.classified}</td>
-                <td className={`px-3 py-1.5 text-right font-mono ${c.classAverage !== null && c.classAverage < 10 ? "text-err" : ""}`}>
+                <td className={`px-3 py-1.5 text-right font-mono ${c.classAverage !== null && c.classAverage < g.passMark ? "text-err" : ""}`}>
                   {fmt(c.classAverage)}
                 </td>
                 <td className="px-3 py-1.5 text-right font-mono">{c.passed}</td>
@@ -634,12 +729,12 @@ function SummaryView({ termId }: { termId: string }) {
         </table>
       </div>
 
-      <h2 className="mt-6 text-sm font-semibold uppercase tracking-wider text-muted">Subjects</h2>
+      <h2 className="mt-6 text-sm font-semibold uppercase tracking-wider text-muted">{words.subjects}</h2>
       <div className="mt-2 overflow-x-auto rounded-xl border border-line bg-white">
         <table className="w-full text-left text-sm">
           <thead className="border-b border-line bg-ground text-xs uppercase tracking-wider text-muted">
             <tr>
-              <th className="px-3 py-2 font-semibold">Subject</th>
+              <th className="px-3 py-2 font-semibold">{words.subject}</th>
               {sm.classes.map((c) => (
                 <th key={c.sectionId} className="px-2 py-2 text-right font-semibold">
                   {c.label}
@@ -661,7 +756,7 @@ function SummaryView({ termId }: { termId: string }) {
                     {c.sectionId in s.byClass ? fmt(s.byClass[c.sectionId]) : ""}
                   </td>
                 ))}
-                <td className={`px-3 py-1.5 text-right font-mono font-semibold ${s.average !== null && s.average < 10 ? "text-err" : ""}`}>
+                <td className={`px-3 py-1.5 text-right font-mono font-semibold ${s.average !== null && s.average < g.passMark ? "text-err" : ""}`}>
                   {fmt(s.average)}
                 </td>
                 <td className="px-3 py-1.5 text-right font-mono">{s.graded}</td>
@@ -682,8 +777,9 @@ function SummaryView({ termId }: { termId: string }) {
         </table>
       </div>
       <p className="mt-2 text-xs text-muted">
-        Class columns: the class average of the subject (blank when the class does not take it). School: the mean of every
-        student&apos;s subject average. Pass rate: students at 10 or above in the subject.
+        {words.group} columns: the average of the {words.subject.toLowerCase()} in that {words.group.toLowerCase()} (blank when it
+        does not take it). School: the mean of every {words.learner.toLowerCase()}&apos;s average in it. Pass rate:{" "}
+        {words.learners.toLowerCase()} at {g.passMark} or above.
       </p>
     </>
   );

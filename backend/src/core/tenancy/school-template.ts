@@ -30,3 +30,6 @@ export const TEACHER_PERMISSIONS: readonly string[] = [
   'assessment.create',
   'assessment.marks.enter',
 ];
+
+/** The Parent role: their own linked children only, read-only (parent portal). */
+export const PARENT_PERMISSIONS: readonly string[] = ['student.portal.view'];

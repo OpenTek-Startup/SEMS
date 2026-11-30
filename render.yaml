@@ -1,6 +1,8 @@
-# Render blueprint for the YESE backend (hosted demo).
-# Render -> New -> Blueprint -> pick this repository. Secrets marked
-# "sync: false" are typed in the Render dashboard, never stored here.
+# Render blueprint for the YESE hosted demo: the API (yese-api) and the web
+# app (yese-web). Render -> New -> Blueprint -> pick this repository. Values
+# marked "sync: false" are typed in the Render dashboard, never stored here.
+# (Vercel's free plan cannot deploy a private repository of a GitHub
+# organization, so the web app runs on Render too.)
 services:
   - type: web
     name: yese-api
@@ -23,7 +25,7 @@ services:
       # No sub-domain per school on the demo: the school is chosen on the sign-in page.
       - key: TENANT_HEADER
         value: allow
-      # Vercel and Render sit in front of the app.
+      # Render's proxy, then the web app's /api forwarding, sit in front of the API.
       - key: TRUST_PROXY
         value: "2"
       - key: JWT_SECRET
@@ -35,6 +37,31 @@ services:
         sync: false
       - key: DIRECT_URL
         sync: false
-      # The Vercel address of the frontend, e.g. https://yese-demo.vercel.app
+      # The address of yese-web, e.g. https://yese-web.onrender.com (no slash at the end)
       - key: FRONTEND_URL
+        sync: false
+
+  - type: web
+    name: yese-web
+    runtime: node
+    plan: free
+    region: frankfurt
+    rootDir: frontend
+    branch: main
+    buildCommand: corepack enable && pnpm install --frozen-lockfile && pnpm build
+    startCommand: pnpm start
+    autoDeploy: true
+    envVars:
+      - key: NODE_VERSION
+        value: "24"
+      # The browser calls /api on this site; the web app forwards it to the API.
+      - key: NEXT_PUBLIC_API_URL
+        value: /api
+      - key: NEXT_PUBLIC_TENANT
+        value: northfield
+      # The school box on the sign-in page (northfield, sunrise, brightfuture, mountcameroon, or empty for the platform).
+      - key: NEXT_PUBLIC_SCHOOL_SWITCH
+        value: "on"
+      # The address of yese-api, e.g. https://yese-api.onrender.com (no /api, no slash at the end)
+      - key: BACKEND_URL
         sync: false

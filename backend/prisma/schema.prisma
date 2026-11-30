@@ -118,6 +118,9 @@ model Tenant {
   slug      String          @unique
   type      InstitutionType
   status    TenantStatus    @default(active)
+  /// The school's changes to its tier's grading profile (scale, pass mark,
+  /// weighting, ranks, grade bands); null or {} = the tier's default. See results/grading.ts.
+  grading   Json?
   createdAt DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt DateTime        @updatedAt @map("updated_at") @db.Timestamptz(3)
 
@@ -143,6 +146,9 @@ model Tenant {
   resultPublications ResultPublication[]
   attendanceRegisters AttendanceRegister[]
   attendanceRecords   AttendanceRecord[]
+  feeItems            FeeItem[]
+  payments            Payment[]
+  guardianLinks       GuardianLink[]
 
   @@map("tenants")
 }
@@ -170,6 +176,8 @@ model User {
   auditLogs AuditLog[]
   sessions  Session[]
   staff     StaffMember?
+
+  guardianOf   GuardianLink[]
 
   // Email is unique per school. (Super Admin emails are checked in code,
   // because PostgreSQL treats NULL tenant_id values as distinct.)
@@ -332,6 +340,8 @@ model AcademicYear {
   teacherAssignments TeacherAssignment[]
   assessments        Assessment[]
   enrollments        Enrollment[]
+  feeItems     FeeItem[]
+  payments     Payment[]
 
   @@unique([tenantId, name])
   @@index([tenantId])
@@ -371,6 +381,7 @@ model SchoolClass {
   tenant   Tenant         @relation(fields: [tenantId], references: [id], onDelete: Restrict)
   sections Section[]
   subjects ClassSubject[]
+  feeItems     FeeItem[]
 
   @@unique([tenantId, name])
   @@index([tenantId])
@@ -529,6 +540,8 @@ model Student {
   enrollments Enrollment[]
   marks       Mark[]
   attendance  AttendanceRecord[]
+  payments     Payment[]
+  guardians    GuardianLink[]
 
   @@unique([tenantId, matricule])
   @@index([tenantId])
@@ -719,4 +732,94 @@ model AttendanceRecord {
   @@index([tenantId])
   @@index([studentId])
   @@map("attendance_records")
+}
+
+// -------------------------------------------------------------- finance
+
+enum PaymentMethod {
+  cash
+  mobile_money
+  bank_transfer
+  card
+  other
+
+  @@map("payment_method")
+}
+
+/// One fee of the year (SRS FR-FN-01): "Tuition, first instalment" for Form 1,
+/// or for every class when classId is null. Amounts in whole francs (XAF).
+model FeeItem {
+  id             String    @id @default(uuid()) @db.Uuid
+  tenantId       String    @map("tenant_id") @db.Uuid
+  academicYearId String    @map("academic_year_id") @db.Uuid
+  /// null: every class
+  classId        String?   @map("class_id") @db.Uuid
+  name           String
+  amount         Int
+  dueDate        DateTime? @map("due_date") @db.Date
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant       Tenant       @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  academicYear AcademicYear @relation(fields: [academicYearId], references: [id], onDelete: Restrict)
+  schoolClass  SchoolClass? @relation(fields: [classId], references: [id], onDelete: Restrict)
+
+  @@unique([academicYearId, classId, name])
+  @@index([tenantId])
+  @@map("fee_items")
+}
+
+/// A payment received (SRS FR-FN-02). Never deleted (FR-FN-03): a mistake is
+/// voided with a reason, and the void is audited. receiptNumber is unique per school.
+model Payment {
+  id               String        @id @default(uuid()) @db.Uuid
+  tenantId         String        @map("tenant_id") @db.Uuid
+  academicYearId   String        @map("academic_year_id") @db.Uuid
+  studentId        String        @map("student_id") @db.Uuid
+  amount           Int
+  method           PaymentMethod
+  reference        String?
+  receiptNumber    String        @map("receipt_number")
+  paidOn           DateTime      @map("paid_on") @db.Date
+  recordedByUserId String        @map("recorded_by_user_id") @db.Uuid
+  recordedByName   String        @map("recorded_by_name")
+  voidedAt         DateTime?     @map("voided_at") @db.Timestamptz(3)
+  voidedByName     String?       @map("voided_by_name")
+  voidReason       String?       @map("void_reason")
+  createdAt        DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt        DateTime      @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant       Tenant       @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  academicYear AcademicYear @relation(fields: [academicYearId], references: [id], onDelete: Restrict)
+  student      Student      @relation(fields: [studentId], references: [id], onDelete: Restrict)
+
+  @@unique([tenantId, receiptNumber])
+  @@index([tenantId, paidOn])
+  @@index([studentId])
+  @@map("payments")
+}
+
+// ------------------------------------------------------------ guardians
+
+/// A parent or guardian account linked to a student (SRS FR-ID-04): one account
+/// can follow several children (siblings), a child can have several guardians.
+/// The account sees only its linked children, read-only (parent portal).
+model GuardianLink {
+  id           String   @id @default(uuid()) @db.Uuid
+  tenantId     String   @map("tenant_id") @db.Uuid
+  userId       String   @map("user_id") @db.Uuid
+  studentId    String   @map("student_id") @db.Uuid
+  /// Mother, Father, Uncle, Guardian…
+  relationship String?
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt    DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant  Tenant  @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  student Student @relation(fields: [studentId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, studentId])
+  @@index([tenantId])
+  @@index([studentId])
+  @@map("guardian_links")
 }

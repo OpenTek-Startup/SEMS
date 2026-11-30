@@ -43,6 +43,11 @@ export const TENANT_OWNED_MODELS = new Set<string>([
   // Attendance (Phase 3)
   'AttendanceRegister',
   'AttendanceRecord',
+  // Finance
+  'FeeItem',
+  'Payment',
+  // Guardians
+  'GuardianLink',
 ]);
 
 const WHERE_OPS = new Set([

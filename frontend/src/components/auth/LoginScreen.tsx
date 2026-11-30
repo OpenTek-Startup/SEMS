@@ -24,44 +24,76 @@ function useDevTenant(): string {
   return useSyncExternalStore(noSubscription, devTenant, () => DEV_TENANT);
 }
 
-/**
- * Development only: switch school (or the platform, for the Super Admin)
- * without editing .env.local. The page reloads so every request uses it.
- */
-function DevSchoolSwitch({ current }: { current: string }) {
-  const [value, setValue] = useState(current);
+/** Schools offered by the picker; the Super Admin signs in to the platform (no school). */
+const SCHOOL_CHOICES = [
+  { slug: "northfield", label: "Northfield (secondary)" },
+  { slug: "sunrise", label: "Sunrise (secondary)" },
+  { slug: "brightfuture", label: "Bright Future (primary)" },
+  { slug: "mountcameroon", label: "Mount Cameroon Institute (university)" },
+  { slug: "", label: "Platform (Super Admin only)" },
+];
+const OTHER = "__other__";
 
-  function apply(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const slug = value.trim().toLowerCase();
-    setDevTenant(slug === DEV_TENANT ? null : slug);
+/**
+ * Development and hosted demo: choose the school at the top of the form. The
+ * choice is kept in this browser and the page reloads so every request uses it.
+ */
+function SchoolPicker({ current }: { current: string }) {
+  const listed = SCHOOL_CHOICES.some((choice) => choice.slug === current);
+  const [other, setOther] = useState(listed ? "" : current);
+  const [typing, setTyping] = useState(!listed);
+
+  function apply(slug: string) {
+    const clean = slug.trim().toLowerCase();
+    setDevTenant(clean === DEV_TENANT ? null : clean);
     window.location.reload();
   }
 
   return (
-    <form onSubmit={apply} className="mt-4 rounded-lg border border-dashed border-line p-3">
-      <label htmlFor="dev-school" className="text-xs font-semibold uppercase tracking-wide text-muted">
+    <div className="mt-6 rounded-lg border border-line bg-white p-3">
+      <label htmlFor="school-picker" className={labelClass}>
         School
       </label>
-      <div className="flex items-end gap-2">
-        <input
-          id="dev-school"
-          list="dev-schools"
-          value={value}
-          onChange={(e) => setValue(e.target.value)}
-          placeholder="platform"
-          className={fieldClass}
-        />
-        <button type="submit" className={`${secondaryButtonClass} h-11 shrink-0`}>
-          Switch
-        </button>
-      </div>
-      <datalist id="dev-schools">
-        <option value="northfield" />
-        <option value="sunrise" />
-      </datalist>
-      <p className="mt-2 text-xs text-muted">Leave empty to sign in to the platform as Super Admin.</p>
-    </form>
+      <select
+        id="school-picker"
+        value={typing ? OTHER : current}
+        onChange={(e) => {
+          if (e.target.value === OTHER) setTyping(true);
+          else apply(e.target.value);
+        }}
+        className={fieldClass}
+      >
+        {SCHOOL_CHOICES.map((choice) => (
+          <option key={choice.slug || "platform"} value={choice.slug}>
+            {choice.label}
+          </option>
+        ))}
+        <option value={OTHER}>Another school…</option>
+      </select>
+      {typing && (
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (other.trim()) apply(other);
+          }}
+          className="mt-2 flex items-end gap-2"
+        >
+          <input
+            aria-label="School code"
+            value={other}
+            onChange={(e) => setOther(e.target.value)}
+            placeholder="school code, e.g. northfield"
+            className={fieldClass}
+          />
+          <button type="submit" className={`${secondaryButtonClass} h-11 shrink-0`}>
+            Use
+          </button>
+        </form>
+      )}
+      <p className="mt-2 text-xs text-muted">
+        School accounts sign in to their school. Choose Platform only for the Super Admin.
+      </p>
+    </div>
   );
 }
 
@@ -90,6 +122,11 @@ export default function LoginScreen() {
     }
   }, [auth.status, auth.user?.mustChangePassword, router]);
 
+  const unknownSchool = httpStatus(school.error) === 404;
+  // No school in the request (none chosen): platform Super Admin sign-in.
+  const platform = httpStatus(school.error) === 400;
+  const schoolName = school.data?.name ?? (platform ? "YESE platform" : undefined);
+
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError(null);
@@ -97,14 +134,15 @@ export default function LoginScreen() {
       await login({ email: email.trim(), password }).unwrap();
       // Redirect happens in the effect above once the store says "authenticated".
     } catch (err) {
-      setError(apiErrorMessage(err, "Sign-in failed. Please try again."));
+      const message = apiErrorMessage(err, "Sign-in failed. Please try again.");
+      // A school account tried on the platform: say where to choose the school.
+      setError(
+        platform && DEV_TENANT_SWITCH && httpStatus(err) === 401
+          ? `${message} You are signing in to the platform (Super Admin only). For a school account, choose its school above.`
+          : message,
+      );
     }
   }
-
-  const unknownSchool = httpStatus(school.error) === 404;
-  // No school in the request (none chosen): platform Super Admin sign-in.
-  const platform = httpStatus(school.error) === 400;
-  const schoolName = school.data?.name ?? (platform ? "YESE platform" : undefined);
 
   return (
     <main className="flex flex-1 flex-col md:flex-row">
@@ -145,6 +183,8 @@ export default function LoginScreen() {
         <div className="w-full max-w-sm">
           <h1 className="text-2xl font-semibold">Sign in</h1>
           <p className="mt-1 text-sm text-muted">Use the account your school gave you.</p>
+
+          {DEV_TENANT_SWITCH && <SchoolPicker key={tenant} current={tenant} />}
 
           {auth.notice && (
             <p role="status" className="mt-4 rounded-lg bg-warn-bg p-3 text-sm text-warn">
@@ -218,8 +258,6 @@ export default function LoginScreen() {
             security, you will be signed out after 15 minutes without activity. Forgot your
             password? Ask your school administrator to reset it.
           </p>
-
-          {DEV_TENANT_SWITCH && <DevSchoolSwitch key={tenant} current={tenant} />}
         </div>
       </section>
     </main>

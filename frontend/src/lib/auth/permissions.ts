@@ -30,6 +30,12 @@ export const PERMISSIONS = {
   attendanceTake: "attendance.register.take",
   attendanceEditLate: "attendance.register.edit_late",
   attendanceView: "attendance.report.view",
+  financeView: "finance.report.view",
+  feesManage: "finance.fees.manage",
+  paymentRecord: "finance.payment.record",
+  paymentVoid: "finance.payment.void",
+  guardianManage: "student.guardian.manage",
+  portalView: "student.portal.view",
 } as const;
 
 /** True when the user holds every listed permission. */

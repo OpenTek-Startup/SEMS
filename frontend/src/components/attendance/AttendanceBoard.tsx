@@ -2,7 +2,9 @@
 
 import { useState } from "react";
 import { apiErrorMessage } from "@/lib/api/baseApi";
+import Link from "next/link";
 import {
+  useGetAbsenceAlertsQuery,
   useGetAttendanceDayQuery,
   useGetRegisterQuery,
   useSaveRegisterMutation,
@@ -12,6 +14,7 @@ import {
 import { PERMISSIONS, useCan } from "@/lib/auth/permissions";
 import { useActiveModules } from "@/lib/modules/useModules";
 import { Notice, type Message } from "@/components/academic/academicUi";
+import { useTier } from "@/lib/tiers";
 
 const STATUSES: { value: AttendanceStatus; label: string; short: string; on: string }[] = [
   { value: "present", label: "Present", short: "P", on: "bg-ok text-white border-ok" },
@@ -46,6 +49,7 @@ export default function AttendanceBoard() {
   const overview = useGetAttendanceDayQuery(day, { skip: !canView || !active });
   const [picked, setPicked] = useState<string | null>(null);
   const [message, setMessage] = useState<Message>(null);
+  const { words } = useTier();
 
   let blocked: string | null = null;
   if (!canTake && !canView) blocked = "You do not have permission to see the registers.";
@@ -96,7 +100,8 @@ export default function AttendanceBoard() {
           </p>
         ) : sections.length === 0 ? (
           <p className="mt-6 rounded-lg bg-ground p-4 text-sm text-muted">
-            No class to take. Teachers see the classes they teach; ask the administrator to assign you a subject.
+            No {words.group.toLowerCase()} to take. {words.teacher}s see the {words.groups.toLowerCase()} they teach; ask the
+            administrator to assign you a {words.subject.toLowerCase()}.
           </p>
         ) : (
           <>
@@ -115,7 +120,7 @@ export default function AttendanceBoard() {
             </div>
             <Notice message={message} />
             <div className="mt-5 grid gap-4 md:grid-cols-[16rem_minmax(0,1fr)]">
-              <nav aria-label="Classes" className="h-fit rounded-xl border border-line bg-white p-2">
+              <nav aria-label={words.groups} className="h-fit rounded-xl border border-line bg-white p-2">
                 <ul>
                   {sections.map((s) => {
                     const on = s.sectionId === sectionId;
@@ -140,7 +145,7 @@ export default function AttendanceBoard() {
                             )}
                           </span>
                           <span className="mt-0.5 block text-xs text-muted">
-                            {s.size} students
+                            {s.size} {words.learners.toLowerCase()}
                             {s.taken && ` · ${out} absent${s.counts && s.counts.late ? ` · ${s.counts.late} late` : ""}`}
                           </span>
                         </button>
@@ -155,10 +160,82 @@ export default function AttendanceBoard() {
                 <p className="rounded-xl border border-line bg-white p-5 text-sm text-muted">You can see the registers but not take them.</p>
               )}
             </div>
+            {canView && <AbsenceAlertsPanel />}
           </>
         )}
       </main>
     </div>
+  );
+}
+
+/** Students with chronic absences this term (FR-AC-07), for the class teacher or the administration to follow up. */
+function AbsenceAlertsPanel() {
+  const alerts = useGetAbsenceAlertsQuery();
+  const { words } = useTier();
+  const a = alerts.data;
+  if (alerts.isLoading || !a) return null;
+  const period = a.period ? `${a.period} so far` : `${a.from} to ${a.to}`;
+  return (
+    <section aria-labelledby="alerts-title" className="mt-6 rounded-xl border border-line bg-white p-5">
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <h2 id="alerts-title" className="text-lg font-semibold">
+          Absence alerts
+          {a.alerts.length > 0 && (
+            <span className="ml-2 rounded-full bg-err-bg px-2.5 py-0.5 text-xs font-semibold text-err">{a.alerts.length}</span>
+          )}
+        </h2>
+        <span className="text-sm text-muted">{period}</span>
+      </div>
+      <p className="mt-1 text-xs text-muted">
+        {words.learners} with {a.rule.absences} unexcused absences or more, or absent {a.rule.rate}% of the days or more. Excused
+        absences do not count.
+      </p>
+      {a.alerts.length === 0 ? (
+        <p className="mt-3 rounded-lg bg-ok-bg p-3 text-sm text-ok">Nobody to follow up for this period.</p>
+      ) : (
+        <div className="mt-3 overflow-x-auto">
+          <table className="w-full text-left text-sm">
+            <thead className="border-b border-line text-xs uppercase tracking-wider text-muted">
+              <tr>
+                <th className="py-2 pr-3 font-semibold">{words.learner}</th>
+                <th className="py-2 pr-3 font-semibold">{words.group}</th>
+                <th className="py-2 pr-3 text-right font-semibold">Absent</th>
+                <th className="py-2 pr-3 text-right font-semibold">Excused</th>
+                <th className="py-2 pr-3 text-right font-semibold">Late</th>
+                <th className="py-2 pr-3 text-right font-semibold">Days</th>
+                <th className="py-2 font-semibold">Level</th>
+              </tr>
+            </thead>
+            <tbody>
+              {a.alerts.map((x) => (
+                <tr key={x.student.id} className="border-b border-line last:border-0">
+                  <td className="py-1.5 pr-3">
+                    <Link href={`/students/${x.student.id}`} className="font-medium text-brand hover:underline">
+                      {x.student.fullName}
+                    </Link>
+                    <span className="ml-1 font-mono text-xs text-muted">{x.student.matricule}</span>
+                  </td>
+                  <td className="py-1.5 pr-3">{x.section}</td>
+                  <td className="py-1.5 pr-3 text-right font-mono font-semibold text-err">
+                    {x.absent} <span className="text-xs font-normal text-muted">({x.absenceRate}%)</span>
+                  </td>
+                  <td className="py-1.5 pr-3 text-right font-mono">{x.excused}</td>
+                  <td className="py-1.5 pr-3 text-right font-mono">{x.late}</td>
+                  <td className="py-1.5 pr-3 text-right font-mono">{x.days}</td>
+                  <td className="py-1.5">
+                    {x.level === "severe" ? (
+                      <span className="rounded-full bg-err-bg px-2.5 py-0.5 text-xs font-semibold text-err">Severe</span>
+                    ) : (
+                      <span className="rounded-full bg-warn-bg px-2.5 py-0.5 text-xs font-semibold text-warn">To watch</span>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </section>
   );
 }
 

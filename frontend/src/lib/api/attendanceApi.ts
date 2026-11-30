@@ -47,6 +47,25 @@ export interface StudentAttendance {
   days: { day: string; status: Exclude<AttendanceStatus, "present">; note: string | null; section: string }[];
 }
 
+/** Students with chronic absences over a period (GET /attendance/alerts). */
+export interface AbsenceAlerts {
+  from: string;
+  to: string;
+  /** the term, when the period is the current term */
+  period: string | null;
+  rule: { absences: number; rate: number; minAbsences: number; minDays: number; severeAbsences: number; severeRate: number };
+  alerts: {
+    student: { id: string; fullName: string; matricule: string };
+    section: string;
+    days: number;
+    absent: number;
+    excused: number;
+    late: number;
+    absenceRate: number;
+    level: "warning" | "severe";
+  }[];
+}
+
 const attendanceBase = baseApi.enhanceEndpoints({ addTagTypes: ["Attendance", "Enrollment"] });
 const unwrap = <T,>(response: ApiSuccess<T>) => response.data;
 
@@ -76,7 +95,18 @@ export const attendanceApi = attendanceBase.injectEndpoints({
       transformResponse: unwrap<StudentAttendance>,
       providesTags: ["Attendance"],
     }),
+    getAbsenceAlerts: build.query<AbsenceAlerts, void>({
+      query: () => "/attendance/alerts",
+      transformResponse: unwrap<AbsenceAlerts>,
+      providesTags: ["Attendance", "Enrollment"],
+    }),
   }),
 });
 
-export const { useGetRegisterQuery, useSaveRegisterMutation, useGetAttendanceDayQuery, useGetStudentAttendanceQuery } = attendanceApi;
+export const {
+  useGetRegisterQuery,
+  useSaveRegisterMutation,
+  useGetAttendanceDayQuery,
+  useGetStudentAttendanceQuery,
+  useGetAbsenceAlertsQuery,
+} = attendanceApi;

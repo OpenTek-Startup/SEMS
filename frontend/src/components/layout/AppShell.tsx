@@ -9,6 +9,7 @@ import { can, PERMISSIONS } from "@/lib/auth/permissions";
 import { useActiveModules } from "@/lib/modules/useModules";
 import { useAppSelector } from "@/store/hooks";
 import GlobalSearch from "@/components/layout/GlobalSearch";
+import { useTier } from "@/lib/tiers";
 
 type NavItem = {
   href: string;
@@ -21,7 +22,13 @@ type NavItem = {
 
 /** The side menu, grouped as in the mockups. Empty groups are hidden. */
 const GROUPS: { label: string; items: NavItem[] }[] = [
-  { label: "Overview", items: [{ href: "/dashboard", label: "Dashboard", permission: null }] },
+  {
+    label: "Overview",
+    items: [
+      { href: "/dashboard", label: "Dashboard", permission: null },
+      { href: "/my-children", label: "My children", permission: PERMISSIONS.portalView, module: "student" },
+    ],
+  },
   {
     label: "People",
     items: [
@@ -38,6 +45,10 @@ const GROUPS: { label: string; items: NavItem[] }[] = [
       { href: "/assessment", label: "Assessments & marks", permission: PERMISSIONS.academicView, module: "assessment" },
       { href: "/results", label: "Results", permission: PERMISSIONS.resultsCompute, module: "results" },
     ],
+  },
+  {
+    label: "Finance",
+    items: [{ href: "/finance", label: "Fees & payments", permission: PERMISSIONS.financeView, module: "finance" }],
   },
   {
     label: "Administration",
@@ -68,13 +79,17 @@ export default function AppShell({ children }: { children: ReactNode }) {
   const activeModules = useActiveModules().codes;
   const [menuOpen, setMenuOpen] = useState(false);
   const dashboard = useGetDashboardQuery(undefined, { skip: !user?.school });
+  const { words } = useTier();
 
   // The password page stands alone: nothing else is reachable until the password is changed.
   if (!user || user.mustChangePassword || pathname === "/change-password") return <>{children}</>;
 
+  // The school's own words: Pupils at a primary school, Programmes at a university.
+  const labelOf = (item: NavItem) =>
+    item.href === "/students" ? `${words.learners} & guardians` : item.href === "/enrollment" ? words.groups : item.label;
   const groups = GROUPS.map((g) => ({
     label: g.label,
-    items: g.items.filter((item) => {
+    items: g.items.map((item) => ({ ...item, label: labelOf(item) })).filter((item) => {
       if (item.module && !activeModules.has(item.module)) return false;
       if (item.permission === null) return !user.isSuperAdmin || Boolean(user.school);
       if (item.permission === "superAdmin") return user.isSuperAdmin;

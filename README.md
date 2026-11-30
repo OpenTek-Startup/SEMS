@@ -39,14 +39,25 @@ The home page shows whether the frontend, backend and database are all connected
   `NEXT_PUBLIC_TENANT` in `frontend/.env.local` (sent as the `X-Tenant` header);
   in production it comes from the subdomain (`northfield.yese.app`) and the
   backend ignores the header.
-- To change school in development, use the **School (development only)** box
-  under the sign-in form: type `sunrise`, or leave it empty for the platform
-  (Super Admin). The choice is kept in this browser only.
-- Seeded accounts: `admin@northfield.school`, `admin@sunrise.school`, the
-  Northfield teacher `b.ngwa@northfield.school` (Mathematics), the Northfield
-  Exam Officer `exams@northfield.school`, and the platform Super Admin
-  `superadmin@yese.local` (signs in with no school). They all use the
-  password printed by `pnpm db:seed` and must change it at first sign-in.
+- To change school in development, use the **School** list at the top of the
+  sign-in form: Northfield, Sunrise, Bright Future (primary), Mount Cameroon
+  Institute (university), Platform (Super Admin), or another school code.
+  The choice is kept in this browser only.
+- Seeded accounts (school code in brackets):
+  - Northfield (`northfield`, secondary): `admin@northfield.school`, the
+    teacher `b.ngwa@northfield.school` (Mathematics), the Exam Officer
+    `exams@northfield.school`, the Bursar `bursar@northfield.school`, and the
+    parent `parent@northfield.school` (two children in Form 1 A, parent portal)
+  - Sunrise (`sunrise`, secondary): `admin@sunrise.school`
+  - Bright Future (`brightfuture`, primary): `admin@brightfuture.school`, the
+    Class 6 teacher `m.tanyi@brightfuture.school`
+  - Mount Cameroon Institute (`mountcameroon`, university): `admin@mountcameroon.edu`,
+    the lecturer `c.ebot@mountcameroon.edu`, the Registrar `registrar@mountcameroon.edu`
+  - the platform Super Admin `superadmin@yese.local` (signs in with no school)
+
+  They all use the password printed by `pnpm db:seed` (or `SEED_DEFAULT_PASSWORD`)
+  and must change it at first sign-in. `pnpm db:set-password <email> <password> <school>`
+  gives an account a new one.
 - Sessions end after 15 minutes without activity (`SESSION_IDLE_MINUTES`).
 - Every backend route needs a signed-in user unless it is marked `@Public()`.
 
@@ -62,13 +73,27 @@ The home page shows whether the frontend, backend and database are all connected
 | Assessment: mark sheets, submit, validate, lock, override | Assessment | `assessment` |
 | Results: term results, publication, year results | Results | `results` |
 | School dashboard | Home (dashboard) | `dashboard` |
+| Attendance: daily registers, chronic absence alerts | Attendance | `attendance` |
+| Finance: fee items per class, balances, payments with numbered receipts, voids (never deleted), cashier collections | Fees & payments | `finance` |
+| Guardians and parent portal: parent accounts linked to children; parents see published results, report cards, attendance and fees | My children; student page | `student` |
 
-Grading rules (Cameroon): marks out of 20, sequences weighted, subjects with
-coefficients, absent students left out of the average, pass mark 10/20, shared
-ranks (1, 2, 2, 4). The rules live in the `*-rules.ts` files and are unit-tested.
+Grading follows the school's tier, each with a default profile
+(`backend/src/modules/results/grading.ts`):
+
+| Tier | Marks | Subject weight | Result |
+|---|---|---|---|
+| Primary | /20, pass 10 | all equal | average, rank, remark |
+| Secondary | /20, pass 10 | coefficients | average, rank, remark |
+| University (Cameroon LMD) | /20, pass 10 | credits | letter grade, GPA on 4.00, credits earned, no ranks |
+
+Assessments are weighted (e.g. sequences, or CA 30 / exam 70), absent students
+are left out of the average, and ranks are shared (1, 2, 2, 4). A school can
+change its profile (scale 10/20/100, pass mark, weighting, ranks, grade bands)
+with `PUT /api/results/grading`. The rules live in the `*-rules.ts` and
+`grading.ts` files and are unit-tested.
 `backend/src/modules/results/REPORT_CARD_DATA.md` describes the report card data.
 
-The demo seed sets up two configurations:
+The demo seed sets up four configurations, one per kind of school:
 
 - **Northfield** (general secondary): every module is active. Form 1 A has a
   complete First Term (ready to publish); the other classes are in the middle
@@ -76,19 +101,30 @@ The demo seed sets up two configurations:
 - **Sunrise** (technical and commercial): only Students, Staff and Academic
   structure are active, with its own classes, subjects, staff and students.
   Enrollment, Assessment and Results stay off, so their pages are hidden.
+- **Bright Future** (primary): Class 1 to Class 6 with class teachers, every
+  subject weighing the same, Test 1 and Test 2 per term. Class 6 A has a
+  complete First Term.
+- **Mount Cameroon Institute of Technology** (university, Cameroon LMD):
+  Software Engineering L2 and Telecommunications L2, courses with credits,
+  two semesters, Continuous Assessment (30%) and Final Exam (70%). Software
+  Engineering L2 has a complete First Semester: letter grades, GPA, credits,
+  printed as transcripts.
 
 ## Hosted demo
 
-The demo runs on free plans: backend on **Render** (`render.yaml`), frontend
-on **Vercel**, database on a separate **Neon branch** (`demo`).
+The demo runs on free plans: the API and the web app on **Render**
+(`render.yaml`: `yese-api` and `yese-web`), the database on a separate
+**Neon branch** (`demo`). Vercel's free plan cannot deploy a private
+repository of a GitHub organization, so the web app is on Render too.
 
-- Render: New → Blueprint → this repository. Then set `DATABASE_URL`,
-  `DIRECT_URL` (the Neon `demo` branch) and `FRONTEND_URL` (the Vercel address).
-  Each deploy runs `pnpm db:deploy` (pending migrations), then starts the API.
-- Vercel: import the repository with **Root Directory `frontend`** and these
-  variables: `NEXT_PUBLIC_API_URL=/api`, `BACKEND_URL=https://<render-name>.onrender.com`,
-  `NEXT_PUBLIC_TENANT=northfield`, `NEXT_PUBLIC_SCHOOL_SWITCH=on`.
-  `/api` is forwarded to the backend, so the sign-in cookie stays on one site.
+- Render: New → Blueprint → this repository. Set `DATABASE_URL`, `DIRECT_URL`
+  (the Neon `demo` branch) and `FRONTEND_URL` for `yese-api`, and `BACKEND_URL`
+  for `yese-web`. Each is the other service's address, `https://….onrender.com`,
+  with no slash at the end. Each API deploy runs `pnpm db:deploy` (pending
+  migrations), then starts the API.
+- `yese-web` forwards `/api` to the API (`BACKEND_URL`), so the sign-in cookie
+  stays on one site. `NEXT_PUBLIC_SCHOOL_SWITCH=on` keeps the school box on
+  the sign-in page.
 - Demo data: from your computer, with `DATABASE_URL` and `DIRECT_URL` of the
   `demo` branch and `SEED_DEFAULT_PASSWORD` set, run `pnpm db:deploy` then
   `pnpm db:seed` in `backend`.

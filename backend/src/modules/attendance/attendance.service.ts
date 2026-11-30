@@ -8,6 +8,8 @@ import { formatDay, parseDay, toSectionList, today as todayOf, type Problem } fr
 import { EnrollmentService } from '../enrollment/enrollment.service';
 import { TeachingService } from '../teaching/teaching.service';
 import {
+  ABSENCE_ALERT,
+  absenceAlerts,
   attendanceRate,
   checkRegisterDay,
   countStatuses,
@@ -69,6 +71,27 @@ export interface StudentAttendanceView {
   rate: number | null;
   /** every day not present, newest first */
   days: { day: string; status: Exclude<AttendanceStatus, 'present'>; note: string | null; section: string }[];
+}
+
+export interface AbsenceAlertView {
+  student: { id: string; fullName: string; matricule: string };
+  /** the class of the student's latest register in the period */
+  section: string;
+  days: number;
+  absent: number;
+  excused: number;
+  late: number;
+  absenceRate: number;
+  level: 'warning' | 'severe';
+}
+
+export interface AbsenceAlertsView {
+  from: string;
+  to: string;
+  /** the term the period is, when it was chosen by default */
+  period: string | null;
+  rule: typeof ABSENCE_ALERT;
+  alerts: AbsenceAlertView[];
 }
 
 /**
@@ -206,6 +229,81 @@ export class AttendanceService {
    * Totals per student between two days (report cards: the term). Used by
    * the Results module; empty when nothing was recorded.
    */
+  /**
+   * Students with chronic absences over a period (SRS FR-AC-07): by default
+   * the current term up to today, else the last 30 days. Teachers see the
+   * students of the classes they teach; holders of edit_late see the school.
+   */
+  async alerts(actor: AuthContext, from?: string, to?: string): Promise<AbsenceAlertsView> {
+    this.requireSchool();
+    const today = formatDay(todayOf());
+    if (to) this.parse(to, 'to');
+    const toDay = to ?? today;
+    let fromDay: string;
+    let period: string | null = null;
+    if (from) {
+      this.parse(from, 'from');
+      fromDay = from;
+    } else {
+      const end = parseDay(toDay)!;
+      const term = await this.db.term.findFirst({
+        where: { startDate: { lte: end }, endDate: { gte: end } },
+        select: { name: true, startDate: true },
+      });
+      if (term) {
+        fromDay = formatDay(new Date(term.startDate));
+        period = term.name;
+      } else {
+        fromDay = formatDay(new Date(end.getTime() - 30 * 86_400_000));
+      }
+    }
+    if (fromDay > toDay) throw fail(400, { code: 'INVALID_PERIOD', message: 'The period starts after it ends.' });
+
+    let records = await this.records(null, parseDay(fromDay), parseDay(toDay));
+    if (!(await this.schoolWide(actor))) {
+      const year = await this.db.academicYear.findFirst({
+        where: { startDate: { lte: parseDay(toDay)! }, endDate: { gte: parseDay(toDay)! } },
+        select: { id: true },
+      });
+      const taught = year ? await this.sectionsTaught(actor, year.id) : new Set<string>();
+      records = records.filter((r) => taught.has(r.sectionId));
+    }
+    const alerts = absenceAlerts(studentTotals(records));
+    const students = alerts.length
+      ? await this.db.student.findMany({
+          where: { id: { in: alerts.map((a) => a.studentId) } },
+          select: { id: true, firstName: true, lastName: true, matricule: true },
+        })
+      : [];
+    const byId = new Map(students.map((s) => [s.id, s]));
+    const latest = new Map<string, { day: string; section: string }>();
+    for (const r of records) {
+      const seen = latest.get(r.studentId);
+      if (!seen || r.day > seen.day) latest.set(r.studentId, { day: r.day, section: r.section });
+    }
+    return {
+      from: fromDay,
+      to: toDay,
+      period,
+      rule: ABSENCE_ALERT,
+      alerts: alerts
+        .filter((a) => byId.has(a.studentId))
+        .map((a) => {
+          const s = byId.get(a.studentId)!;
+          return {
+            student: { id: s.id, fullName: `${s.lastName} ${s.firstName}`, matricule: s.matricule },
+            section: latest.get(a.studentId)?.section ?? '',
+            days: a.days,
+            absent: a.absent,
+            excused: a.excused,
+            late: a.late,
+            absenceRate: a.absenceRate,
+            level: a.level,
+          };
+        }),
+    };
+  }
+
   async totalsFor(studentIds: readonly string[], from: Date, to: Date): Promise<Map<string, Counts & { days: number }>> {
     if (studentIds.length === 0) return new Map();
     return studentTotals(await this.records(studentIds, from, to));
@@ -266,11 +364,12 @@ export class AttendanceService {
 
   // ----------------------------------------------------------- helpers
 
+  /** Records of the registers in the period, for these students (null: every student). */
   private async records(
-    studentIds: readonly string[],
+    studentIds: readonly string[] | null,
     from: Date | null,
     to: Date | null,
-  ): Promise<{ studentId: string; status: AttendanceStatus; note: string | null; day: string; section: string }[]> {
+  ): Promise<{ studentId: string; status: AttendanceStatus; note: string | null; day: string; section: string; sectionId: string }[]> {
     const dayFilter: { gte?: Date; lte?: Date } = {};
     if (from) dayFilter.gte = from;
     if (to) dayFilter.lte = to;
@@ -281,7 +380,10 @@ export class AttendanceService {
     if (registers.length === 0) return [];
     const regById = new Map(registers.map((r) => [r.id, r]));
     const rows = await this.db.attendanceRecord.findMany({
-      where: { studentId: { in: [...studentIds] }, registerId: { in: registers.map((r) => r.id) } },
+      where: {
+        ...(studentIds ? { studentId: { in: [...studentIds] } } : {}),
+        registerId: { in: registers.map((r) => r.id) },
+      },
       select: { studentId: true, status: true, note: true, registerId: true },
     });
     const labels = await this.sectionLabels();
@@ -293,6 +395,7 @@ export class AttendanceService {
         note: r.note,
         day: formatDay(new Date(reg.day)),
         section: labels.get(reg.sectionId) ?? '',
+        sectionId: reg.sectionId,
       };
     });
   }

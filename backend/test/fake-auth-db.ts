@@ -176,6 +176,11 @@ export class FakeAuthDb {
   /** Attendance (Phase 3) */
   readonly attendanceRegisters = new FakeTable(true, {}, true);
   readonly attendanceRecords = new FakeTable(true, { note: null }, true);
+  /** Finance */
+  readonly feeItems = new FakeTable(true, { classId: null, dueDate: null }, true);
+  readonly payments = new FakeTable(true, { reference: null, voidedAt: null, voidedByName: null, voidReason: null }, true);
+  /** Guardians */
+  readonly guardianLinks = new FakeTable(true, { relationship: null }, true);
 
   reset() {
     this.tenants = [];
@@ -203,6 +208,9 @@ export class FakeAuthDb {
       this.resultPublications,
       this.attendanceRegisters,
       this.attendanceRecords,
+      this.feeItems,
+      this.payments,
+      this.guardianLinks,
     ];
     for (const t of tables) {
       t.rows = [];
@@ -436,6 +444,8 @@ export class FakeAuthDb {
    */
   scoped() {
     const models: Record<string, Row> = {
+      // Not school-owned (tenant-scope leaves it alone): the school's own settings, e.g. grading.
+      tenant: this.tenant,
       user: this.user,
       role: this.role,
       userRole: this.userRole,
@@ -456,6 +466,9 @@ export class FakeAuthDb {
       resultPublication: this.resultPublications.ops,
       attendanceRegister: this.attendanceRegisters.ops,
       attendanceRecord: this.attendanceRecords.ops,
+      feeItem: this.feeItems.ops,
+      payment: this.payments.ops,
+      guardianLink: this.guardianLinks.ops,
     };
     const client: Row = {};
     for (const [key, ops] of Object.entries(models)) {
