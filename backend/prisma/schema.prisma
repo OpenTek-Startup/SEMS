@@ -148,6 +148,8 @@ model Tenant {
   attendanceRecords   AttendanceRecord[]
   feeItems            FeeItem[]
   payments            Payment[]
+  timetablePeriods    TimetablePeriod[]
+  timetableSlots      TimetableSlot[]
   guardianLinks       GuardianLink[]
 
   @@map("tenants")
@@ -822,4 +824,51 @@ model GuardianLink {
   @@index([tenantId])
   @@index([studentId])
   @@map("guardian_links")
+}
+
+// ------------------------------------------------------------- timetable
+
+/// The bell times of a year (SRS FR-AC-03): lessons and breaks, numbered in order.
+model TimetablePeriod {
+  id             String   @id @default(uuid()) @db.Uuid
+  tenantId       String   @map("tenant_id") @db.Uuid
+  academicYearId String   @map("academic_year_id") @db.Uuid
+  number         Int
+  /// "07:30"
+  startTime      String   @map("start_time")
+  endTime        String   @map("end_time")
+  /// lesson or break
+  kind           String
+  label          String?
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+
+  @@unique([academicYearId, number])
+  @@index([tenantId])
+  @@map("timetable_periods")
+}
+
+/// One lesson of the week: a subject of a class, in one period of one day
+/// (1 = Monday). The teacher is the one assigned to the subject in the class.
+model TimetableSlot {
+  id             String   @id @default(uuid()) @db.Uuid
+  tenantId       String   @map("tenant_id") @db.Uuid
+  academicYearId String   @map("academic_year_id") @db.Uuid
+  sectionId      String   @map("section_id") @db.Uuid
+  day            Int
+  period         Int
+  subjectId      String   @map("subject_id") @db.Uuid
+  staffMemberId  String?  @map("staff_member_id") @db.Uuid
+  room           String?
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+
+  @@unique([academicYearId, sectionId, day, period])
+  @@index([tenantId])
+  @@index([academicYearId, day, period])
+  @@map("timetable_slots")
 }

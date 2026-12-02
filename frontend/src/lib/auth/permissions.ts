@@ -13,6 +13,7 @@ export const PERMISSIONS = {
   academicView: "academic.structure.view",
   academicManage: "academic.structure.manage",
   teacherAssign: "academic.teacher.assign",
+  timetableManage: "timetable.schedule.manage",
   staffView: "staff.record.view",
   staffEdit: "staff.record.edit",
   studentView: "student.record.view",

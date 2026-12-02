@@ -17,6 +17,7 @@
  *  - an Exam Officer account at Northfield (exams@northfield.school)
  *  - finance at Northfield: fee items by level, payments in Form 1 A, and a Bursar (bursar@northfield.school)
  *  - a parent at Northfield (parent@northfield.school) linked to two students of Form 1 A
+ *  - a weekly timetable at Northfield, Bright Future and Mount Cameroon (bell times and lessons, no teacher clashes)
  *  - Sunrise, the second configuration: only students, staff and academic structure are active,
  *    with its own classes, subjects (technical and commercial), staff and students
  *  - Bright Future, a primary school: Class 1 to Class 6, every subject weighs the same,
@@ -40,6 +41,7 @@ import type {
   RoleArchetype,
 } from '../src/generated/prisma/enums';
 import { BASE_ROLES, PARENT_PERMISSIONS, TEACHER_PERMISSIONS } from '../src/core/tenancy/school-template';
+import { DEFAULT_PERIODS, type PeriodInput } from '../src/modules/timetable/timetable-rules';
 
 const prisma = new PrismaClient({
   adapter: new PrismaPg({ connectionString: process.env.DATABASE_URL! }),
@@ -62,6 +64,7 @@ const MODULES: {
   { code: 'attendance', name: 'Attendance', category: 'business', description: 'Registers and attendance reports', dependsOn: ['enrollment'] },
   { code: 'assessment', name: 'Assessment', category: 'business', description: 'Assessments, marks, validation, locking', dependsOn: ['academic', 'enrollment'] },
   { code: 'results', name: 'Results & report cards', category: 'business', description: 'Averages, ranks, report cards', dependsOn: ['assessment'] },
+  { code: 'timetable', name: 'Timetable', category: 'business', description: 'Bell times and the weekly timetable of classes and teachers', dependsOn: ['academic'] },
   { code: 'finance', name: 'Finance', category: 'business', description: 'Fees, invoices, payments, receipts', dependsOn: ['student'] },
   { code: 'comms', name: 'Communication', category: 'extension', description: 'Notifications, announcements, parent portal', dependsOn: ['student'] },
 ];
@@ -92,6 +95,7 @@ const PERMISSIONS: Record<string, string> = {
   'academic.structure.view': 'View years, terms, classes and subjects',
   'academic.structure.manage': 'Manage years, classes and subjects',
   'academic.teacher.assign': 'Assign teachers to subjects and sections',
+  'timetable.schedule.manage': 'Set the bell times and build the weekly timetable',
   'enrollment.enroll': 'Enroll students',
   'enrollment.withdraw': 'Withdraw students',
   'attendance.register.take': 'Take attendance registers',
@@ -822,6 +826,93 @@ async function seedFinance(tenantId: string, recordedBy: { id: string; name: str
 
 // ------------------------------------------------------------------ main
 
+/**
+ * The weekly timetable of the demo schools (module "timetable"): the bell
+ * times of the current year and a week of lessons for every class, built so
+ * that no teacher is in two classes at once. Skipped when the year already
+ * has bell times, so a school's own timetable is never overwritten.
+ */
+const TIMETABLE_DEMO = ['northfield', 'brightfuture', 'mountcameroon'];
+const UNIVERSITY_PERIODS: PeriodInput[] = [
+  { number: 1, start: '08:00', end: '10:00', kind: 'lesson' },
+  { number: 2, start: '10:00', end: '12:00', kind: 'lesson' },
+  { number: 3, start: '12:00', end: '13:00', kind: 'break', label: 'Lunch' },
+  { number: 4, start: '13:00', end: '15:00', kind: 'lesson' },
+  { number: 5, start: '15:00', end: '17:00', kind: 'lesson' },
+];
+
+async function seedTimetable(tenantId: string, type: InstitutionType) {
+  await prisma.tenantModule.upsert({
+    where: { tenantId_moduleCode: { tenantId, moduleCode: 'timetable' } },
+    update: {},
+    create: { tenantId, moduleCode: 'timetable', active: true },
+  });
+  const year = await prisma.academicYear.findFirst({ where: { tenantId, isCurrent: true }, select: { id: true } });
+  if (!year) return;
+  if (await prisma.timetablePeriod.findFirst({ where: { academicYearId: year.id }, select: { id: true } })) return;
+
+  const periods = type === 'university' ? UNIVERSITY_PERIODS : DEFAULT_PERIODS;
+  await prisma.timetablePeriod.createMany({
+    data: periods.map((p) => ({
+      tenantId,
+      academicYearId: year.id,
+      number: p.number,
+      startTime: p.start,
+      endTime: p.end,
+      kind: p.kind,
+      label: p.label ?? null,
+    })),
+  });
+  const lessons = periods.filter((p) => p.kind === 'lesson').map((p) => p.number);
+
+  const [sections, classSubjects, assignments] = await Promise.all([
+    prisma.section.findMany({ where: { tenantId }, select: { id: true, classId: true } }),
+    prisma.classSubject.findMany({ where: { tenantId }, select: { classId: true, subjectId: true, coefficient: true } }),
+    prisma.teacherAssignment.findMany({ where: { academicYearId: year.id, tenantId }, select: { sectionId: true, subjectId: true, staffMemberId: true } }),
+  ]);
+  const teacherOf = new Map(assignments.map((a) => [`${a.sectionId}:${a.subjectId}`, a.staffMemberId]));
+  const busy = new Set<string>(); // "staffMemberId:day:period"
+  const data: {
+    tenantId: string;
+    academicYearId: string;
+    sectionId: string;
+    day: number;
+    period: number;
+    subjectId: string;
+    staffMemberId: string | null;
+  }[] = [];
+
+  for (const section of [...sections].sort((a, b) => a.id.localeCompare(b.id))) {
+    // Lessons a week: the coefficient (or credits); four when every subject weighs the same.
+    const left = new Map(
+      classSubjects
+        .filter((c) => c.classId === section.classId)
+        .sort((a, b) => b.coefficient - a.coefficient || a.subjectId.localeCompare(b.subjectId))
+        .map((c) => [c.subjectId, c.coefficient <= 1 ? 4 : c.coefficient]),
+    );
+    const order = [...left.keys()];
+    let next = 0;
+    for (let day = 1; day <= 5; day++) {
+      const today = new Map<string, number>();
+      for (const period of lessons) {
+        for (let tries = 0; tries < order.length; tries++) {
+          const subjectId = order[(next + tries) % order.length];
+          const teacher = teacherOf.get(`${section.id}:${subjectId}`) ?? null;
+          if ((left.get(subjectId) ?? 0) <= 0 || (today.get(subjectId) ?? 0) >= 2) continue;
+          if (teacher && busy.has(`${teacher}:${day}:${period}`)) continue;
+          data.push({ tenantId, academicYearId: year.id, sectionId: section.id, day, period, subjectId, staffMemberId: teacher });
+          if (teacher) busy.add(`${teacher}:${day}:${period}`);
+          left.set(subjectId, (left.get(subjectId) ?? 0) - 1);
+          today.set(subjectId, (today.get(subjectId) ?? 0) + 1);
+          next = (next + tries + 1) % order.length;
+          break;
+        }
+      }
+    }
+  }
+  await prisma.timetableSlot.createMany({ data, skipDuplicates: true });
+}
+
 async function main() {
   const password = process.env.SEED_DEFAULT_PASSWORD ?? randomBytes(9).toString('base64url');
   const passwordHash = await hash(password);
@@ -1059,6 +1150,8 @@ async function main() {
         if (who.created) createdAccounts.push(`${c.account.email}  (${c.name}, ${s.slug})`);
       }
     }
+
+    if (TIMETABLE_DEMO.includes(s.slug)) await seedTimetable(tenant.id, s.type);
   }
 
   // 5. Audit
