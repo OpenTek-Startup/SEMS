@@ -46,6 +46,9 @@ export const TENANT_OWNED_MODELS = new Set<string>([
   // Finance
   'FeeItem',
   'Payment',
+  // Timetable
+  'TimetablePeriod',
+  'TimetableSlot',
   // Guardians
   'GuardianLink',
 ]);

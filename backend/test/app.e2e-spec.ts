@@ -2793,6 +2793,103 @@ describe('YESE API (e2e)', () => {
         ]);
       });
 
+      it('timetable: bell times, one lesson per cell, a teacher or a room never in two classes at once', async () => {
+        fakeDb.modules.push({ code: 'timetable', name: 'Timetable', category: 'business', dependsOn: ['academic'] });
+        fakeDb.activate(NORTHFIELD.id, ['timetable']);
+        app.get(ModuleRegistryService).invalidateAll();
+        for (const role of fakeDb.roles) {
+          if (role.archetype === 'admin') role.permissions = [...role.permissions, 'timetable.schedule.manage'];
+        }
+        const s = await school();
+        const a = s.a;
+        const teacher = api(await as('teacher@northfield.school'));
+        const brenda = fakeDb.staffMembers.rows.find((m) => m.firstName === 'Brenda')!;
+        // Brenda also teaches MATH in Form 1 B; nobody is assigned to ENG yet.
+        await a.put('/teaching/assignments', { sectionId: s.f1b.id, subjectId: s.math.id, staffMemberId: brenda.id }).expect(200);
+
+        // A school starts with the default bell times, then sets its own.
+        const start = (await a.get('/timetable/periods').expect(200)).body.data;
+        expect(start).toMatchObject({ saved: false, year: { name: '2026-2027' } });
+        expect(start.periods).toHaveLength(9);
+        const bells = [
+          { number: 1, start: '07:30', end: '08:30', kind: 'lesson' },
+          { number: 2, start: '08:30', end: '09:30', kind: 'lesson' },
+          { number: 3, start: '09:30', end: '09:50', kind: 'break', label: ' Break ' },
+          { number: 4, start: '09:50', end: '10:50', kind: 'lesson' },
+        ];
+        const overlap = [bells[0], { ...bells[1], start: '08:00' }];
+        expect((await a.put('/timetable/periods', { periods: overlap }).expect(400)).body.error.code).toBe('PERIODS_INVALID');
+        expect((await teacher.put('/timetable/periods', { periods: bells }).expect(403)).body.error.code).toBe('PERMISSION_DENIED');
+        const saved = (await a.put('/timetable/periods', { periods: bells }).expect(200)).body.data;
+        expect(saved.saved).toBe(true);
+        expect(saved.periods.map((p: any) => [p.number, p.kind, p.label])).toEqual([
+          [1, 'lesson', null],
+          [2, 'lesson', null],
+          [3, 'break', 'Break'],
+          [4, 'lesson', null],
+        ]);
+
+        // Lessons: the teacher comes from the assignment.
+        const slot = (over: object) => ({ sectionId: s.f1a.id, day: 1, period: 1, subjectId: s.math.id, ...over });
+        const first = (await a.put('/timetable/slots', slot({ room: 'Lab 1' })).expect(200)).body.data;
+        expect(first).toMatchObject({ day: 1, period: 1, subject: { code: 'MATH' }, teacher: { name: 'Brenda Ngwa' }, section: { label: 'Form 1 A' }, room: 'Lab 1' });
+        expect((await teacher.put('/timetable/slots', slot({ day: 2 })).expect(403)).body.error.code).toBe('PERMISSION_DENIED');
+        const busy = await a.put('/timetable/slots', slot({ sectionId: s.f1b.id })).expect(409);
+        expect(busy.body.error).toMatchObject({ code: 'TEACHER_BUSY', with: 'Form 1 A' });
+        const room = await a.put('/timetable/slots', slot({ sectionId: s.f1b.id, subjectId: s.eng.id, room: ' lab  1 ' })).expect(409);
+        expect(room.body.error.code).toBe('ROOM_BUSY');
+        const eng = (await a.put('/timetable/slots', slot({ sectionId: s.f1b.id, subjectId: s.eng.id, room: 'Room 2' })).expect(200)).body.data;
+        expect(eng).toMatchObject({ teacher: null, section: { label: 'Form 1 B' } });
+        expect((await a.put('/timetable/slots', slot({ period: 3 })).expect(400)).body.error.code).toBe('NOT_A_LESSON');
+        expect((await a.put('/timetable/slots', slot({ period: 5 })).expect(400)).body.error.code).toBe('PERIOD_NOT_FOUND');
+        const hist = (await a.post('/academic/subjects', { code: 'HIST', name: 'History' }).expect(201)).body.data;
+        expect((await a.put('/timetable/slots', slot({ subjectId: hist.id })).expect(400)).body.error.code).toBe('SUBJECT_NOT_IN_CLASS');
+
+        // A cell holds one lesson: putting another one replaces it.
+        await a.put('/timetable/slots', slot({ day: 2, period: 2 })).expect(200);
+        await a.put('/timetable/slots', slot({ day: 2, period: 2, subjectId: s.eng.id })).expect(200);
+        await a.put('/timetable/slots', slot({ day: 3, period: 4 })).expect(200);
+        expect(fakeDb.timetableSlots.rows).toHaveLength(4);
+
+        const week = (await teacher.get(`/timetable/section?sectionId=${s.f1a.id}`).expect(200)).body.data;
+        expect(week.days.map((d: any) => d.name)).toEqual(['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday']);
+        expect(week.slots.map((x: any) => [x.day, x.period, x.subject.code])).toEqual([
+          [1, 1, 'MATH'],
+          [2, 2, 'ENG'],
+          [3, 4, 'MATH'],
+        ]);
+        expect(week.load.map((l: any) => [l.code, l.lessons, l.teacher])).toEqual([
+          ['ENG', 1, null],
+          ['MATH', 2, 'Brenda Ngwa'],
+        ]);
+
+        // The teacher's own week, across classes.
+        const mine = (await teacher.get('/timetable/teacher').expect(200)).body.data;
+        expect(mine.teacher).toMatchObject({ name: 'Brenda Ngwa' });
+        expect(mine.slots.map((x: any) => [x.day, x.period, x.section.label])).toEqual([
+          [1, 1, 'Form 1 A'],
+          [3, 4, 'Form 1 A'],
+        ]);
+
+        // A period with lessons cannot become a break; an empty cell is cleared quietly.
+        const noFirst = [{ ...bells[0], kind: 'break' }, ...bells.slice(1)];
+        expect((await a.put('/timetable/periods', { periods: noFirst }).expect(409)).body.error).toMatchObject({ code: 'PERIOD_IN_USE', period: 1 });
+        expect((await a.del(`/timetable/slots?sectionId=${s.f1a.id}&day=3&period=4`).expect(200)).body.data).toEqual({ cleared: true });
+        expect((await a.del(`/timetable/slots?sectionId=${s.f1a.id}&day=3&period=4`).expect(200)).body.data).toEqual({ cleared: false });
+        expect(fakeDb.audit.filter((x) => x.action.startsWith('timetable.')).map((x) => x.action)).toEqual([
+          'timetable.periods.saved',
+          'timetable.slot.set',
+          'timetable.slot.set',
+          'timetable.slot.set',
+          'timetable.slot.set',
+          'timetable.slot.set',
+          'timetable.slot.cleared',
+        ]);
+
+        const sunrise = api(await as('admin@sunrise.school', 'sunrise'));
+        expect((await sunrise.get('/timetable/periods').expect(403)).body.error.code).toBe('MODULE_INACTIVE');
+      });
+
       it('deleting an open assessment deletes its marks', async () => {
         const s = await school();
         const teacher = api(await as('teacher@northfield.school'));

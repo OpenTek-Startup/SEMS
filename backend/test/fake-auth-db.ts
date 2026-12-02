@@ -179,6 +179,9 @@ export class FakeAuthDb {
   /** Finance */
   readonly feeItems = new FakeTable(true, { classId: null, dueDate: null }, true);
   readonly payments = new FakeTable(true, { reference: null, voidedAt: null, voidedByName: null, voidReason: null }, true);
+  /** Timetable */
+  readonly timetablePeriods = new FakeTable(true, { label: null }, true);
+  readonly timetableSlots = new FakeTable(true, { staffMemberId: null, room: null }, true);
   /** Guardians */
   readonly guardianLinks = new FakeTable(true, { relationship: null }, true);
 
@@ -210,6 +213,8 @@ export class FakeAuthDb {
       this.attendanceRecords,
       this.feeItems,
       this.payments,
+      this.timetablePeriods,
+      this.timetableSlots,
       this.guardianLinks,
     ];
     for (const t of tables) {
@@ -468,6 +473,8 @@ export class FakeAuthDb {
       attendanceRecord: this.attendanceRecords.ops,
       feeItem: this.feeItems.ops,
       payment: this.payments.ops,
+      timetablePeriod: this.timetablePeriods.ops,
+      timetableSlot: this.timetableSlots.ops,
       guardianLink: this.guardianLinks.ops,
     };
     const client: Row = {};
