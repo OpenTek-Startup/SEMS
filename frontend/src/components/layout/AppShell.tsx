@@ -14,8 +14,8 @@ import { useTier } from "@/lib/tiers";
 type NavItem = {
   href: string;
   label: string;
-  /** null: any signed-in school user; "superAdmin": the platform Super Admin only */
-  permission: string | null | "superAdmin";
+  /** null: any signed-in school user; "staff": school users other than parents; "superAdmin": the platform Super Admin only */
+  permission: string | null | "staff" | "superAdmin";
   /** shown only while this module is active for the school */
   module?: string;
 };
@@ -26,6 +26,7 @@ const GROUPS: { label: string; items: NavItem[] }[] = [
     label: "Overview",
     items: [
       { href: "/dashboard", label: "Dashboard", permission: null },
+      { href: "/calendar", label: "Calendar", permission: null, module: "calendar" },
       { href: "/my-children", label: "My children", permission: PERMISSIONS.portalView, module: "student" },
     ],
   },
@@ -34,6 +35,7 @@ const GROUPS: { label: string; items: NavItem[] }[] = [
     items: [
       { href: "/students", label: "Students & guardians", permission: PERMISSIONS.studentView, module: "student" },
       { href: "/staff", label: "Staff", permission: PERMISSIONS.staffView, module: "staff" },
+      { href: "/leave", label: "Leave", permission: "staff", module: "leave" },
       { href: "/enrollment", label: "Classes", permission: PERMISSIONS.studentView, module: "enrollment" },
     ],
   },
@@ -41,6 +43,7 @@ const GROUPS: { label: string; items: NavItem[] }[] = [
     label: "Academics",
     items: [
       { href: "/academic", label: "Academic structure", permission: PERMISSIONS.academicView, module: "academic" },
+      { href: "/timetable", label: "Timetable", permission: PERMISSIONS.academicView, module: "timetable" },
       { href: "/attendance", label: "Attendance", permission: PERMISSIONS.attendanceTake, module: "attendance" },
       { href: "/assessment", label: "Assessments & marks", permission: PERMISSIONS.academicView, module: "assessment" },
       { href: "/results", label: "Results", permission: PERMISSIONS.resultsCompute, module: "results" },
@@ -93,6 +96,7 @@ export default function AppShell({ children }: { children: ReactNode }) {
       if (item.module && !activeModules.has(item.module)) return false;
       if (item.permission === null) return !user.isSuperAdmin || Boolean(user.school);
       if (item.permission === "superAdmin") return user.isSuperAdmin;
+      if (item.permission === "staff") return Boolean(user.school) && user.permissions.some((p) => p !== PERMISSIONS.portalView);
       return can(user, item.permission);
     }),
   })).filter((g) => g.items.length > 0);

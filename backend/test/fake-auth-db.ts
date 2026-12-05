@@ -179,6 +179,34 @@ export class FakeAuthDb {
   /** Finance */
   readonly feeItems = new FakeTable(true, { classId: null, dueDate: null }, true);
   readonly payments = new FakeTable(true, { reference: null, voidedAt: null, voidedByName: null, voidReason: null }, true);
+  /** Timetable */
+  readonly timetablePeriods = new FakeTable(true, { label: null }, true);
+  readonly timetableSlots = new FakeTable(true, { staffMemberId: null, room: null }, true);
+  /** Leave */
+  readonly leavePolicies = new FakeTable(true, { days: null }, true);
+  readonly leaveRequests = new FakeTable(
+    true,
+    {
+      status: 'pending',
+      requestedById: null,
+      reviewedById: null,
+      reviewedByName: null,
+      reviewedAt: null,
+      reviewNote: null,
+      decidedById: null,
+      decidedByName: null,
+      decidedAt: null,
+      decisionNote: null,
+    },
+    true,
+  );
+  readonly leaveCovers = new FakeTable(true, {}, true);
+  /** Calendar */
+  readonly calendarEvents = new FakeTable(
+    true,
+    { audience: 'everyone', startTime: null, endTime: null, location: null, description: null, createdById: null, createdByName: null },
+    true,
+  );
   /** Guardians */
   readonly guardianLinks = new FakeTable(true, { relationship: null }, true);
 
@@ -210,6 +238,12 @@ export class FakeAuthDb {
       this.attendanceRecords,
       this.feeItems,
       this.payments,
+      this.timetablePeriods,
+      this.timetableSlots,
+      this.leavePolicies,
+      this.leaveRequests,
+      this.leaveCovers,
+      this.calendarEvents,
       this.guardianLinks,
     ];
     for (const t of tables) {
@@ -468,6 +502,12 @@ export class FakeAuthDb {
       attendanceRecord: this.attendanceRecords.ops,
       feeItem: this.feeItems.ops,
       payment: this.payments.ops,
+      timetablePeriod: this.timetablePeriods.ops,
+      timetableSlot: this.timetableSlots.ops,
+      leavePolicy: this.leavePolicies.ops,
+      leaveRequest: this.leaveRequests.ops,
+      leaveCover: this.leaveCovers.ops,
+      calendarEvent: this.calendarEvents.ops,
       guardianLink: this.guardianLinks.ops,
     };
     const client: Row = {};

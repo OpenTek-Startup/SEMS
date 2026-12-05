@@ -2793,6 +2793,270 @@ describe('YESE API (e2e)', () => {
         ]);
       });
 
+      it('timetable: bell times, one lesson per cell, a teacher or a room never in two classes at once', async () => {
+        fakeDb.modules.push({ code: 'timetable', name: 'Timetable', category: 'business', dependsOn: ['academic'] });
+        fakeDb.activate(NORTHFIELD.id, ['timetable']);
+        app.get(ModuleRegistryService).invalidateAll();
+        for (const role of fakeDb.roles) {
+          if (role.archetype === 'admin') role.permissions = [...role.permissions, 'timetable.schedule.manage'];
+        }
+        const s = await school();
+        const a = s.a;
+        const teacher = api(await as('teacher@northfield.school'));
+        const brenda = fakeDb.staffMembers.rows.find((m) => m.firstName === 'Brenda')!;
+        // Brenda also teaches MATH in Form 1 B; nobody is assigned to ENG yet.
+        await a.put('/teaching/assignments', { sectionId: s.f1b.id, subjectId: s.math.id, staffMemberId: brenda.id }).expect(200);
+
+        // A school starts with the default bell times, then sets its own.
+        const start = (await a.get('/timetable/periods').expect(200)).body.data;
+        expect(start).toMatchObject({ saved: false, year: { name: '2026-2027' } });
+        expect(start.periods).toHaveLength(9);
+        const bells = [
+          { number: 1, start: '07:30', end: '08:30', kind: 'lesson' },
+          { number: 2, start: '08:30', end: '09:30', kind: 'lesson' },
+          { number: 3, start: '09:30', end: '09:50', kind: 'break', label: ' Break ' },
+          { number: 4, start: '09:50', end: '10:50', kind: 'lesson' },
+        ];
+        const overlap = [bells[0], { ...bells[1], start: '08:00' }];
+        expect((await a.put('/timetable/periods', { periods: overlap }).expect(400)).body.error.code).toBe('PERIODS_INVALID');
+        expect((await teacher.put('/timetable/periods', { periods: bells }).expect(403)).body.error.code).toBe('PERMISSION_DENIED');
+        const saved = (await a.put('/timetable/periods', { periods: bells }).expect(200)).body.data;
+        expect(saved.saved).toBe(true);
+        expect(saved.periods.map((p: any) => [p.number, p.kind, p.label])).toEqual([
+          [1, 'lesson', null],
+          [2, 'lesson', null],
+          [3, 'break', 'Break'],
+          [4, 'lesson', null],
+        ]);
+
+        // Lessons: the teacher comes from the assignment.
+        const slot = (over: object) => ({ sectionId: s.f1a.id, day: 1, period: 1, subjectId: s.math.id, ...over });
+        const first = (await a.put('/timetable/slots', slot({ room: 'Lab 1' })).expect(200)).body.data;
+        expect(first).toMatchObject({ day: 1, period: 1, subject: { code: 'MATH' }, teacher: { name: 'Brenda Ngwa' }, section: { label: 'Form 1 A' }, room: 'Lab 1' });
+        expect((await teacher.put('/timetable/slots', slot({ day: 2 })).expect(403)).body.error.code).toBe('PERMISSION_DENIED');
+        const busy = await a.put('/timetable/slots', slot({ sectionId: s.f1b.id })).expect(409);
+        expect(busy.body.error).toMatchObject({ code: 'TEACHER_BUSY', with: 'Form 1 A' });
+        const room = await a.put('/timetable/slots', slot({ sectionId: s.f1b.id, subjectId: s.eng.id, room: ' lab  1 ' })).expect(409);
+        expect(room.body.error.code).toBe('ROOM_BUSY');
+        const eng = (await a.put('/timetable/slots', slot({ sectionId: s.f1b.id, subjectId: s.eng.id, room: 'Room 2' })).expect(200)).body.data;
+        expect(eng).toMatchObject({ teacher: null, section: { label: 'Form 1 B' } });
+        expect((await a.put('/timetable/slots', slot({ period: 3 })).expect(400)).body.error.code).toBe('NOT_A_LESSON');
+        expect((await a.put('/timetable/slots', slot({ period: 5 })).expect(400)).body.error.code).toBe('PERIOD_NOT_FOUND');
+        const hist = (await a.post('/academic/subjects', { code: 'HIST', name: 'History' }).expect(201)).body.data;
+        expect((await a.put('/timetable/slots', slot({ subjectId: hist.id })).expect(400)).body.error.code).toBe('SUBJECT_NOT_IN_CLASS');
+
+        // A cell holds one lesson: putting another one replaces it.
+        await a.put('/timetable/slots', slot({ day: 2, period: 2 })).expect(200);
+        await a.put('/timetable/slots', slot({ day: 2, period: 2, subjectId: s.eng.id })).expect(200);
+        await a.put('/timetable/slots', slot({ day: 3, period: 4 })).expect(200);
+        expect(fakeDb.timetableSlots.rows).toHaveLength(4);
+
+        const week = (await teacher.get(`/timetable/section?sectionId=${s.f1a.id}`).expect(200)).body.data;
+        expect(week.days.map((d: any) => d.name)).toEqual(['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday']);
+        expect(week.slots.map((x: any) => [x.day, x.period, x.subject.code])).toEqual([
+          [1, 1, 'MATH'],
+          [2, 2, 'ENG'],
+          [3, 4, 'MATH'],
+        ]);
+        expect(week.load.map((l: any) => [l.code, l.lessons, l.teacher])).toEqual([
+          ['ENG', 1, null],
+          ['MATH', 2, 'Brenda Ngwa'],
+        ]);
+
+        // The teacher's own week, across classes.
+        const mine = (await teacher.get('/timetable/teacher').expect(200)).body.data;
+        expect(mine.teacher).toMatchObject({ name: 'Brenda Ngwa' });
+        expect(mine.slots.map((x: any) => [x.day, x.period, x.section.label])).toEqual([
+          [1, 1, 'Form 1 A'],
+          [3, 4, 'Form 1 A'],
+        ]);
+
+        // A period with lessons cannot become a break; an empty cell is cleared quietly.
+        const noFirst = [{ ...bells[0], kind: 'break' }, ...bells.slice(1)];
+        expect((await a.put('/timetable/periods', { periods: noFirst }).expect(409)).body.error).toMatchObject({ code: 'PERIOD_IN_USE', period: 1 });
+        expect((await a.del(`/timetable/slots?sectionId=${s.f1a.id}&day=3&period=4`).expect(200)).body.data).toEqual({ cleared: true });
+        expect((await a.del(`/timetable/slots?sectionId=${s.f1a.id}&day=3&period=4`).expect(200)).body.data).toEqual({ cleared: false });
+        expect(fakeDb.audit.filter((x) => x.action.startsWith('timetable.')).map((x) => x.action)).toEqual([
+          'timetable.periods.saved',
+          'timetable.slot.set',
+          'timetable.slot.set',
+          'timetable.slot.set',
+          'timetable.slot.set',
+          'timetable.slot.set',
+          'timetable.slot.cleared',
+        ]);
+
+        const sunrise = api(await as('admin@sunrise.school', 'sunrise'));
+        expect((await sunrise.get('/timetable/periods').expect(403)).body.error.code).toBe('MODULE_INACTIVE');
+      });
+
+      it('leave: a teacher asks, it is reviewed then approved, and free teachers cover the missed lessons', async () => {
+        fakeDb.modules.push({ code: 'leave', name: 'Leave', category: 'business', dependsOn: ['staff'] });
+        fakeDb.activate(NORTHFIELD.id, ['leave']);
+        app.get(ModuleRegistryService).invalidateAll();
+        for (const role of fakeDb.roles) {
+          if (role.archetype === 'admin') {
+            role.permissions = [...role.permissions, 'leave.request.review', 'leave.request.approve', 'leave.cover.manage', 'leave.policy.manage'];
+          }
+        }
+        const s = await school();
+        const a = s.a;
+        const teacher = api(await as('teacher@northfield.school'));
+        const day = (weeksAhead: number, weekday: number) => {
+          const d = new Date();
+          d.setUTCHours(0, 0, 0, 0);
+          d.setUTCDate(d.getUTCDate() + (((8 - d.getUTCDay()) % 7) || 7) + 7 * weeksAhead + weekday - 1);
+          return d.toISOString().slice(0, 10);
+        };
+        const [mon, wed, fri] = [day(1, 1), day(1, 3), day(1, 5)];
+
+        // Asking for leave needs a staff record, nothing more.
+        const policy = (await teacher.get('/leave/policy').expect(200)).body.data;
+        expect(policy.find((p: any) => p.type === 'annual')).toMatchObject({ days: 18, isDefault: true });
+        const ask = (who: ReturnType<typeof api>, over: object = {}) =>
+          who.post('/leave', { type: 'annual', startDate: mon, endDate: fri, reason: 'Family wedding in Bamenda', ...over });
+        expect((await ask(a).expect(403)).body.error.code).toBe('NO_STAFF_RECORD');
+        const leave = (await ask(teacher).expect(201)).body.data;
+        expect(leave).toMatchObject({ status: 'pending', days: 5, staff: { name: 'Brenda Ngwa' }, typeName: 'Annual leave' });
+        expect((await ask(teacher, { startDate: fri, endDate: fri }).expect(409)).body.error.code).toBe('LEAVE_OVERLAPS');
+        expect((await ask(teacher, { startDate: fri, endDate: mon }).expect(400)).body.error.code).toBe('DATES_INVALID');
+        expect((await teacher.get('/leave').expect(403)).body.error.code).toBe('PERMISSION_DENIED');
+
+        // The school's own entitlement: 5 days are already asked for, 2 more would pass 6.
+        expect((await teacher.put('/leave/policy', { lines: [{ type: 'annual', days: 6 }] }).expect(403)).body.error.code).toBe('PERMISSION_DENIED');
+        await a.put('/leave/policy', { lines: [{ type: 'annual', days: 6 }] }).expect(200);
+        const over = await ask(teacher, { startDate: day(2, 1), endDate: day(2, 2) }).expect(400);
+        expect(over.body.error).toMatchObject({ code: 'BALANCE_EXCEEDED', days: 2, remaining: 1 });
+
+        // Two steps: reviewed, then approved; nobody decides their own leave.
+        const act = (who: ReturnType<typeof api>, action: string, note?: string) => who.post(`/leave/${leave.id}/action`, { action, ...(note ? { note } : {}) });
+        expect((await act(teacher, 'recommend').expect(403)).body.error.code).toBe('OWN_REQUEST');
+        expect((await act(a, 'approve').expect(409)).body.error.code).toBe('REVIEW_FIRST');
+        expect((await act(a, 'recommend', 'Classes can be covered').expect(200)).body.data).toMatchObject({ status: 'recommended', review: { note: 'Classes can be covered' } });
+        const approved = (await act(a, 'approve').expect(200)).body.data;
+        expect(approved.status).toBe('approved');
+        expect(approved.decision.by).toBeTruthy();
+        const mine = (await teacher.get('/leave/mine').expect(200)).body.data;
+        expect(mine.staff).toMatchObject({ name: 'Brenda Ngwa' });
+        expect(mine.balances.find((b: any) => b.type === 'annual')).toMatchObject({ entitlement: 6, taken: 5, waiting: 0, remaining: 1 });
+        expect(mine.requests.map((r: any) => r.status)).toEqual(['approved']);
+
+        // Cover: Brenda teaches Monday period 1 and Wednesday period 2.
+        const grace = (await a.post('/staff', { firstName: 'Grace', lastName: 'Fon', position: 'English teacher' }).expect(201)).body.data;
+        const paul = (await a.post('/staff', { firstName: 'Paul', lastName: 'Tabi', position: 'Mathematics teacher' }).expect(201)).body.data;
+        await a.put('/teaching/assignments', { sectionId: s.f1b.id, subjectId: s.eng.id, staffMemberId: grace.id }).expect(200);
+        await a.put('/teaching/assignments', { sectionId: s.f1b.id, subjectId: s.math.id, staffMemberId: paul.id }).expect(200);
+        const brendaId = mine.staff.id;
+        const slot = (sectionId: string, d: number, period: number, subjectId: string, staffMemberId: string) =>
+          fakeDb.timetableSlots.rows.push({ id: crypto.randomUUID(), tenantId: NORTHFIELD.id, academicYearId: s.year.id, sectionId, day: d, period, subjectId, staffMemberId, room: null });
+        slot(s.f1a.id, 1, 1, s.math.id, brendaId);
+        slot(s.f1a.id, 3, 2, s.math.id, brendaId);
+        slot(s.f1b.id, 1, 1, s.eng.id, grace.id);
+
+        const plan = (await a.get(`/leave/${leave.id}/cover`).expect(200)).body.data;
+        expect(plan.lessons.map((l: any) => [l.date, l.period, l.section.label, l.subject.code])).toEqual([
+          [mon, 1, 'Form 1 A', 'MATH'],
+          [wed, 2, 'Form 1 A', 'MATH'],
+        ]);
+        expect(plan.lessons[0].candidates.map((c: any) => [c.name, c.sameSubject])).toEqual([['Paul Tabi', true]]);
+        expect(plan.lessons[1].candidates.map((c: any) => c.name)).toEqual(['Paul Tabi', 'Grace Fon']);
+        const cover = (sub: string | null, date = mon) =>
+          a.put(`/leave/${leave.id}/cover`, { date, slotId: plan.lessons[date === mon ? 0 : 1].slotId, substituteStaffMemberId: sub });
+        expect((await cover(grace.id).expect(409)).body.error.code).toBe('SUBSTITUTE_BUSY');
+        expect((await teacher.put(`/leave/${leave.id}/cover`, { date: mon, slotId: plan.lessons[0].slotId, substituteStaffMemberId: paul.id }).expect(403)).body.error.code).toBe('PERMISSION_DENIED');
+        const covered = (await cover(paul.id).expect(200)).body.data;
+        expect(covered.lessons[0].substitute).toMatchObject({ name: 'Paul Tabi' });
+        // Paul now teaches Monday period 1, so he is no longer offered for it twice.
+        await cover(grace.id, wed).expect(200);
+        expect(fakeDb.leaveCovers.rows).toHaveLength(2);
+        await cover(null, wed).expect(200);
+        expect(fakeDb.leaveCovers.rows).toHaveLength(1);
+
+        // Revoked before it starts: the cover goes with it.
+        expect((await act(teacher, 'cancel').expect(403)).body.error.code).toBe('NOT_ALLOWED');
+        expect((await act(a, 'cancel', 'Exams moved to that week').expect(200)).body.data.status).toBe('cancelled');
+        expect(fakeDb.leaveCovers.rows).toHaveLength(0);
+
+        // A refusal needs a reason.
+        const sick = (await ask(teacher, { type: 'sick', reason: 'Medical appointment' }).expect(201)).body.data;
+        expect((await a.post(`/leave/${sick.id}/action`, { action: 'reject' }).expect(400)).body.error.code).toBe('NOTE_REQUIRED');
+        await a.post(`/leave/${sick.id}/action`, { action: 'reject', note: 'Please bring a medical certificate' }).expect(200);
+        const open = (await a.get('/leave?status=open').expect(200)).body.data;
+        expect(open).toHaveLength(0);
+
+        expect(fakeDb.audit.filter((x) => x.action.startsWith('leave.')).map((x) => x.action)).toEqual([
+          'leave.requested',
+          'leave.policy.saved',
+          'leave.recommended',
+          'leave.approved',
+          'leave.cover.set',
+          'leave.cover.set',
+          'leave.cover.cleared',
+          'leave.cancelled',
+          'leave.requested',
+          'leave.rejected',
+        ]);
+        const sunrise = api(await as('admin@sunrise.school', 'sunrise'));
+        expect((await sunrise.get('/leave/policy').expect(403)).body.error.code).toBe('MODULE_INACTIVE');
+      });
+
+      it('calendar: terms and events, each shown to the people it concerns', async () => {
+        fakeDb.modules.push({ code: 'calendar', name: 'Calendar', category: 'business', dependsOn: ['academic'] });
+        fakeDb.activate(NORTHFIELD.id, ['calendar']);
+        app.get(ModuleRegistryService).invalidateAll();
+        for (const role of fakeDb.roles) {
+          if (role.archetype === 'admin') role.permissions = [...role.permissions, 'calendar.event.manage'];
+        }
+        const ROLE_PARENT = 'a0000000-0000-4000-8000-000000000019';
+        fakeDb.roles.push({ id: ROLE_PARENT, tenantId: NORTHFIELD.id, name: 'Parent', archetype: 'parent', permissions: ['student.portal.view'] });
+        fakeDb.addUser({ tenantId: NORTHFIELD.id, email: 'mother@northfield.school', firstName: 'Grace', lastName: 'Abena', passwordHash }, [ROLE_PARENT]);
+        const s = await school();
+        const a = s.a;
+        const teacher = api(await as('teacher@northfield.school'));
+        const parent = api(await as('mother@northfield.school'));
+
+        const event = (over: object = {}) => ({ title: 'End of term exams', category: 'exam', audience: 'everyone', startDate: '2026-12-07', endDate: '2026-12-11', ...over });
+        expect((await teacher.post('/calendar/events', event()).expect(403)).body.error.code).toBe('PERMISSION_DENIED');
+        expect((await a.post('/calendar/events', event({ startTime: '10:00' })).expect(400)).body.error.code).toBe('TIME_INVALID');
+        const exams = (await a.post('/calendar/events', event()).expect(201)).body.data;
+        expect(exams).toMatchObject({ source: 'event', categoryName: 'Exams', startDate: '2026-12-07', endDate: '2026-12-11', createdBy: 'M. Ndzana' });
+        await a
+          .post('/calendar/events', event({ title: 'Staff meeting', category: 'meeting', audience: 'staff', startDate: '2026-11-20', endDate: null, startTime: '09:00', endTime: '11:00' }))
+          .expect(201);
+        await a.post('/calendar/events', event({ title: 'Parent-teacher meeting', category: 'meeting', audience: 'parents', startDate: '2026-12-12', endDate: null, location: ' Main hall ' })).expect(201);
+
+        const period = '/calendar?from=2026-11-01&to=2026-12-31';
+        const staffView = (await teacher.get(period).expect(200)).body.data;
+        expect(staffView.canManage).toBe(false);
+        expect(staffView.items.map((i: any) => [i.startDate, i.title, i.source])).toEqual([
+          ['2026-09-07', 'First Term (2026-2027)', 'term'],
+          ['2026-11-20', 'Staff meeting', 'event'],
+          ['2026-12-07', 'End of term exams', 'event'],
+          ['2026-12-12', 'Parent-teacher meeting', 'event'],
+        ]);
+        // A parent does not see staff-only events.
+        const parentView = (await parent.get(period).expect(200)).body.data;
+        expect(parentView.items.map((i: any) => i.title)).toEqual(['First Term (2026-2027)', 'End of term exams', 'Parent-teacher meeting']);
+        expect(parentView.items[2].location).toBe('Main hall');
+        expect((await a.get('/calendar?from=2026-12-31&to=2026-12-01').expect(400)).body.error.code).toBe('RANGE_INVALID');
+
+        const moved = (await a.put(`/calendar/events/${exams.id}`, event({ endDate: '2026-12-10' })).expect(200)).body.data;
+        expect(moved.endDate).toBe('2026-12-10');
+        await a.del(`/calendar/events/${exams.id}`).expect(200);
+        expect((await a.del(`/calendar/events/${exams.id}`).expect(404)).body.error.code).toBe('EVENT_NOT_FOUND');
+        expect(fakeDb.audit.filter((x) => x.action.startsWith('calendar.')).map((x) => x.action)).toEqual([
+          'calendar.event.created',
+          'calendar.event.created',
+          'calendar.event.created',
+          'calendar.event.updated',
+          'calendar.event.removed',
+        ]);
+        expect(fakeDb.audit.find((x) => x.action === 'calendar.event.updated')!.detail).toMatchObject({ changed: ['endDate'], before: { endDate: '2026-12-11' } });
+
+        const sunrise = api(await as('admin@sunrise.school', 'sunrise'));
+        expect((await sunrise.get('/calendar').expect(403)).body.error.code).toBe('MODULE_INACTIVE');
+      });
+
       it('deleting an open assessment deletes its marks', async () => {
         const s = await school();
         const teacher = api(await as('teacher@northfield.school'));

@@ -148,6 +148,12 @@ model Tenant {
   attendanceRecords   AttendanceRecord[]
   feeItems            FeeItem[]
   payments            Payment[]
+  timetablePeriods    TimetablePeriod[]
+  timetableSlots      TimetableSlot[]
+  leavePolicies       LeavePolicy[]
+  leaveRequests       LeaveRequest[]
+  leaveCovers         LeaveCover[]
+  calendarEvents      CalendarEvent[]
   guardianLinks       GuardianLink[]
 
   @@map("tenants")
@@ -822,4 +828,159 @@ model GuardianLink {
   @@index([tenantId])
   @@index([studentId])
   @@map("guardian_links")
+}
+
+// ------------------------------------------------------------- timetable
+
+/// The bell times of a year (SRS FR-AC-03): lessons and breaks, numbered in order.
+model TimetablePeriod {
+  id             String   @id @default(uuid()) @db.Uuid
+  tenantId       String   @map("tenant_id") @db.Uuid
+  academicYearId String   @map("academic_year_id") @db.Uuid
+  number         Int
+  /// "07:30"
+  startTime      String   @map("start_time")
+  endTime        String   @map("end_time")
+  /// lesson or break
+  kind           String
+  label          String?
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+
+  @@unique([academicYearId, number])
+  @@index([tenantId])
+  @@map("timetable_periods")
+}
+
+/// One lesson of the week: a subject of a class, in one period of one day
+/// (1 = Monday). The teacher is the one assigned to the subject in the class.
+model TimetableSlot {
+  id             String   @id @default(uuid()) @db.Uuid
+  tenantId       String   @map("tenant_id") @db.Uuid
+  academicYearId String   @map("academic_year_id") @db.Uuid
+  sectionId      String   @map("section_id") @db.Uuid
+  day            Int
+  period         Int
+  subjectId      String   @map("subject_id") @db.Uuid
+  staffMemberId  String?  @map("staff_member_id") @db.Uuid
+  room           String?
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+
+  @@unique([academicYearId, sectionId, day, period])
+  @@index([tenantId])
+  @@index([academicYearId, day, period])
+  @@map("timetable_slots")
+}
+
+// ------------------------------------------------------------ leave
+// Staff leave (module "leave", SRS FR-HR-01/02): requests reviewed then
+// approved, yearly balances, and substitute teachers for missed lessons.
+
+/// The school's working days a year for one type of leave
+/// (no row: the default of that type; days null: no limit).
+model LeavePolicy {
+  id        String   @id @default(uuid()) @db.Uuid
+  tenantId  String   @map("tenant_id") @db.Uuid
+  /// annual, sick, maternity, paternity, compassionate, study, unpaid
+  type      String
+  days      Int?
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+
+  @@unique([tenantId, type])
+  @@index([tenantId])
+  @@map("leave_policies")
+}
+
+/// One leave request of a staff member. Never deleted: it is cancelled.
+model LeaveRequest {
+  id               String    @id @default(uuid()) @db.Uuid
+  tenantId         String    @map("tenant_id") @db.Uuid
+  staffMemberId    String    @map("staff_member_id") @db.Uuid
+  type             String
+  startDate        DateTime  @map("start_date") @db.Date
+  endDate          DateTime  @map("end_date") @db.Date
+  /// working days (Monday to Friday) between the two dates
+  days             Int
+  reason           String
+  /// pending, recommended, approved, rejected, cancelled
+  status           String    @default("pending")
+  requestedById    String?   @map("requested_by_id") @db.Uuid
+  reviewedById     String?   @map("reviewed_by_id") @db.Uuid
+  reviewedByName   String?   @map("reviewed_by_name")
+  reviewedAt       DateTime? @map("reviewed_at") @db.Timestamptz(3)
+  reviewNote       String?   @map("review_note")
+  decidedById      String?   @map("decided_by_id") @db.Uuid
+  decidedByName    String?   @map("decided_by_name")
+  decidedAt        DateTime? @map("decided_at") @db.Timestamptz(3)
+  decisionNote     String?   @map("decision_note")
+  createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt        DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+
+  @@index([tenantId])
+  @@index([staffMemberId, startDate])
+  @@map("leave_requests")
+}
+
+/// A substitute teacher for one lesson missed during an approved leave.
+model LeaveCover {
+  id                      String   @id @default(uuid()) @db.Uuid
+  tenantId                String   @map("tenant_id") @db.Uuid
+  leaveRequestId          String   @map("leave_request_id") @db.Uuid
+  date                    DateTime @db.Date
+  period                  Int
+  slotId                  String   @map("slot_id") @db.Uuid
+  sectionId               String   @map("section_id") @db.Uuid
+  subjectId               String   @map("subject_id") @db.Uuid
+  substituteStaffMemberId String   @map("substitute_staff_member_id") @db.Uuid
+  createdAt               DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt               DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+
+  @@unique([leaveRequestId, date, slotId])
+  @@index([tenantId])
+  @@index([date, substituteStaffMemberId])
+  @@map("leave_covers")
+}
+
+// --------------------------------------------------------- calendar
+// The school's master calendar (module "calendar", SRS FR-CM-04). Term
+// dates come from the academic structure; these are the other events.
+
+/// One event of the calendar: exams, a holiday, a meeting, sports day…
+model CalendarEvent {
+  id            String   @id @default(uuid()) @db.Uuid
+  tenantId      String   @map("tenant_id") @db.Uuid
+  title         String
+  /// exam, holiday, meeting, sports, cultural, deadline, other
+  category      String
+  /// everyone, staff, parents, students
+  audience      String   @default("everyone")
+  startDate     DateTime @map("start_date") @db.Date
+  endDate       DateTime @map("end_date") @db.Date
+  /// "14:30", single-day events only
+  startTime     String?  @map("start_time")
+  endTime       String?  @map("end_time")
+  location      String?
+  description   String?
+  createdById   String?  @map("created_by_id") @db.Uuid
+  createdByName String?  @map("created_by_name")
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt     DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+
+  @@index([tenantId])
+  @@index([tenantId, startDate])
+  @@map("calendar_events")
 }
