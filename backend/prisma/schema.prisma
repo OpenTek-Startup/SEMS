@@ -154,6 +154,8 @@ model Tenant {
   leaveRequests       LeaveRequest[]
   leaveCovers         LeaveCover[]
   calendarEvents      CalendarEvent[]
+  staffAttendancePolicies StaffAttendancePolicy[]
+  staffAttendanceRecords  StaffAttendanceRecord[]
   guardianLinks       GuardianLink[]
 
   @@map("tenants")
@@ -983,4 +985,50 @@ model CalendarEvent {
   @@index([tenantId])
   @@index([tenantId, startDate])
   @@map("calendar_events")
+}
+
+// ------------------------------------------------- staff attendance
+// Daily check-in and check-out of staff (module "staffattendance",
+// SRS FR-HR-04), and the metrics used to evaluate them.
+
+/// The school's working day, for lateness (no row: 07:30, 10 minutes, 15:30, Africa/Douala).
+model StaffAttendancePolicy {
+  id           String   @id @default(uuid()) @db.Uuid
+  tenantId     String   @unique @map("tenant_id") @db.Uuid
+  startTime    String   @map("start_time")
+  graceMinutes Int      @map("grace_minutes")
+  endTime      String   @map("end_time")
+  timeZone     String   @map("time_zone")
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt    DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+
+  @@map("staff_attendance_policies")
+}
+
+/// One working day of one staff member.
+model StaffAttendanceRecord {
+  id             String   @id @default(uuid()) @db.Uuid
+  tenantId       String   @map("tenant_id") @db.Uuid
+  staffMemberId  String   @map("staff_member_id") @db.Uuid
+  date           DateTime @db.Date
+  /// present, late, absent, excused, leave
+  status         String
+  /// "07:25", school time
+  checkIn        String?  @map("check_in")
+  checkOut       String?  @map("check_out")
+  note           String?
+  /// self: checked in from their own account; office: the register
+  source         String   @default("office")
+  recordedById   String?  @map("recorded_by_id") @db.Uuid
+  recordedByName String?  @map("recorded_by_name")
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+
+  @@unique([staffMemberId, date])
+  @@index([tenantId, date])
+  @@map("staff_attendance_records")
 }

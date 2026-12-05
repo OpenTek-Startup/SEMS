@@ -3057,6 +3057,79 @@ describe('YESE API (e2e)', () => {
         expect((await sunrise.get('/calendar').expect(403)).body.error.code).toBe('MODULE_INACTIVE');
       });
 
+      it('staff attendance: staff check in and out, the office keeps the register, lateness follows the school day', async () => {
+        fakeDb.modules.push({ code: 'staffattendance', name: 'Staff attendance', category: 'business', dependsOn: ['staff'] });
+        fakeDb.activate(NORTHFIELD.id, ['staffattendance']);
+        app.get(ModuleRegistryService).invalidateAll();
+        for (const role of fakeDb.roles) {
+          if (role.archetype === 'admin') {
+            role.permissions = [...role.permissions, 'staffattendance.record.manage', 'staffattendance.report.view', 'staffattendance.policy.manage'];
+          }
+        }
+        const s = await school();
+        const a = s.a;
+        const teacher = api(await as('teacher@northfield.school'));
+        const grace = (await a.post('/staff', { firstName: 'Grace', lastName: 'Fon', position: 'English teacher' }).expect(201)).body.data;
+        const brendaId = fakeDb.staffMembers.rows.find((m) => m.firstName === 'Brenda')!.id;
+
+        expect((await teacher.get('/staff-attendance/policy').expect(200)).body.data).toMatchObject({ startTime: '07:30', graceMinutes: 10, isDefault: true });
+        const day = { startTime: '22:00', graceMinutes: 120, endTime: '23:59', timeZone: 'Africa/Douala' };
+        expect((await teacher.put('/staff-attendance/policy', day).expect(403)).body.error.code).toBe('PERMISSION_DENIED');
+        expect((await a.put('/staff-attendance/policy', { ...day, endTime: '21:00' }).expect(400)).body.error.code).toBe('POLICY_INVALID');
+        // A day that starts late at night: whenever the test runs, the check-in is on time.
+        await a.put('/staff-attendance/policy', day).expect(200);
+
+        // Self check-in and check-out, on the school's clock.
+        expect((await teacher.post('/staff-attendance/check-out').expect(409)).body.error.code).toBe('NOT_CHECKED_IN');
+        const checkedIn = (await teacher.post('/staff-attendance/check-in').expect(200)).body.data;
+        expect(checkedIn).toMatchObject({ status: 'present', source: 'self', recordedBy: 'Brenda Ngwa' });
+        expect(checkedIn.checkIn).toMatch(/^\d\d:\d\d$/);
+        expect((await teacher.post('/staff-attendance/check-in').expect(409)).body.error.code).toBe('ALREADY_CHECKED_IN');
+        expect((await teacher.post('/staff-attendance/check-out').expect(200)).body.data.checkOut).toMatch(/^\d\d:\d\d$/);
+        expect((await teacher.post('/staff-attendance/check-out').expect(409)).body.error.code).toBe('ALREADY_CHECKED_OUT');
+        expect((await a.post('/staff-attendance/check-in').expect(403)).body.error.code).toBe('NO_STAFF_RECORD');
+        const me = (await teacher.get('/staff-attendance/me').expect(200)).body.data;
+        expect(me.staff).toMatchObject({ name: 'Brenda Ngwa' });
+        expect(me.today.record).toMatchObject({ status: 'present' });
+        expect(me.summary).toMatchObject({ recorded: 1, present: 1, punctuality: 100 });
+
+        // The office register: lateness follows the check-in, whatever status was ticked.
+        await a.put('/staff-attendance/policy', { ...day, startTime: '07:30', graceMinutes: 10, endTime: '15:30' }).expect(200);
+        expect((await teacher.get('/staff-attendance/day').expect(403)).body.error.code).toBe('PERMISSION_DENIED');
+        const register = (lines: object[], date = '2026-11-30') => a.put('/staff-attendance/day', { date, lines });
+        const lines = [
+          { staffMemberId: brendaId, status: 'present', checkIn: '07:55', checkOut: '15:30' },
+          { staffMemberId: grace.id, status: 'absent', note: 'No notice given' },
+        ];
+        const saved = (await register(lines).expect(200)).body.data;
+        expect(saved).toMatchObject({ changed: 2, totals: { recorded: 2, late: 1, absent: 1 } });
+        expect(saved.lines.find((l: any) => l.staff.id === brendaId).record).toMatchObject({ status: 'late', statusName: 'Late', source: 'office', recordedBy: 'M. Ndzana' });
+        expect((await register(lines).expect(200)).body.data.changed).toBe(0);
+        const bad = await register([{ staffMemberId: grace.id, status: 'absent', checkIn: '07:00' }]).expect(400);
+        expect(bad.body.error).toMatchObject({ code: 'TIME_INVALID', line: 1 });
+        expect((await register(lines, '2099-01-05').expect(400)).body.error.code).toBe('DATE_IN_FUTURE');
+        const viewed = (await a.get('/staff-attendance/day?date=2026-11-30').expect(200)).body.data;
+        expect(viewed.lines.map((l: any) => [l.staff.name, l.record?.status ?? null])).toEqual([
+          ['Grace Fon', 'absent'],
+          ['Brenda Ngwa', 'late'],
+        ]);
+
+        const report = (await a.get('/staff-attendance/report?from=2026-11-30&to=2026-11-30').expect(200)).body.data;
+        expect(report.lines.find((l: any) => l.staff.id === brendaId)).toMatchObject({ late: 1, punctuality: 0, averageCheckIn: '07:55', averageMinutes: 455 });
+        expect(report.lines.find((l: any) => l.staff.id === grace.id)).toMatchObject({ absent: 1, attendance: 0 });
+        expect((await teacher.get('/staff-attendance/report?from=2026-11-30&to=2026-11-30').expect(403)).body.error.code).toBe('PERMISSION_DENIED');
+
+        expect(fakeDb.audit.filter((x) => x.action.startsWith('staffattendance.')).map((x) => x.action)).toEqual([
+          'staffattendance.policy.saved',
+          'staffattendance.checked_in',
+          'staffattendance.checked_out',
+          'staffattendance.policy.saved',
+          'staffattendance.register.saved',
+        ]);
+        const sunrise = api(await as('admin@sunrise.school', 'sunrise'));
+        expect((await sunrise.get('/staff-attendance/policy').expect(403)).body.error.code).toBe('MODULE_INACTIVE');
+      });
+
       it('deleting an open assessment deletes its marks', async () => {
         const s = await school();
         const teacher = api(await as('teacher@northfield.school'));
