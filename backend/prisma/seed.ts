@@ -21,6 +21,7 @@
  *  - staff leave at the same schools: one request waiting for review, one waiting for the final decision
  *  - a master calendar at the same schools: public holidays, exam weeks, staff and parent-teacher meetings
  *  - staff attendance at the same schools: the last ten working days of every staff member
+ *  - syllabus plans at the same schools: four units a term per subject, with coverage up to today
  *  - Sunrise, the second configuration: only students, staff and academic structure are active,
  *    with its own classes, subjects (technical and commercial), staff and students
  *  - Bright Future, a primary school: Class 1 to Class 6, every subject weighs the same,
@@ -71,6 +72,7 @@ const MODULES: {
   { code: 'leave', name: 'Staff leave', category: 'business', description: 'Leave requests, balances, two-step approval and substitute teachers', dependsOn: ['staff'] },
   { code: 'calendar', name: 'Calendar', category: 'business', description: 'Master calendar: term dates, exams, holidays and meetings', dependsOn: ['academic'] },
   { code: 'staffattendance', name: 'Staff attendance', category: 'business', description: 'Staff check-in and check-out, lateness and attendance metrics', dependsOn: ['staff'] },
+  { code: 'syllabus', name: 'Syllabus progress', category: 'business', description: 'Planned topics per class and subject, coverage by section, progress reports', dependsOn: ['academic'] },
   { code: 'finance', name: 'Finance', category: 'business', description: 'Fees, invoices, payments, receipts', dependsOn: ['student'] },
   { code: 'comms', name: 'Communication', category: 'extension', description: 'Notifications, announcements, parent portal', dependsOn: ['student'] },
 ];
@@ -110,6 +112,8 @@ const PERMISSIONS: Record<string, string> = {
   'staffattendance.record.manage': 'Keep the daily staff attendance register',
   'staffattendance.report.view': 'View staff attendance metrics',
   'staffattendance.policy.manage': 'Set the working day used for staff lateness',
+  'syllabus.plan.manage': 'Write the syllabus plan of each class and subject',
+  'syllabus.coverage.manage': 'Record syllabus coverage for any class',
   'enrollment.enroll': 'Enroll students',
   'enrollment.withdraw': 'Withdraw students',
   'attendance.register.take': 'Take attendance registers',
@@ -1114,6 +1118,64 @@ async function seedStaffAttendance(tenantId: string) {
   if (data.length > 0) await prisma.staffAttendanceRecord.createMany({ data, skipDuplicates: true });
 }
 
+/**
+ * Syllabus plans at the demo schools (module "syllabus"): four units a term
+ * for every subject of every class, spread over each term, and the coverage
+ * of each section up to today, mostly on time, sometimes late, now and then
+ * not yet. Fixed, not random. Skipped when the school already has topics.
+ */
+async function seedSyllabus(tenantId: string) {
+  await prisma.tenantModule.upsert({
+    where: { tenantId_moduleCode: { tenantId, moduleCode: 'syllabus' } },
+    update: {},
+    create: { tenantId, moduleCode: 'syllabus', active: true },
+  });
+  if (await prisma.syllabusTopic.findFirst({ where: { tenantId }, select: { id: true } })) return;
+  const year = await prisma.academicYear.findFirst({ where: { tenantId, isCurrent: true }, select: { id: true } });
+  if (!year) return;
+  const [terms, links, sections, subjects] = await Promise.all([
+    prisma.term.findMany({ where: { academicYearId: year.id }, select: { id: true, startDate: true, endDate: true }, orderBy: { startDate: 'asc' } }),
+    prisma.classSubject.findMany({ where: { tenantId }, select: { classId: true, subjectId: true } }),
+    prisma.section.findMany({ where: { tenantId }, select: { id: true, classId: true } }),
+    prisma.subject.findMany({ where: { tenantId }, select: { id: true, name: true } }),
+  ]);
+  const subjectName = new Map(subjects.map((s) => [s.id, s.name]));
+  const today = new Date();
+  const DAY = 86_400_000;
+  const topics: { id: string; tenantId: string; academicYearId: string; classId: string; subjectId: string; termId: string; position: number; title: string; plannedDate: Date }[] = [];
+  const coverages: { tenantId: string; topicId: string; sectionId: string; coveredOn: Date; recordedByName: string }[] = [];
+  for (const link of links) {
+    let position = 0;
+    for (const [t, term] of terms.entries()) {
+      const span = (term.endDate.getTime() - term.startDate.getTime()) / DAY;
+      for (let u = 0; u < 4; u++) {
+        position += 1;
+        const planned = new Date(term.startDate.getTime() + Math.floor(((u + 1) * span) / 5) * DAY);
+        const id = globalThis.crypto.randomUUID();
+        topics.push({
+          id,
+          tenantId,
+          academicYearId: year.id,
+          classId: link.classId,
+          subjectId: link.subjectId,
+          termId: term.id,
+          position,
+          title: `${subjectName.get(link.subjectId) ?? 'Subject'}: unit ${t * 4 + u + 1}`,
+          plannedDate: planned,
+        });
+        for (const [k, section] of sections.filter((s) => s.classId === link.classId).entries()) {
+          const spread = (position * 7 + k * 3) % 11; // 0 … 10
+          if (spread === 10) continue; // not covered yet
+          const covered = new Date(planned.getTime() + (spread > 7 ? 10 : spread % 4) * DAY);
+          if (covered <= today) coverages.push({ tenantId, topicId: id, sectionId: section.id, coveredOn: covered, recordedByName: 'Demo data' });
+        }
+      }
+    }
+  }
+  if (topics.length > 0) await prisma.syllabusTopic.createMany({ data: topics });
+  if (coverages.length > 0) await prisma.syllabusCoverage.createMany({ data: coverages, skipDuplicates: true });
+}
+
 async function main() {
   const password = process.env.SEED_DEFAULT_PASSWORD ?? randomBytes(9).toString('base64url');
   const passwordHash = await hash(password);
@@ -1356,6 +1418,7 @@ async function main() {
     if (TIMETABLE_DEMO.includes(s.slug)) await seedLeave(tenant.id);
     if (TIMETABLE_DEMO.includes(s.slug)) await seedCalendar(tenant.id);
     if (TIMETABLE_DEMO.includes(s.slug)) await seedStaffAttendance(tenant.id);
+    if (TIMETABLE_DEMO.includes(s.slug)) await seedSyllabus(tenant.id);
   }
 
   // 5. Audit

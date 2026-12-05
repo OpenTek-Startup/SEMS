@@ -78,6 +78,7 @@ The home page shows whether the frontend, backend and database are all connected
 | Staff leave: requests with yearly balances, review then approval, substitute teachers for the missed lessons | Staff leave | `leave` |
 | Calendar: term dates, exams, holidays and meetings, each shown to the people it concerns | Calendar | `calendar` |
 | Staff attendance: check-in and check-out on the school clock, the office register, lateness and metrics | Staff attendance | `staffattendance` |
+| Syllabus progress: planned topics per class and subject, coverage by section, progress against the dates, CSV report | Syllabus progress | `syllabus` |
 | Finance: fee items per class, balances, payments with numbered receipts, voids (never deleted), cashier collections | Fees & payments | `finance` |
 | Guardians and parent portal: parent accounts linked to children; parents see published results, report cards, attendance and fees | My children; student page | `student` |
 

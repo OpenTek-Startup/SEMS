@@ -204,6 +204,9 @@ export class FakeAuthDb {
   /** Staff attendance */
   readonly staffAttendancePolicies = new FakeTable(true, {}, true);
   readonly staffAttendanceRecords = new FakeTable(true, { checkIn: null, checkOut: null, note: null, source: 'office', recordedById: null, recordedByName: null }, true);
+  /** Syllabus */
+  readonly syllabusTopics = new FakeTable(true, { termId: null, plannedDate: null }, true);
+  readonly syllabusCoverages = new FakeTable(true, { note: null, recordedById: null, recordedByName: null }, true);
   /** Calendar */
   readonly calendarEvents = new FakeTable(
     true,
@@ -249,6 +252,8 @@ export class FakeAuthDb {
       this.calendarEvents,
       this.staffAttendancePolicies,
       this.staffAttendanceRecords,
+      this.syllabusTopics,
+      this.syllabusCoverages,
       this.guardianLinks,
     ];
     for (const t of tables) {
@@ -515,6 +520,8 @@ export class FakeAuthDb {
       calendarEvent: this.calendarEvents.ops,
       staffAttendancePolicy: this.staffAttendancePolicies.ops,
       staffAttendanceRecord: this.staffAttendanceRecords.ops,
+      syllabusTopic: this.syllabusTopics.ops,
+      syllabusCoverage: this.syllabusCoverages.ops,
       guardianLink: this.guardianLinks.ops,
     };
     const client: Row = {};
