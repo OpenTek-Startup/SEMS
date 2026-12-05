@@ -45,6 +45,7 @@ const GROUPS: { label: string; items: NavItem[] }[] = [
     items: [
       { href: "/academic", label: "Academic structure", permission: PERMISSIONS.academicView, module: "academic" },
       { href: "/timetable", label: "Timetable", permission: PERMISSIONS.academicView, module: "timetable" },
+      { href: "/syllabus", label: "Syllabus progress", permission: PERMISSIONS.academicView, module: "syllabus" },
       { href: "/attendance", label: "Attendance", permission: PERMISSIONS.attendanceTake, module: "attendance" },
       { href: "/assessment", label: "Assessments & marks", permission: PERMISSIONS.academicView, module: "assessment" },
       { href: "/results", label: "Results", permission: PERMISSIONS.resultsCompute, module: "results" },

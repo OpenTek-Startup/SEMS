@@ -22,6 +22,8 @@ export const PERMISSIONS = {
   staffAttendanceRecord: "staffattendance.record.manage",
   staffAttendanceReport: "staffattendance.report.view",
   staffAttendancePolicy: "staffattendance.policy.manage",
+  syllabusPlan: "syllabus.plan.manage",
+  syllabusCoverage: "syllabus.coverage.manage",
   staffView: "staff.record.view",
   staffEdit: "staff.record.edit",
   studentView: "student.record.view",

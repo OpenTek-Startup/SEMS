@@ -3130,6 +3130,81 @@ describe('YESE API (e2e)', () => {
         expect((await sunrise.get('/staff-attendance/policy').expect(403)).body.error.code).toBe('MODULE_INACTIVE');
       });
 
+      it('syllabus: a shared plan per class, coverage by the class teacher, progress against the dates', async () => {
+        fakeDb.modules.push({ code: 'syllabus', name: 'Syllabus', category: 'business', dependsOn: ['academic'] });
+        fakeDb.activate(NORTHFIELD.id, ['syllabus']);
+        app.get(ModuleRegistryService).invalidateAll();
+        for (const role of fakeDb.roles) {
+          if (role.archetype === 'admin') role.permissions = [...role.permissions, 'syllabus.plan.manage', 'syllabus.coverage.manage'];
+        }
+        const s = await school();
+        const a = s.a;
+        const teacher = api(await as('teacher@northfield.school'));
+        const classId = fakeDb.sections.rows.find((r) => r.id === s.f1a.id)!.classId as string;
+        const topic = (title: string, plannedDate: string | null) => ({ classId, subjectId: s.math.id, termId: s.term.id, title, plannedDate });
+
+        // The plan: only whoever plans the curriculum writes it, inside the term.
+        expect((await teacher.post('/syllabus/topics', topic('Sets', '2026-09-14')).expect(403)).body.error.code).toBe('PERMISSION_DENIED');
+        expect((await a.post('/syllabus/topics', topic('Sets', '2027-01-11')).expect(400)).body.error.code).toBe('DATE_OUTSIDE_PERIOD');
+        const sets = (await a.post('/syllabus/topics', topic('  Sets   and Venn diagrams ', '2026-09-14')).expect(201)).body.data;
+        expect(sets).toMatchObject({ position: 1, title: 'Sets and Venn diagrams', plannedDate: '2026-09-14', term: { name: 'First Term' } });
+        const algebra = (await a.post('/syllabus/topics', topic('Linear equations', '2026-10-05')).expect(201)).body.data;
+        const geometry = (await a.post('/syllabus/topics', topic('Angles and triangles', '2026-11-30')).expect(201)).body.data;
+        const reordered = (await a.put('/syllabus/plan/order', { classId, subjectId: s.math.id, topicIds: [sets.id, geometry.id, algebra.id] }).expect(200)).body.data;
+        expect(reordered.topics.map((t: any) => [t.position, t.title])).toEqual([
+          [1, 'Sets and Venn diagrams'],
+          [2, 'Angles and triangles'],
+          [3, 'Linear equations'],
+        ]);
+        expect((await a.put('/syllabus/plan/order', { classId, subjectId: s.math.id, topicIds: [sets.id] }).expect(400)).body.error.code).toBe('ORDER_INVALID');
+        await a.put(`/syllabus/topics/${geometry.id}`, { title: 'Angles and triangles', termId: s.term.id, plannedDate: '2026-11-23' }).expect(200);
+
+        // Coverage: the teacher of MATH in Form 1 A, not in Form 1 B (nobody teaches it there).
+        const cover = (who: ReturnType<typeof api>, topicId: string, sectionId: string, coveredOn: string) =>
+          who.put('/syllabus/coverage', { topicId, sectionId, coveredOn });
+        expect((await cover(teacher, sets.id, s.f1b.id, '2026-09-15').expect(403)).body.error.code).toBe('NOT_YOUR_CLASS');
+        expect((await cover(teacher, sets.id, s.f1a.id, '2099-01-01').expect(400)).body.error.code).toBe('DATE_IN_FUTURE');
+        await cover(teacher, sets.id, s.f1a.id, '2026-09-15').expect(200);
+        const view = (await cover(teacher, algebra.id, s.f1a.id, '2026-10-20').expect(200)).body.data;
+        expect(view).toMatchObject({ canRecord: true, teacher: { name: 'Brenda Ngwa' }, section: { label: 'Form 1 A' } });
+        expect(view.topics.map((t: any) => [t.title, t.coveredOn, t.recordedBy])).toEqual([
+          ['Sets and Venn diagrams', '2026-09-15', 'R. Fon'],
+          ['Angles and triangles', null, null],
+          ['Linear equations', '2026-10-20', 'R. Fon'],
+        ]);
+        // all three topics are due by now: two covered, one overdue, one covered more than a week late
+        expect(view.progress).toMatchObject({ topics: 3, covered: 2, due: 3, overdue: 1, coveredLate: 1, pace: 'behind' });
+        await a.put('/syllabus/coverage', { topicId: sets.id, sectionId: s.f1b.id, coveredOn: '2026-09-16' }).expect(200);
+        expect((await a.del(`/syllabus/topics/${sets.id}`).expect(409)).body.error).toMatchObject({ code: 'TOPIC_COVERED', sections: 2 });
+
+        const report = (await teacher.get(`/syllabus/report?termId=${s.term.id}`).expect(200)).body.data;
+        expect(report.lines.map((l: any) => [l.section.label, l.subject.code, l.teacher, l.progress.covered, l.progress.pace])).toEqual([
+          ['Form 1 A', 'MATH', 'Brenda Ngwa', 2, 'behind'],
+          ['Form 1 B', 'MATH', null, 1, 'behind'],
+        ]);
+        const csv = await teacher.get(`/syllabus/report.csv?termId=${s.term.id}`).expect(200);
+        expect(csv.headers['content-type']).toContain('text/csv');
+        expect(csv.headers['content-disposition']).toContain('syllabus-progress-2026-2027-First-Term');
+        expect(csv.text).toContain('Form 1 A,MATH Mathematics,Brenda Ngwa,3,2,3,1,1,66.7,100,Behind');
+        const mine = (await teacher.get('/syllabus/mine').expect(200)).body.data;
+        expect(mine.lines.map((l: any) => [l.section.label, l.subject.code])).toEqual([['Form 1 A', 'MATH']]);
+
+        await teacher.del(`/syllabus/coverage?topicId=${algebra.id}&sectionId=${s.f1a.id}`).expect(200);
+        expect(fakeDb.audit.filter((x) => x.action.startsWith('syllabus.')).map((x) => x.action)).toEqual([
+          'syllabus.topic.added',
+          'syllabus.topic.added',
+          'syllabus.topic.added',
+          'syllabus.plan.reordered',
+          'syllabus.topic.updated',
+          'syllabus.topic.covered',
+          'syllabus.topic.covered',
+          'syllabus.topic.covered',
+          'syllabus.topic.uncovered',
+        ]);
+        const sunrise = api(await as('admin@sunrise.school', 'sunrise'));
+        expect((await sunrise.get('/syllabus/mine').expect(403)).body.error.code).toBe('MODULE_INACTIVE');
+      });
+
       it('deleting an open assessment deletes its marks', async () => {
         const s = await school();
         const teacher = api(await as('teacher@northfield.school'));

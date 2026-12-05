@@ -156,6 +156,8 @@ model Tenant {
   calendarEvents      CalendarEvent[]
   staffAttendancePolicies StaffAttendancePolicy[]
   staffAttendanceRecords  StaffAttendanceRecord[]
+  syllabusTopics          SyllabusTopic[]
+  syllabusCoverages       SyllabusCoverage[]
   guardianLinks       GuardianLink[]
 
   @@map("tenants")
@@ -1031,4 +1033,51 @@ model StaffAttendanceRecord {
   @@unique([staffMemberId, date])
   @@index([tenantId, date])
   @@map("staff_attendance_records")
+}
+
+// --------------------------------------------------------- syllabus
+// Syllabus progress (module "syllabus", SRS FR-AC-02): the planned topics
+// of a subject for a class, and when each section covered them.
+
+/// One planned topic of a subject for a class in a year (shared by its sections).
+model SyllabusTopic {
+  id             String    @id @default(uuid()) @db.Uuid
+  tenantId       String    @map("tenant_id") @db.Uuid
+  academicYearId String    @map("academic_year_id") @db.Uuid
+  classId        String    @map("class_id") @db.Uuid
+  subjectId      String    @map("subject_id") @db.Uuid
+  /// the term it belongs to (null: the whole year)
+  termId         String?   @map("term_id") @db.Uuid
+  position       Int
+  title          String
+  plannedDate    DateTime? @map("planned_date") @db.Date
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+
+  @@index([tenantId])
+  @@index([academicYearId, classId, subjectId])
+  @@map("syllabus_topics")
+}
+
+/// The day a section covered a topic.
+model SyllabusCoverage {
+  id             String   @id @default(uuid()) @db.Uuid
+  tenantId       String   @map("tenant_id") @db.Uuid
+  topicId        String   @map("topic_id") @db.Uuid
+  sectionId      String   @map("section_id") @db.Uuid
+  coveredOn      DateTime @map("covered_on") @db.Date
+  note           String?
+  recordedById   String?  @map("recorded_by_id") @db.Uuid
+  recordedByName String?  @map("recorded_by_name")
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+
+  @@unique([topicId, sectionId])
+  @@index([tenantId])
+  @@index([sectionId])
+  @@map("syllabus_coverages")
 }

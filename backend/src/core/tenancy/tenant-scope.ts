@@ -58,6 +58,9 @@ export const TENANT_OWNED_MODELS = new Set<string>([
   // Staff attendance
   'StaffAttendancePolicy',
   'StaffAttendanceRecord',
+  // Syllabus
+  'SyllabusTopic',
+  'SyllabusCoverage',
   // Guardians
   'GuardianLink',
 ]);
