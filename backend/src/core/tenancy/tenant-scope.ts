@@ -55,6 +55,9 @@ export const TENANT_OWNED_MODELS = new Set<string>([
   'LeaveCover',
   // Calendar
   'CalendarEvent',
+  // Staff attendance
+  'StaffAttendancePolicy',
+  'StaffAttendanceRecord',
   // Guardians
   'GuardianLink',
 ]);

@@ -20,6 +20,7 @@
  *  - a weekly timetable at Northfield, Bright Future and Mount Cameroon (bell times and lessons, no teacher clashes)
  *  - staff leave at the same schools: one request waiting for review, one waiting for the final decision
  *  - a master calendar at the same schools: public holidays, exam weeks, staff and parent-teacher meetings
+ *  - staff attendance at the same schools: the last ten working days of every staff member
  *  - Sunrise, the second configuration: only students, staff and academic structure are active,
  *    with its own classes, subjects (technical and commercial), staff and students
  *  - Bright Future, a primary school: Class 1 to Class 6, every subject weighs the same,
@@ -69,6 +70,7 @@ const MODULES: {
   { code: 'timetable', name: 'Timetable', category: 'business', description: 'Bell times and the weekly timetable of classes and teachers', dependsOn: ['academic'] },
   { code: 'leave', name: 'Staff leave', category: 'business', description: 'Leave requests, balances, two-step approval and substitute teachers', dependsOn: ['staff'] },
   { code: 'calendar', name: 'Calendar', category: 'business', description: 'Master calendar: term dates, exams, holidays and meetings', dependsOn: ['academic'] },
+  { code: 'staffattendance', name: 'Staff attendance', category: 'business', description: 'Staff check-in and check-out, lateness and attendance metrics', dependsOn: ['staff'] },
   { code: 'finance', name: 'Finance', category: 'business', description: 'Fees, invoices, payments, receipts', dependsOn: ['student'] },
   { code: 'comms', name: 'Communication', category: 'extension', description: 'Notifications, announcements, parent portal', dependsOn: ['student'] },
 ];
@@ -105,6 +107,9 @@ const PERMISSIONS: Record<string, string> = {
   'leave.cover.manage': 'Arrange substitute teachers during staff leave',
   'leave.policy.manage': 'Set the leave entitlements of the school',
   'calendar.event.manage': 'Add, change and remove events of the school calendar',
+  'staffattendance.record.manage': 'Keep the daily staff attendance register',
+  'staffattendance.report.view': 'View staff attendance metrics',
+  'staffattendance.policy.manage': 'Set the working day used for staff lateness',
   'enrollment.enroll': 'Enroll students',
   'enrollment.withdraw': 'Withdraw students',
   'attendance.register.take': 'Take attendance registers',
@@ -1057,6 +1062,58 @@ async function seedCalendar(tenantId: string) {
   if (data.length > 0) await prisma.calendarEvent.createMany({ data });
 }
 
+/**
+ * Staff attendance at the demo schools (module "staffattendance"): the last
+ * ten working days of every active staff member, mostly on time, sometimes
+ * late, now and then absent, always the same for the same school (no
+ * randomness). Skipped when the school already has records.
+ */
+async function seedStaffAttendance(tenantId: string) {
+  await prisma.tenantModule.upsert({
+    where: { tenantId_moduleCode: { tenantId, moduleCode: 'staffattendance' } },
+    update: {},
+    create: { tenantId, moduleCode: 'staffattendance', active: true },
+  });
+  if (await prisma.staffAttendanceRecord.findFirst({ where: { tenantId }, select: { id: true } })) return;
+  const staff = await prisma.staffMember.findMany({ where: { tenantId, status: 'active' }, select: { id: true }, orderBy: { staffNumber: 'asc' } });
+  const days: Date[] = [];
+  for (let d = new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth(), new Date().getUTCDate() - 1)); days.length < 10; d = new Date(d.getTime() - 86_400_000)) {
+    if (d.getUTCDay() !== 0 && d.getUTCDay() !== 6) days.push(d);
+  }
+  const hhmm = (m: number) => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+  const data: {
+    tenantId: string;
+    staffMemberId: string;
+    date: Date;
+    status: string;
+    checkIn?: string;
+    checkOut?: string;
+    source: string;
+    recordedByName: string;
+  }[] = [];
+  for (const [i, s] of staff.entries()) {
+    for (const [j, date] of days.entries()) {
+      const k = (i * 7 + j * 13) % 29; // a fixed spread, no Math.random
+      if (k === 0) {
+        data.push({ tenantId, staffMemberId: s.id, date, status: 'absent', source: 'office', recordedByName: 'Demo data' });
+        continue;
+      }
+      const checkIn = 7 * 60 + 5 + k * 2; // 07:07 … 08:01
+      data.push({
+        tenantId,
+        staffMemberId: s.id,
+        date,
+        status: checkIn > 7 * 60 + 40 ? 'late' : 'present',
+        checkIn: hhmm(checkIn),
+        checkOut: hhmm(15 * 60 + 25 + ((k * 3) % 40)),
+        source: 'self',
+        recordedByName: 'Demo data',
+      });
+    }
+  }
+  if (data.length > 0) await prisma.staffAttendanceRecord.createMany({ data, skipDuplicates: true });
+}
+
 async function main() {
   const password = process.env.SEED_DEFAULT_PASSWORD ?? randomBytes(9).toString('base64url');
   const passwordHash = await hash(password);
@@ -1298,6 +1355,7 @@ async function main() {
     if (TIMETABLE_DEMO.includes(s.slug)) await seedTimetable(tenant.id, s.type);
     if (TIMETABLE_DEMO.includes(s.slug)) await seedLeave(tenant.id);
     if (TIMETABLE_DEMO.includes(s.slug)) await seedCalendar(tenant.id);
+    if (TIMETABLE_DEMO.includes(s.slug)) await seedStaffAttendance(tenant.id);
   }
 
   // 5. Audit
