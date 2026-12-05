@@ -18,6 +18,8 @@
  *  - finance at Northfield: fee items by level, payments in Form 1 A, and a Bursar (bursar@northfield.school)
  *  - a parent at Northfield (parent@northfield.school) linked to two students of Form 1 A
  *  - a weekly timetable at Northfield, Bright Future and Mount Cameroon (bell times and lessons, no teacher clashes)
+ *  - staff leave at the same schools: one request waiting for review, one waiting for the final decision
+ *  - a master calendar at the same schools: public holidays, exam weeks, staff and parent-teacher meetings
  *  - Sunrise, the second configuration: only students, staff and academic structure are active,
  *    with its own classes, subjects (technical and commercial), staff and students
  *  - Bright Future, a primary school: Class 1 to Class 6, every subject weighs the same,
@@ -65,6 +67,8 @@ const MODULES: {
   { code: 'assessment', name: 'Assessment', category: 'business', description: 'Assessments, marks, validation, locking', dependsOn: ['academic', 'enrollment'] },
   { code: 'results', name: 'Results & report cards', category: 'business', description: 'Averages, ranks, report cards', dependsOn: ['assessment'] },
   { code: 'timetable', name: 'Timetable', category: 'business', description: 'Bell times and the weekly timetable of classes and teachers', dependsOn: ['academic'] },
+  { code: 'leave', name: 'Staff leave', category: 'business', description: 'Leave requests, balances, two-step approval and substitute teachers', dependsOn: ['staff'] },
+  { code: 'calendar', name: 'Calendar', category: 'business', description: 'Master calendar: term dates, exams, holidays and meetings', dependsOn: ['academic'] },
   { code: 'finance', name: 'Finance', category: 'business', description: 'Fees, invoices, payments, receipts', dependsOn: ['student'] },
   { code: 'comms', name: 'Communication', category: 'extension', description: 'Notifications, announcements, parent portal', dependsOn: ['student'] },
 ];
@@ -96,6 +100,11 @@ const PERMISSIONS: Record<string, string> = {
   'academic.structure.manage': 'Manage years, classes and subjects',
   'academic.teacher.assign': 'Assign teachers to subjects and sections',
   'timetable.schedule.manage': 'Set the bell times and build the weekly timetable',
+  'leave.request.review': 'Review staff leave requests (first step)',
+  'leave.request.approve': 'Approve or refuse staff leave (final step)',
+  'leave.cover.manage': 'Arrange substitute teachers during staff leave',
+  'leave.policy.manage': 'Set the leave entitlements of the school',
+  'calendar.event.manage': 'Add, change and remove events of the school calendar',
   'enrollment.enroll': 'Enroll students',
   'enrollment.withdraw': 'Withdraw students',
   'attendance.register.take': 'Take attendance registers',
@@ -913,6 +922,141 @@ async function seedTimetable(tenantId: string, type: InstitutionType) {
   await prisma.timetableSlot.createMany({ data, skipDuplicates: true });
 }
 
+/**
+ * Staff leave at the demo schools (module "leave"): one request waiting for
+ * review (the teacher account's) and one reviewed and waiting for the final
+ * decision, both a few weeks ahead, so the two steps and the cover plan can
+ * be tried. Skipped when the school already has leave requests.
+ */
+async function seedLeave(tenantId: string) {
+  await prisma.tenantModule.upsert({
+    where: { tenantId_moduleCode: { tenantId, moduleCode: 'leave' } },
+    update: {},
+    create: { tenantId, moduleCode: 'leave', active: true },
+  });
+  if (await prisma.leaveRequest.findFirst({ where: { tenantId }, select: { id: true } })) return;
+  const teachers = await prisma.staffMember.findMany({
+    where: { tenantId, category: 'teaching', status: 'active' },
+    select: { id: true, userId: true, staffNumber: true },
+    orderBy: { staffNumber: 'asc' },
+  });
+  const linked = teachers.find((t) => t.userId) ?? teachers[0];
+  const other = teachers.find((t) => t.id !== linked?.id);
+  if (!linked) return;
+  // Mondays three and five weeks from now
+  const monday = (weeks: number) => {
+    const d = new Date();
+    d.setUTCHours(0, 0, 0, 0);
+    d.setUTCDate(d.getUTCDate() + ((8 - d.getUTCDay()) % 7 || 7) + 7 * weeks);
+    return d;
+  };
+  const plus = (d: Date, n: number) => new Date(d.getTime() + n * 86_400_000);
+  await prisma.leaveRequest.create({
+    data: {
+      tenantId,
+      staffMemberId: linked.id,
+      type: 'annual',
+      startDate: monday(4),
+      endDate: plus(monday(4), 4),
+      days: 5,
+      reason: 'Family wedding in Bamenda',
+      status: 'pending',
+      requestedById: linked.userId,
+    },
+  });
+  if (other) {
+    await prisma.leaveRequest.create({
+      data: {
+        tenantId,
+        staffMemberId: other.id,
+        type: 'study',
+        startDate: monday(2),
+        endDate: plus(monday(2), 2),
+        days: 3,
+        reason: 'Continuing education workshop in Yaoundé',
+        status: 'recommended',
+        reviewedByName: 'Deputy Head (demo)',
+        reviewedAt: new Date(),
+        reviewNote: 'Lessons can be covered by colleagues.',
+      },
+    });
+  }
+}
+
+/**
+ * The master calendar of the demo schools (module "calendar"): the public
+ * holidays of Cameroon that fall in the current year, the exam week at the
+ * end of each term, a staff meeting on the first day of each term and a
+ * parent-teacher meeting three weeks in. Skipped when the school has events.
+ */
+const PUBLIC_HOLIDAYS: [string, string][] = [
+  ['01-01', "New Year's Day"],
+  ['02-11', 'Youth Day'],
+  ['05-01', 'Labour Day'],
+  ['05-20', 'National Day'],
+  ['08-15', 'Assumption Day'],
+  ['12-25', 'Christmas Day'],
+];
+
+async function seedCalendar(tenantId: string) {
+  await prisma.tenantModule.upsert({
+    where: { tenantId_moduleCode: { tenantId, moduleCode: 'calendar' } },
+    update: {},
+    create: { tenantId, moduleCode: 'calendar', active: true },
+  });
+  if (await prisma.calendarEvent.findFirst({ where: { tenantId }, select: { id: true } })) return;
+  const year = await prisma.academicYear.findFirst({ where: { tenantId, isCurrent: true }, select: { id: true, startDate: true, endDate: true } });
+  if (!year) return;
+  const terms = await prisma.term.findMany({ where: { academicYearId: year.id }, select: { name: true, startDate: true, endDate: true }, orderBy: { startDate: 'asc' } });
+  const plus = (d: Date, n: number) => new Date(d.getTime() + n * 86_400_000);
+  const base = { tenantId, createdByName: 'Demo data' };
+  const data: {
+    tenantId: string;
+    createdByName: string;
+    title: string;
+    category: string;
+    audience: string;
+    startDate: Date;
+    endDate: Date;
+    startTime?: string;
+    endTime?: string;
+    location?: string;
+    description?: string;
+  }[] = [];
+
+  for (let y = year.startDate.getUTCFullYear(); y <= year.endDate.getUTCFullYear(); y++) {
+    for (const [md, title] of PUBLIC_HOLIDAYS) {
+      const d = new Date(`${y}-${md}T00:00:00.000Z`);
+      if (d >= year.startDate && d <= year.endDate) data.push({ ...base, title, category: 'holiday', audience: 'everyone', startDate: d, endDate: d });
+    }
+  }
+  for (const t of terms) {
+    data.push({ ...base, title: `${t.name}: staff meeting`, category: 'meeting', audience: 'staff', startDate: t.startDate, endDate: t.startDate, startTime: '14:00', endTime: '16:00', location: 'Staff room' });
+    // the Saturday of the third week
+    const saturday = plus(t.startDate, 14 + ((6 - t.startDate.getUTCDay() + 7) % 7));
+    if (saturday < t.endDate) {
+      data.push({
+        ...base,
+        title: 'Parent-teacher meeting',
+        category: 'meeting',
+        audience: 'parents',
+        startDate: saturday,
+        endDate: saturday,
+        startTime: '09:00',
+        endTime: '12:00',
+        location: 'Main hall',
+        description: 'Meet the teachers of your child and talk about the start of the term.',
+      });
+    }
+    // the last five days of the term
+    const examStart = plus(t.endDate, -4);
+    if (examStart > t.startDate) {
+      data.push({ ...base, title: `${t.name} exams`, category: 'exam', audience: 'everyone', startDate: examStart, endDate: t.endDate });
+    }
+  }
+  if (data.length > 0) await prisma.calendarEvent.createMany({ data });
+}
+
 async function main() {
   const password = process.env.SEED_DEFAULT_PASSWORD ?? randomBytes(9).toString('base64url');
   const passwordHash = await hash(password);
@@ -1152,6 +1296,8 @@ async function main() {
     }
 
     if (TIMETABLE_DEMO.includes(s.slug)) await seedTimetable(tenant.id, s.type);
+    if (TIMETABLE_DEMO.includes(s.slug)) await seedLeave(tenant.id);
+    if (TIMETABLE_DEMO.includes(s.slug)) await seedCalendar(tenant.id);
   }
 
   // 5. Audit

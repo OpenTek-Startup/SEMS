@@ -22,6 +22,8 @@ import { DashboardModule } from './modules/dashboard/dashboard.module';
 import { AttendanceModule } from './modules/attendance/attendance.module';
 import { FinanceModule } from './modules/finance/finance.module';
 import { TimetableModule } from './modules/timetable/timetable.module';
+import { LeaveModule } from './modules/leave/leave.module';
+import { CalendarModule } from './modules/calendar/calendar.module';
 import { PortalModule } from './modules/portal/portal.module';
 
 @Module({
@@ -57,6 +59,8 @@ import { PortalModule } from './modules/portal/portal.module';
     AttendanceModule,
     FinanceModule,
     TimetableModule,
+    LeaveModule,
+    CalendarModule,
     PortalModule,
     DashboardModule,
   ],

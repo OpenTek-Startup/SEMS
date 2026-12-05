@@ -49,6 +49,12 @@ export const TENANT_OWNED_MODELS = new Set<string>([
   // Timetable
   'TimetablePeriod',
   'TimetableSlot',
+  // Leave
+  'LeavePolicy',
+  'LeaveRequest',
+  'LeaveCover',
+  // Calendar
+  'CalendarEvent',
   // Guardians
   'GuardianLink',
 ]);
