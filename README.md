@@ -75,6 +75,8 @@ The home page shows whether the frontend, backend and database are all connected
 | School dashboard | Home (dashboard) | `dashboard` |
 | Attendance: daily registers, chronic absence alerts | Attendance | `attendance` |
 | Timetable: bell times, weekly timetable per class and per teacher; a teacher or a room is never in two classes at once | Timetable | `timetable` |
+| Staff leave: requests with yearly balances, review then approval, substitute teachers for the missed lessons | Staff leave | `leave` |
+| Calendar: term dates, exams, holidays and meetings, each shown to the people it concerns | Calendar | `calendar` |
 | Finance: fee items per class, balances, payments with numbered receipts, voids (never deleted), cashier collections | Fees & payments | `finance` |
 | Guardians and parent portal: parent accounts linked to children; parents see published results, report cards, attendance and fees | My children; student page | `student` |
 
