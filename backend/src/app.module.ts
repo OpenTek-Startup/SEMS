@@ -26,6 +26,9 @@ import { LeaveModule } from './modules/leave/leave.module';
 import { CalendarModule } from './modules/calendar/calendar.module';
 import { StaffAttendanceModule } from './modules/staffattendance/staff-attendance.module';
 import { SyllabusModule } from './modules/syllabus/syllabus.module';
+import { BudgetModule } from './modules/budget/budget.module';
+import { InventoryModule } from './modules/inventory/inventory.module';
+import { AnalyticsModule } from './modules/analytics/analytics.module';
 import { PortalModule } from './modules/portal/portal.module';
 
 @Module({
@@ -65,6 +68,9 @@ import { PortalModule } from './modules/portal/portal.module';
     CalendarModule,
     StaffAttendanceModule,
     SyllabusModule,
+    BudgetModule,
+    InventoryModule,
+    AnalyticsModule,
     PortalModule,
     DashboardModule,
   ],
