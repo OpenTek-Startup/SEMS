@@ -48,7 +48,7 @@ export interface TopicView {
   term: { id: string; name: string } | null;
 }
 
-interface Year {
+export interface Year {
   id: string;
   name: string;
   start: string;
