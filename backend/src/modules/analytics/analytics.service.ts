@@ -157,7 +157,7 @@ export class AnalyticsService {
   async agingCsv(yearId?: string, sectionId?: string) {
     const r = await this.aging(yearId, sectionId);
     const head = ['Student', 'Matricule', 'Class', ...AGING_BUCKETS.map((b) => BUCKET_NAMES[b]), 'Total owed'];
-    const rows = r.students.map((l) => [l.student.fullName, l.student.matricule, l.section.label, ...AGING_BUCKETS.map((b) => l.aging[b]), l.total]);
+    const rows: (string | number | null)[][] = r.students.map((l) => [l.student.fullName, l.student.matricule, l.section.label, ...AGING_BUCKETS.map((b) => l.aging[b]), l.total]);
     rows.push(['Total', null, null, ...AGING_BUCKETS.map((b) => r.buckets.find((x) => x.key === b)!.amount), r.totals.owed]);
     return { filename: `fee-aging-${r.year.name}-${r.today}.csv`.replace(/[^A-Za-z0-9.-]+/g, '-'), body: toCsv(head, rows) };
   }
@@ -192,7 +192,7 @@ export class AnalyticsService {
   async sheetCsv(from?: string, to?: string, period: Period = 'month') {
     const r = await this.sheet(from, to, period);
     const head = [period === 'month' ? 'Month' : period === 'week' ? 'Week of' : 'Day', 'Fees received', 'Shop takings', 'Revenue', 'Expenditure', 'Net', 'Cumulative'];
-    const rows = r.rows.map((x) => [x.start, x.fees, x.shop, x.income, x.expenses, x.net, x.cumulative]);
+    const rows: (string | number | null)[][] = r.rows.map((x) => [x.start, x.fees, x.shop, x.income, x.expenses, x.net, x.cumulative]);
     rows.push(['Total', r.totals.fees, r.totals.shop, r.totals.income, r.totals.expenses, r.totals.net, null]);
     return { filename: `revenue-expenditure-${r.period}-${r.from}-to-${r.to}.csv`, body: toCsv(head, rows) };
   }
