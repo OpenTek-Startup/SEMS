@@ -53,7 +53,12 @@ const GROUPS: { label: string; items: NavItem[] }[] = [
   },
   {
     label: "Finance",
-    items: [{ href: "/finance", label: "Fees & payments", permission: PERMISSIONS.financeView, module: "finance" }],
+    items: [
+      { href: "/finance", label: "Fees & payments", permission: PERMISSIONS.financeView, module: "finance" },
+      { href: "/budget", label: "Budget & expenses", permission: PERMISSIONS.budgetView, module: "budget" },
+      { href: "/shop", label: "School shop", permission: PERMISSIONS.inventoryView, module: "inventory" },
+      { href: "/reports", label: "Financial reports", permission: PERMISSIONS.analyticsView, module: "analytics" },
+    ],
   },
   {
     label: "Administration",

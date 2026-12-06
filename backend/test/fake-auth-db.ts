@@ -207,6 +207,18 @@ export class FakeAuthDb {
   /** Syllabus */
   readonly syllabusTopics = new FakeTable(true, { termId: null, plannedDate: null }, true);
   readonly syllabusCoverages = new FakeTable(true, { note: null, recordedById: null, recordedByName: null }, true);
+  /** Budget */
+  readonly budgetLines = new FakeTable(true, { note: null }, true);
+  readonly expenses = new FakeTable(
+    true,
+    { reference: null, overdraft: false, overdraftReason: null, voidedAt: null, voidedByName: null, voidReason: null },
+    true,
+  );
+  /** Inventory */
+  readonly inventoryItems = new FakeTable(true, { stock: 0, reorderLevel: 0, active: true }, true);
+  readonly stockMovements = new FakeTable(true, { note: null, saleId: null }, true);
+  readonly sales = new FakeTable(true, { buyer: null, studentId: null, voidedAt: null, voidedByName: null, voidReason: null }, true);
+  readonly saleLines = new FakeTable(true, {}, false);
   /** Calendar */
   readonly calendarEvents = new FakeTable(
     true,
@@ -254,6 +266,12 @@ export class FakeAuthDb {
       this.staffAttendanceRecords,
       this.syllabusTopics,
       this.syllabusCoverages,
+      this.budgetLines,
+      this.expenses,
+      this.inventoryItems,
+      this.stockMovements,
+      this.sales,
+      this.saleLines,
       this.guardianLinks,
     ];
     for (const t of tables) {
@@ -522,6 +540,12 @@ export class FakeAuthDb {
       staffAttendanceRecord: this.staffAttendanceRecords.ops,
       syllabusTopic: this.syllabusTopics.ops,
       syllabusCoverage: this.syllabusCoverages.ops,
+      budgetLine: this.budgetLines.ops,
+      expense: this.expenses.ops,
+      inventoryItem: this.inventoryItems.ops,
+      stockMovement: this.stockMovements.ops,
+      sale: this.sales.ops,
+      saleLine: this.saleLines.ops,
       guardianLink: this.guardianLinks.ops,
     };
     const client: Row = {};

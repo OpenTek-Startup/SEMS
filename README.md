@@ -79,6 +79,9 @@ The home page shows whether the frontend, backend and database are all connected
 | Calendar: term dates, exams, holidays and meetings, each shown to the people it concerns | Calendar | `calendar` |
 | Staff attendance: check-in and check-out on the school clock, the office register, lateness and metrics | Staff attendance | `staffattendance` |
 | Syllabus progress: planned topics per class and subject, coverage by section, progress against the dates, CSV report | Syllabus progress | `syllabus` |
+| Budget & expenses: department budgets per category, expenses paid against them, alerts at 80% and overdrafts only with approval | Budget & expenses | `budget` |
+| School shop: uniforms, textbooks, meal vouchers and stationery; stock, reorder alerts, sales with receipts, takings | Inventory & shop | `inventory` |
+| Financial reports: cashier day, fee aging (1–30, 31–60, 61–90, 90+ days late), revenue against expenditure by day, week or month; CSV | Financial reports | `analytics` |
 | Finance: fee items per class, balances, payments with numbered receipts, voids (never deleted), cashier collections | Fees & payments | `finance` |
 | Guardians and parent portal: parent accounts linked to children; parents see published results, report cards, attendance and fees | My children; student page | `student` |
 

@@ -117,7 +117,7 @@ export class StaffAttendanceService {
       entityId: tenantId,
       detail: {
         before: { startTime: before.startTime, graceMinutes: before.graceMinutes, endTime: before.endTime, timeZone: before.timeZone },
-        after: { ...next },
+        after: { startTime: next.startTime, graceMinutes: next.graceMinutes, endTime: next.endTime, timeZone: next.timeZone },
       },
       ipAddress: ip,
     });

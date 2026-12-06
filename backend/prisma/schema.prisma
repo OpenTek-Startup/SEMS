@@ -158,6 +158,12 @@ model Tenant {
   staffAttendanceRecords  StaffAttendanceRecord[]
   syllabusTopics          SyllabusTopic[]
   syllabusCoverages       SyllabusCoverage[]
+  budgetLines             BudgetLine[]
+  expenses                Expense[]
+  inventoryItems          InventoryItem[]
+  stockMovements          StockMovement[]
+  sales                   Sale[]
+  saleLines               SaleLine[]
   guardianLinks       GuardianLink[]
 
   @@map("tenants")
@@ -1080,4 +1086,153 @@ model SyllabusCoverage {
   @@index([tenantId])
   @@index([sectionId])
   @@map("syllabus_coverages")
+}
+
+// ----------------------------------------------------------- budget
+// Budgets and expenses (module "budget", SRS FR-FN-04): each department's
+// approved budget per category for a year, and the expenses paid from it.
+
+/// The approved budget of one department for one category of expense in a year (XAF).
+model BudgetLine {
+  id             String   @id @default(uuid()) @db.Uuid
+  tenantId       String   @map("tenant_id") @db.Uuid
+  academicYearId String   @map("academic_year_id") @db.Uuid
+  department     String
+  /// utilities, supplies, maintenance, transport, events, equipment, services, other
+  category       String
+  amount         Int
+  note           String?
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+
+  @@unique([academicYearId, department, category])
+  @@index([tenantId])
+  @@map("budget_lines")
+}
+
+/// One expense paid from a budget line. Never deleted: a mistake is voided.
+model Expense {
+  id               String    @id @default(uuid()) @db.Uuid
+  tenantId         String    @map("tenant_id") @db.Uuid
+  academicYearId   String    @map("academic_year_id") @db.Uuid
+  budgetLineId     String    @map("budget_line_id") @db.Uuid
+  /// "EX-2026-00042"
+  number           String
+  amount           Int
+  paidOn           DateTime  @map("paid_on") @db.Date
+  payee            String
+  description      String
+  /// the supplier's invoice or receipt number
+  reference        String?
+  /// true when the expense took the line over its budget, with approval
+  overdraft        Boolean   @default(false)
+  overdraftReason  String?   @map("overdraft_reason")
+  recordedByUserId String    @map("recorded_by_user_id") @db.Uuid
+  recordedByName   String    @map("recorded_by_name")
+  voidedAt         DateTime? @map("voided_at") @db.Timestamptz(3)
+  voidedByName     String?   @map("voided_by_name")
+  voidReason       String?   @map("void_reason")
+  createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt        DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+
+  @@unique([tenantId, number])
+  @@index([budgetLineId])
+  @@index([tenantId, paidOn])
+  @@map("expenses")
+}
+
+// -------------------------------------------------------- inventory
+// Inventory and point of sale (module "inventory", SRS FR-FN-05).
+
+/// Something the school sells or hands out: a uniform, a textbook, a meal voucher…
+model InventoryItem {
+  id           String   @id @default(uuid()) @db.Uuid
+  tenantId     String   @map("tenant_id") @db.Uuid
+  /// "UNI-SHIRT-M"
+  sku          String
+  name         String
+  /// uniform, textbook, meal_voucher, stationery, other
+  category     String
+  unitPrice    Int      @map("unit_price")
+  stock        Int      @default(0)
+  reorderLevel Int      @default(0) @map("reorder_level")
+  active       Boolean  @default(true)
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt    DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+
+  @@unique([tenantId, sku])
+  @@index([tenantId])
+  @@map("inventory_items")
+}
+
+/// Every change of stock, with who made it: the history of an item.
+model StockMovement {
+  id             String   @id @default(uuid()) @db.Uuid
+  tenantId       String   @map("tenant_id") @db.Uuid
+  itemId         String   @map("item_id") @db.Uuid
+  /// restock, sale, adjustment, sale_voided
+  kind           String
+  /// positive in, negative out
+  quantity       Int
+  stockAfter     Int      @map("stock_after")
+  note           String?
+  saleId         String?  @map("sale_id") @db.Uuid
+  recordedByName String   @map("recorded_by_name")
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+
+  @@index([tenantId])
+  @@index([itemId, createdAt])
+  @@map("stock_movements")
+}
+
+/// One sale at the counter. Never deleted: a mistake is voided and the stock comes back.
+model Sale {
+  id               String    @id @default(uuid()) @db.Uuid
+  tenantId         String    @map("tenant_id") @db.Uuid
+  /// "SL-2026-00042"
+  number           String
+  soldOn           DateTime  @map("sold_on") @db.Date
+  buyer            String?
+  studentId        String?   @map("student_id") @db.Uuid
+  method           String
+  total            Int
+  recordedByUserId String    @map("recorded_by_user_id") @db.Uuid
+  recordedByName   String    @map("recorded_by_name")
+  voidedAt         DateTime? @map("voided_at") @db.Timestamptz(3)
+  voidedByName     String?   @map("voided_by_name")
+  voidReason       String?   @map("void_reason")
+  createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt        DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+
+  @@unique([tenantId, number])
+  @@index([tenantId, soldOn])
+  @@map("sales")
+}
+
+/// One item of a sale, at the price of the day.
+model SaleLine {
+  id        String @id @default(uuid()) @db.Uuid
+  tenantId  String @map("tenant_id") @db.Uuid
+  saleId    String @map("sale_id") @db.Uuid
+  itemId    String @map("item_id") @db.Uuid
+  name      String
+  quantity  Int
+  unitPrice Int    @map("unit_price")
+  amount    Int
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+
+  @@index([saleId])
+  @@index([tenantId])
+  @@map("sale_lines")
 }
