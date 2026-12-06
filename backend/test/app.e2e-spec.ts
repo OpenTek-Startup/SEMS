@@ -3205,6 +3205,219 @@ describe('YESE API (e2e)', () => {
         expect((await sunrise.get('/syllabus/mine').expect(403)).body.error.code).toBe('MODULE_INACTIVE');
       });
 
+      it('budget: department budgets, expenses against them, alerts and approved overdrafts', async () => {
+        fakeDb.modules.push({ code: 'budget', name: 'Budget', category: 'business', dependsOn: ['academic'] });
+        fakeDb.activate(NORTHFIELD.id, ['budget']);
+        app.get(ModuleRegistryService).invalidateAll();
+        for (const role of fakeDb.roles) {
+          if (role.archetype === 'admin') {
+            role.permissions = [...role.permissions, 'budget.plan.manage', 'budget.expense.record', 'budget.overdraft.approve', 'budget.report.view'];
+          }
+        }
+        const ROLE_BURSAR = 'a0000000-0000-4000-8000-000000000029';
+        fakeDb.roles.push({ id: ROLE_BURSAR, tenantId: NORTHFIELD.id, name: 'Bursar', archetype: null, permissions: ['budget.expense.record', 'budget.report.view'] });
+        fakeDb.addUser({ tenantId: NORTHFIELD.id, email: 'cashier@northfield.school', firstName: 'Peter', lastName: 'Achu', passwordHash }, [ROLE_BURSAR]);
+        const s = await school();
+        const a = s.a;
+        const bursar = api(await as('cashier@northfield.school'));
+
+        // The budget of the year, per department and category.
+        expect((await bursar.put('/budget/lines', { department: 'Science', category: 'supplies', amount: 100_000 }).expect(403)).body.error.code).toBe('PERMISSION_DENIED');
+        await a.put('/budget/lines', { department: 'Science', category: 'parties', amount: 100_000 }).expect(400);
+        const science = (await a.put('/budget/lines', { department: ' Science ', category: 'supplies', amount: 100_000 }).expect(200)).body.data;
+        expect(science).toMatchObject({ department: 'Science', categoryName: 'Supplies', budget: 100_000, spent: 0, level: 'ok' });
+        const admin = (await a.put('/budget/lines', { department: 'Administration', category: 'utilities', amount: 300_000 }).expect(200)).body.data;
+
+        // Expenses: numbered, checked, and refused when they would overdraw the line.
+        const pay = (who: ReturnType<typeof api>, amount: number, over: object = {}) =>
+          who.post('/budget/expenses', { budgetLineId: science.id, amount, paidOn: '2026-11-30', payee: 'Lab Supplies Ltd', description: 'Test tubes and reagents', ...over });
+        const first = (await pay(bursar, 70_000, { reference: 'INV-1182' }).expect(201)).body.data;
+        expect(first).toMatchObject({ number: 'EX-2026-00001', recordedBy: 'Peter Achu', standing: { spent: 70_000, percent: 70, level: 'ok' } });
+        expect((await pay(bursar, 15_000).expect(201)).body.data).toMatchObject({ number: 'EX-2026-00002', standing: { percent: 85, level: 'warning' } });
+        expect((await pay(bursar, 5_000, { paidOn: '2099-01-02' }).expect(400)).body.error.code).toBe('DATE_IN_FUTURE');
+        const over = await pay(bursar, 20_000).expect(409);
+        expect(over.body.error).toMatchObject({ code: 'OVERDRAFT', remaining: 15_000, amount: 20_000 });
+        expect((await pay(bursar, 20_000, { allowOverdraft: true, overdraftReason: 'Exams next week' }).expect(403)).body.error.code).toBe('OVERDRAFT_NOT_ALLOWED');
+        expect((await pay(a, 20_000, { allowOverdraft: true }).expect(400)).body.error.code).toBe('OVERDRAFT_REASON_REQUIRED');
+        const third = (await pay(a, 20_000, { allowOverdraft: true, overdraftReason: 'Practical exams next week' }).expect(201)).body.data;
+        expect(third).toMatchObject({ overdraft: true, standing: { spent: 105_000, remaining: -5_000, percent: 105, level: 'overdrawn' } });
+
+        const overview = (await bursar.get('/budget').expect(200)).body.data;
+        expect(overview.alerts.map((l: any) => [l.department, l.level])).toEqual([['Science', 'overdrawn']]);
+        expect(overview.departments.map((d: any) => [d.department, d.budget, d.spent])).toEqual([
+          ['Administration', 300_000, 0],
+          ['Science', 100_000, 105_000],
+        ]);
+        expect(overview.totals).toMatchObject({ budget: 400_000, spent: 105_000 });
+
+        // A mistake is voided, never deleted; the line comes back under budget.
+        expect((await bursar.post(`/budget/expenses/${third.id}/void`, { reason: 'Paid twice' }).expect(403)).body.error.code).toBe('PERMISSION_DENIED');
+        await a.post(`/budget/expenses/${third.id}/void`, { reason: 'Recorded twice by mistake' }).expect(200);
+        expect((await a.post(`/budget/expenses/${third.id}/void`, { reason: 'Recorded twice by mistake' }).expect(409)).body.error.code).toBe('ALREADY_VOIDED');
+        const list = (await bursar.get(`/budget/expenses?budgetLineId=${science.id}`).expect(200)).body.data;
+        expect(list).toMatchObject({ count: 2, total: 85_000 });
+        expect(list.expenses).toHaveLength(3);
+        expect(list.expenses.find((e: any) => e.id === third.id).voided).toMatchObject({ reason: 'Recorded twice by mistake' });
+
+        // Raising the budget of an existing line; a line with expenses stays.
+        const raised = (await a.put('/budget/lines', { department: 'science', category: 'supplies', amount: 150_000 }).expect(200)).body.data;
+        expect(raised).toMatchObject({ id: science.id, budget: 150_000, spent: 85_000, level: 'ok' });
+        expect((await a.del(`/budget/lines/${science.id}`).expect(409)).body.error.code).toBe('LINE_HAS_EXPENSES');
+        await a.del(`/budget/lines/${admin.id}`).expect(200);
+
+        expect(fakeDb.audit.filter((x) => x.action.startsWith('budget.')).map((x) => x.action)).toEqual([
+          'budget.line.created',
+          'budget.line.created',
+          'budget.expense.recorded',
+          'budget.expense.recorded',
+          'budget.expense.recorded',
+          'budget.overdraft.approved',
+          'budget.expense.voided',
+          'budget.line.changed',
+          'budget.line.removed',
+        ]);
+        const sunrise = api(await as('admin@sunrise.school', 'sunrise'));
+        expect((await sunrise.get('/budget').expect(403)).body.error.code).toBe('MODULE_INACTIVE');
+      });
+
+      it('inventory: items and stock, sales at the counter, reorder alerts, voided sales bring the stock back', async () => {
+        fakeDb.modules.push({ code: 'inventory', name: 'Inventory', category: 'business', dependsOn: [] });
+        fakeDb.activate(NORTHFIELD.id, ['inventory']);
+        app.get(ModuleRegistryService).invalidateAll();
+        for (const role of fakeDb.roles) {
+          if (role.archetype === 'admin') {
+            role.permissions = [...role.permissions, 'inventory.item.manage', 'inventory.sale.record', 'inventory.sale.void', 'inventory.report.view'];
+          }
+        }
+        const ROLE_SHOP = 'a0000000-0000-4000-8000-000000000039';
+        fakeDb.roles.push({ id: ROLE_SHOP, tenantId: NORTHFIELD.id, name: 'Shop', archetype: null, permissions: ['inventory.sale.record', 'inventory.report.view'] });
+        fakeDb.addUser({ tenantId: NORTHFIELD.id, email: 'shop@northfield.school', firstName: 'Clara', lastName: 'Bih', passwordHash }, [ROLE_SHOP]);
+        const s = await school();
+        const a = s.a;
+        const shop = api(await as('shop@northfield.school'));
+
+        // Items: a code, a price, a reorder level, an opening stock.
+        const item = (over: object) => ({ sku: 'UNI-SHIRT-M', name: 'School shirt (M)', category: 'uniform', unitPrice: 4_500, reorderLevel: 5, ...over });
+        expect((await shop.post('/inventory/items', item({ openingStock: 8 })).expect(403)).body.error.code).toBe('PERMISSION_DENIED');
+        const shirt = (await a.post('/inventory/items', item({ sku: ' uni-shirt-m ', openingStock: 8 })).expect(201)).body.data;
+        expect(shirt).toMatchObject({ sku: 'UNI-SHIRT-M', stock: 8, value: 36_000, reorder: false, categoryName: 'Uniforms' });
+        expect((await a.post('/inventory/items', item({ name: 'Another shirt' })).expect(409)).body.error.code).toBe('SKU_TAKEN');
+        const book = (await a.post('/inventory/items', item({ sku: 'BK-MATHS-F1', name: 'Mathematics Form 1', category: 'textbook', unitPrice: 6_000, reorderLevel: 3, openingStock: 4 })).expect(201)).body.data;
+
+        // A sale: priced at the day's prices, numbered, refused beyond the stock.
+        const sell = (lines: object[], over: object = {}) => shop.post('/inventory/sales', { lines, method: 'cash', ...over });
+        const out = await sell([{ itemId: book.id, quantity: 5 }]).expect(409);
+        expect(out.body.error).toMatchObject({ code: 'OUT_OF_STOCK', stock: 4, asked: 5 });
+        const sale = (await sell([{ itemId: shirt.id, quantity: 2 }, { itemId: book.id, quantity: 1 }, { itemId: shirt.id, quantity: 1 }], { studentId: s.ada.id, method: 'mobile_money' }).expect(201)).body.data;
+        expect(sale).toMatchObject({ number: expect.stringMatching(/^SL-\d{4}-00001$/), total: 19_500, items: 4, method: 'mobile_money', recordedBy: 'Clara Bih' });
+        expect(sale.buyer).toContain(s.ada.firstName);
+        expect(sale.lines.map((l: any) => [l.name, l.quantity, l.amount])).toEqual([
+          ['School shirt (M)', 3, 13_500],
+          ['Mathematics Form 1', 1, 6_000],
+        ]);
+
+        // Stock and the reorder list follow; a delivery and a count are recorded with who did them.
+        const stock = (await shop.get('/inventory/items').expect(200)).body.data;
+        expect(stock.items.map((i: any) => [i.sku, i.stock, i.reorder])).toEqual([
+          ['BK-MATHS-F1', 3, true],
+          ['UNI-SHIRT-M', 5, true],
+        ]);
+        expect(stock.reorder).toHaveLength(2);
+        await a.post(`/inventory/items/${shirt.id}/restock`, { quantity: 20, note: 'Delivery from the tailor' }).expect(200);
+        expect((await a.post(`/inventory/items/${shirt.id}/adjust`, { quantity: -2 }).expect(400)).body.error.code).toBe('NOTE_REQUIRED');
+        expect((await a.post(`/inventory/items/${book.id}/adjust`, { quantity: -9, note: 'Count' }).expect(400)).body.error.code).toBe('STOCK_NEGATIVE');
+        expect((await a.post(`/inventory/items/${shirt.id}/adjust`, { quantity: -2, note: 'Two damaged by rain' }).expect(200)).body.data).toMatchObject({ stock: 23, reorder: false });
+        const history = (await shop.get(`/inventory/items/${shirt.id}/movements`).expect(200)).body.data;
+        expect(history.movements.map((m: any) => [m.kind, m.quantity, m.stockAfter])).toEqual(
+          expect.arrayContaining([
+            ['restock', 8, 8],
+            ['sale', -3, 5],
+            ['restock', 20, 25],
+            ['adjustment', -2, 23],
+          ]),
+        );
+
+        // Voiding brings the items back; the sale stays, marked.
+        expect((await shop.post(`/inventory/sales/${sale.id}/void`, { reason: 'Wrong size' }).expect(403)).body.error.code).toBe('PERMISSION_DENIED');
+        const voided = (await a.post(`/inventory/sales/${sale.id}/void`, { reason: 'Wrong size, exchanged' }).expect(200)).body.data;
+        expect(voided.voided).toMatchObject({ reason: 'Wrong size, exchanged' });
+        expect((await a.post(`/inventory/sales/${sale.id}/void`, { reason: 'Wrong size, exchanged' }).expect(409)).body.error.code).toBe('ALREADY_VOIDED');
+        const after = (await shop.get('/inventory/items').expect(200)).body.data;
+        expect(after.items.map((i: any) => [i.sku, i.stock])).toEqual([
+          ['BK-MATHS-F1', 4],
+          ['UNI-SHIRT-M', 26],
+        ]);
+        const second = (await sell([{ itemId: book.id, quantity: 2 }]).expect(201)).body.data;
+        expect(second.number).toMatch(/-00002$/);
+        const report = (await shop.get('/inventory/sales').expect(200)).body.data;
+        expect(report.totals).toMatchObject({ sales: 1, revenue: 12_000, byCategory: [{ category: 'textbook', amount: 12_000 }] });
+        expect(report.sales).toHaveLength(2);
+
+        expect(fakeDb.audit.filter((x) => x.action.startsWith('inventory.')).map((x) => x.action)).toEqual([
+          'inventory.item.created',
+          'inventory.item.created',
+          'inventory.sale.recorded',
+          'inventory.stock.restocked',
+          'inventory.stock.adjusted',
+          'inventory.sale.voided',
+          'inventory.sale.recorded',
+        ]);
+        const sunrise = api(await as('admin@sunrise.school', 'sunrise'));
+        expect((await sunrise.get('/inventory/items').expect(403)).body.error.code).toBe('MODULE_INACTIVE');
+      });
+
+      it('financial reports: the cashier day, fee aging and revenue against expenditure', async () => {
+        fakeDb.modules.push({ code: 'finance', name: 'Finance', category: 'business', dependsOn: ['student'] });
+        fakeDb.modules.push({ code: 'analytics', name: 'Financial reports', category: 'business', dependsOn: ['finance'] });
+        fakeDb.activate(NORTHFIELD.id, ['finance', 'analytics']);
+        app.get(ModuleRegistryService).invalidateAll();
+        for (const role of fakeDb.roles) {
+          if (role.archetype === 'admin') {
+            role.permissions = [...role.permissions, 'finance.fees.manage', 'finance.payment.record', 'finance.report.view', 'analytics.finance.view'];
+          }
+        }
+        const s = await school();
+        const a = s.a;
+        const teacher = api(await as('teacher@northfield.school'));
+        const form1 = fakeDb.classes.rows.find((c) => c.name === 'Form 1')!.id;
+        const today = new Date().toISOString().slice(0, 10);
+        await a.post('/finance/fees', { classId: form1, name: 'Tuition', amount: 50_000, dueDate: '2026-09-07' }).expect(201);
+        await a.post('/finance/fees', { name: 'PTA levy', amount: 10_000 }).expect(201);
+        await a.post('/finance/payments', { studentId: s.ada.id, amount: 30_000, method: 'cash' }).expect(201);
+        // a shop sale and an expense of the same day, as their modules would record them
+        fakeDb.sales.rows.push({ id: crypto.randomUUID(), tenantId: NORTHFIELD.id, number: 'SL-2026-00001', soldOn: new Date(`${today}T00:00:00Z`), total: 4_500, method: 'mobile_money', buyer: null, recordedByName: 'Clara Bih', voidedAt: null, createdAt: new Date() });
+        fakeDb.expenses.rows.push({ id: crypto.randomUUID(), tenantId: NORTHFIELD.id, amount: 12_000, paidOn: new Date(`${today}T00:00:00Z`), voidedAt: null });
+
+        expect((await teacher.get('/analytics/cashier').expect(403)).body.error.code).toBe('PERMISSION_DENIED');
+        const day = (await a.get('/analytics/cashier').expect(200)).body.data;
+        expect(day).toMatchObject({ from: today, to: today, total: 34_500 });
+        expect(day.cashiers.map((c: any) => [c.cashier, c.fees, c.shop])).toEqual([
+          ['M. Ndzana', 30_000, 0],
+          ['Clara Bih', 0, 4_500],
+        ]);
+        expect(day.byMethod.map((m: any) => [m.method, m.amount])).toEqual(expect.arrayContaining([['cash', 30_000], ['mobile_money', 4_500]]));
+
+        // Aging: the payment settles the oldest fee first; the levy has no due date, so it is not late.
+        const aging = (await a.get('/analytics/aging').expect(200)).body.data;
+        const ada = aging.students.find((l: any) => l.student.id === s.ada.id);
+        expect(ada).toMatchObject({ total: 30_000, late: 20_000, aging: { current: 10_000 } });
+        expect(aging.buckets.reduce((sum: number, b: any) => sum + b.amount, 0)).toBe(aging.totals.owed);
+        expect(aging.buckets.find((b: any) => b.key === 'current').amount).toBe(10_000 * aging.students.length);
+        const csv = await a.get('/analytics/aging.csv').expect(200);
+        expect(csv.headers['content-type']).toContain('text/csv');
+        expect(csv.text).toContain('Not yet due');
+        expect(csv.text).toContain(ada.student.matricule);
+
+        // Revenue against expenditure.
+        const sheet = (await a.get(`/analytics/balance-sheet?from=${today}&to=${today}&period=day`).expect(200)).body.data;
+        expect(sheet.rows).toEqual([{ start: today, fees: 30_000, shop: 4_500, income: 34_500, expenses: 12_000, net: 22_500, cumulative: 22_500 }]);
+        expect((await a.get('/analytics/balance-sheet?from=2026-01-01&to=2026-12-31&period=day').expect(400)).body.error.code).toBe('RANGE_TOO_LONG');
+        expect((await a.get('/analytics/balance-sheet.csv?period=month').expect(200)).text).toContain('Fees received');
+
+        const sunrise = api(await as('admin@sunrise.school', 'sunrise'));
+        expect((await sunrise.get('/analytics/cashier').expect(403)).body.error.code).toBe('MODULE_INACTIVE');
+      });
+
       it('deleting an open assessment deletes its marks', async () => {
         const s = await school();
         const teacher = api(await as('teacher@northfield.school'));

@@ -315,12 +315,13 @@ export class LeaveService {
 
     const name = await this.userName(actor.userId);
     const now = new Date();
-    const data: Record<string, unknown> = { status: step.status };
-    if (action === 'recommend' || (action === 'reject' && row.status === 'pending' && can.review && !can.approve)) {
-      Object.assign(data, { reviewedById: actor.userId, reviewedByName: name, reviewedAt: now, reviewNote: clean });
-    } else if (action !== 'cancel' || !owner) {
-      Object.assign(data, { decidedById: actor.userId, decidedByName: name, decidedAt: now, decisionNote: clean });
-    }
+    const reviewing = action === 'recommend' || (action === 'reject' && row.status === 'pending' && can.review && !can.approve);
+    const deciding = !reviewing && (action !== 'cancel' || !owner);
+    const data = {
+      status: step.status,
+      ...(reviewing ? { reviewedById: actor.userId, reviewedByName: name, reviewedAt: now, reviewNote: clean } : {}),
+      ...(deciding ? { decidedById: actor.userId, decidedByName: name, decidedAt: now, decisionNote: clean } : {}),
+    };
     const updated = (await this.db.leaveRequest.update({ where: { id: row.id }, data, select: REQUEST_SELECT })) as RequestRow;
     if (step.status === 'cancelled' && row.status === 'approved') {
       await this.db.leaveCover.deleteMany({ where: { leaveRequestId: row.id } });

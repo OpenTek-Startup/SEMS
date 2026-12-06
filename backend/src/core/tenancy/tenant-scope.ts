@@ -61,6 +61,14 @@ export const TENANT_OWNED_MODELS = new Set<string>([
   // Syllabus
   'SyllabusTopic',
   'SyllabusCoverage',
+  // Budget
+  'BudgetLine',
+  'Expense',
+  // Inventory
+  'InventoryItem',
+  'StockMovement',
+  'Sale',
+  'SaleLine',
   // Guardians
   'GuardianLink',
 ]);

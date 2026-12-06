@@ -22,6 +22,9 @@
  *  - a master calendar at the same schools: public holidays, exam weeks, staff and parent-teacher meetings
  *  - staff attendance at the same schools: the last ten working days of every staff member
  *  - syllabus plans at the same schools: four units a term per subject, with coverage up to today
+ *  - budgets at the same schools: four departments with expenses already paid; the Bursar records expenses
+ *  - a school shop at the same schools: nine items, two to reorder, a few sales; the Bursar sells
+ *  - financial reports wherever Finance is active; the Bursar sees them
  *  - Sunrise, the second configuration: only students, staff and academic structure are active,
  *    with its own classes, subjects (technical and commercial), staff and students
  *  - Bright Future, a primary school: Class 1 to Class 6, every subject weighs the same,
@@ -73,6 +76,9 @@ const MODULES: {
   { code: 'calendar', name: 'Calendar', category: 'business', description: 'Master calendar: term dates, exams, holidays and meetings', dependsOn: ['academic'] },
   { code: 'staffattendance', name: 'Staff attendance', category: 'business', description: 'Staff check-in and check-out, lateness and attendance metrics', dependsOn: ['staff'] },
   { code: 'syllabus', name: 'Syllabus progress', category: 'business', description: 'Planned topics per class and subject, coverage by section, progress reports', dependsOn: ['academic'] },
+  { code: 'budget', name: 'Budget & expenses', category: 'business', description: 'Department budgets, expenses paid against them, overdraft alerts', dependsOn: ['academic'] },
+  { code: 'inventory', name: 'Inventory & shop', category: 'business', description: 'Uniforms, textbooks, meal vouchers and stationery: stock, reorder alerts, sales', dependsOn: [] },
+  { code: 'analytics', name: 'Financial reports', category: 'business', description: 'Cashier day, fee aging, revenue against expenditure', dependsOn: ['finance'] },
   { code: 'finance', name: 'Finance', category: 'business', description: 'Fees, invoices, payments, receipts', dependsOn: ['student'] },
   { code: 'comms', name: 'Communication', category: 'extension', description: 'Notifications, announcements, parent portal', dependsOn: ['student'] },
 ];
@@ -114,6 +120,15 @@ const PERMISSIONS: Record<string, string> = {
   'staffattendance.policy.manage': 'Set the working day used for staff lateness',
   'syllabus.plan.manage': 'Write the syllabus plan of each class and subject',
   'syllabus.coverage.manage': 'Record syllabus coverage for any class',
+  'budget.plan.manage': 'Set department budgets and void expenses',
+  'budget.expense.record': 'Record expenses against a budget',
+  'budget.overdraft.approve': 'Approve an expense that takes a budget line over its limit',
+  'budget.report.view': 'View budgets, spending and alerts',
+  'inventory.item.manage': 'Manage shop items, prices, deliveries and stock counts',
+  'inventory.sale.record': 'Sell at the school shop',
+  'inventory.sale.void': 'Void a shop sale (the items go back in stock)',
+  'inventory.report.view': 'View stock, reorder alerts and shop takings',
+  'analytics.finance.view': 'View the financial reports (cashier day, fee aging, revenue and expenditure)',
   'enrollment.enroll': 'Enroll students',
   'enrollment.withdraw': 'Withdraw students',
   'attendance.register.take': 'Take attendance registers',
@@ -153,6 +168,11 @@ const BURSAR_PERMISSIONS = [
   'finance.payment.record',
   'finance.payment.void',
   'finance.report.view',
+  'budget.expense.record',
+  'budget.report.view',
+  'inventory.sale.record',
+  'inventory.report.view',
+  'analytics.finance.view',
 ];
 
 const SCHOOLS: { slug: string; name: string; type: InstitutionType; adminEmail: string; adminFirst: string; adminLast: string }[] = [
@@ -1176,6 +1196,143 @@ async function seedSyllabus(tenantId: string) {
   if (coverages.length > 0) await prisma.syllabusCoverage.createMany({ data: coverages, skipDuplicates: true });
 }
 
+/**
+ * Budgets at the demo schools (module "budget"): the approved budget of four
+ * departments for the current year, and a few expenses already paid, one
+ * line close to its limit so the alert shows. Skipped when the school
+ * already has budget lines.
+ */
+const DEMO_BUDGET: { department: string; category: string; amount: number; spent: [number, string, string][] }[] = [
+  { department: 'Administration', category: 'utilities', amount: 1_200_000, spent: [[185_000, 'ENEO', 'Electricity, October'], [92_500, 'CAMWATER', 'Water, October']] },
+  { department: 'Administration', category: 'maintenance', amount: 800_000, spent: [[145_000, 'Ets Fotso & Fils', 'Roof repairs, Block B']] },
+  { department: 'Science', category: 'supplies', amount: 600_000, spent: [[310_000, 'Lab Supplies Ltd', 'Reagents for the first term'], [205_000, 'Lab Supplies Ltd', 'Glassware']] },
+  { department: 'Science', category: 'equipment', amount: 900_000, spent: [] },
+  { department: 'Sports', category: 'equipment', amount: 400_000, spent: [[120_000, 'Sports Corner Buea', 'Footballs and nets']] },
+  { department: 'Library', category: 'supplies', amount: 250_000, spent: [[48_000, 'Presbook', 'Exercise books for the library']] },
+];
+
+async function seedBudget(tenantId: string) {
+  await prisma.tenantModule.upsert({
+    where: { tenantId_moduleCode: { tenantId, moduleCode: 'budget' } },
+    update: {},
+    create: { tenantId, moduleCode: 'budget', active: true },
+  });
+  if (await prisma.budgetLine.findFirst({ where: { tenantId }, select: { id: true } })) return;
+  const [year, recorder] = await Promise.all([
+    prisma.academicYear.findFirst({ where: { tenantId, isCurrent: true }, select: { id: true, startDate: true } }),
+    prisma.user.findFirst({ where: { tenantId }, select: { id: true }, orderBy: { createdAt: 'asc' } }),
+  ]);
+  if (!year || !recorder) return;
+  const startYear = year.startDate.getUTCFullYear();
+  const today = new Date();
+  let sequence = 0;
+  for (const [i, demo] of DEMO_BUDGET.entries()) {
+    const line = await prisma.budgetLine.create({
+      data: { tenantId, academicYearId: year.id, department: demo.department, category: demo.category, amount: demo.amount },
+      select: { id: true },
+    });
+    for (const [j, [amount, payee, description]] of demo.spent.entries()) {
+      // spread over the first weeks of the year, never in the future
+      const paidOn = new Date(Math.min(year.startDate.getTime() + (20 + i * 9 + j * 17) * 86_400_000, today.getTime()));
+      paidOn.setUTCHours(0, 0, 0, 0);
+      sequence += 1;
+      await prisma.expense.create({
+        data: {
+          tenantId,
+          academicYearId: year.id,
+          budgetLineId: line.id,
+          number: `EX-${startYear}-${String(sequence).padStart(5, '0')}`,
+          amount,
+          paidOn,
+          payee,
+          description,
+          reference: `INV-${1000 + sequence}`,
+          recordedByUserId: recorder.id,
+          recordedByName: 'Demo data',
+        },
+      });
+    }
+  }
+}
+
+/**
+ * The school shop at the demo schools (module "inventory"): uniforms,
+ * textbooks, meal vouchers and stationery with their stock, two of them
+ * at or below their reorder level, and a few sales of the last days.
+ * Skipped when the school already has items.
+ */
+const DEMO_ITEMS: [string, string, string, number, number, number][] = [
+  // sku, name, category, price, stock, reorder level
+  ['UNI-SHIRT-S', 'School shirt (S)', 'uniform', 4_500, 24, 10],
+  ['UNI-SHIRT-M', 'School shirt (M)', 'uniform', 4_500, 8, 10],
+  ['UNI-SKIRT', 'School skirt', 'uniform', 5_500, 18, 8],
+  ['UNI-TROUSERS', 'School trousers', 'uniform', 6_000, 20, 8],
+  ['BK-MATHS-F1', 'Mathematics Form 1', 'textbook', 6_000, 35, 10],
+  ['BK-ENG-F1', 'English Language Form 1', 'textbook', 5_500, 3, 10],
+  ['MEAL-WEEK', 'Meal voucher (one week)', 'meal_voucher', 3_500, 200, 40],
+  ['STA-EXBOOK', 'Exercise book, 200 pages', 'stationery', 500, 400, 100],
+  ['STA-PEN', 'Blue pen', 'stationery', 150, 600, 150],
+];
+
+async function seedInventory(tenantId: string) {
+  await prisma.tenantModule.upsert({
+    where: { tenantId_moduleCode: { tenantId, moduleCode: 'inventory' } },
+    update: {},
+    create: { tenantId, moduleCode: 'inventory', active: true },
+  });
+  if (await prisma.inventoryItem.findFirst({ where: { tenantId }, select: { id: true } })) return;
+  const recorder = await prisma.user.findFirst({ where: { tenantId }, select: { id: true }, orderBy: { createdAt: 'asc' } });
+  if (!recorder) return;
+  const items = new Map<string, { id: string; name: string; price: number; stock: number }>();
+  for (const [sku, name, category, unitPrice, stock, reorderLevel] of DEMO_ITEMS) {
+    const row = await prisma.inventoryItem.create({ data: { tenantId, sku, name, category, unitPrice, stock, reorderLevel }, select: { id: true } });
+    await prisma.stockMovement.create({ data: { tenantId, itemId: row.id, kind: 'restock', quantity: stock, stockAfter: stock, note: 'Opening stock', recordedByName: 'Demo data' } });
+    items.set(sku, { id: row.id, name, price: unitPrice, stock });
+  }
+  const sales: [number, string, [string, number][]][] = [
+    [3, 'cash', [['UNI-SHIRT-S', 2], ['UNI-TROUSERS', 1]]],
+    [2, 'mobile_money', [['BK-MATHS-F1', 1], ['STA-EXBOOK', 6]]],
+    [1, 'cash', [['MEAL-WEEK', 4]]],
+    [1, 'mobile_money', [['UNI-SKIRT', 1], ['STA-PEN', 5]]],
+  ];
+  const year = new Date().getUTCFullYear();
+  for (const [n, [daysAgo, method, lines]] of sales.entries()) {
+    const soldOn = new Date(Date.UTC(year, new Date().getUTCMonth(), new Date().getUTCDate() - daysAgo));
+    const priced = lines.map(([sku, quantity]) => ({ item: items.get(sku)!, quantity }));
+    const total = priced.reduce((s, l) => s + l.item.price * l.quantity, 0);
+    const sale = await prisma.sale.create({
+      data: {
+        tenantId,
+        number: `SL-${soldOn.getUTCFullYear()}-${String(n + 1).padStart(5, '0')}`,
+        soldOn,
+        buyer: 'Walk-in parent',
+        method,
+        total,
+        recordedByUserId: recorder.id,
+        recordedByName: 'Demo data',
+      },
+      select: { id: true },
+    });
+    for (const { item, quantity } of priced) {
+      item.stock -= quantity;
+      await prisma.saleLine.create({ data: { tenantId, saleId: sale.id, itemId: item.id, name: item.name, quantity, unitPrice: item.price, amount: item.price * quantity } });
+      await prisma.inventoryItem.update({ where: { id: item.id }, data: { stock: item.stock } });
+      await prisma.stockMovement.create({ data: { tenantId, itemId: item.id, kind: 'sale', quantity: -quantity, stockAfter: item.stock, saleId: sale.id, recordedByName: 'Demo data' } });
+    }
+  }
+}
+
+/** Financial reports (module "analytics") wherever Finance is active: they read fees, the shop and expenses. */
+async function seedAnalytics(tenantId: string) {
+  const finance = await prisma.tenantModule.findFirst({ where: { tenantId, moduleCode: 'finance', active: true }, select: { tenantId: true } });
+  if (!finance) return;
+  await prisma.tenantModule.upsert({
+    where: { tenantId_moduleCode: { tenantId, moduleCode: 'analytics' } },
+    update: {},
+    create: { tenantId, moduleCode: 'analytics', active: true },
+  });
+}
+
 async function main() {
   const password = process.env.SEED_DEFAULT_PASSWORD ?? randomBytes(9).toString('base64url');
   const passwordHash = await hash(password);
@@ -1419,6 +1576,9 @@ async function main() {
     if (TIMETABLE_DEMO.includes(s.slug)) await seedCalendar(tenant.id);
     if (TIMETABLE_DEMO.includes(s.slug)) await seedStaffAttendance(tenant.id);
     if (TIMETABLE_DEMO.includes(s.slug)) await seedSyllabus(tenant.id);
+    if (TIMETABLE_DEMO.includes(s.slug)) await seedBudget(tenant.id);
+    if (TIMETABLE_DEMO.includes(s.slug)) await seedInventory(tenant.id);
+    await seedAnalytics(tenant.id);
   }
 
   // 5. Audit
