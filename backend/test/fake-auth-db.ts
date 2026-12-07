@@ -229,6 +229,10 @@ export class FakeAuthDb {
     true,
   );
   readonly payslips = new FakeTable(true, {}, true);
+  /** Messaging */
+  readonly messageThreads = new FakeTable(true, { studentId: null, studentName: null }, true);
+  readonly threadParticipants = new FakeTable(true, { lastReadAt: null }, false);
+  readonly messages = new FakeTable(true, {}, false);
   /** Calendar */
   readonly calendarEvents = new FakeTable(
     true,
@@ -287,6 +291,9 @@ export class FakeAuthDb {
       this.staffPays,
       this.payrollRuns,
       this.payslips,
+      this.messageThreads,
+      this.threadParticipants,
+      this.messages,
       this.guardianLinks,
     ];
     for (const t of tables) {
@@ -566,6 +573,9 @@ export class FakeAuthDb {
       staffPay: this.staffPays.ops,
       payrollRun: this.payrollRuns.ops,
       payslip: this.payslips.ops,
+      messageThread: this.messageThreads.ops,
+      threadParticipant: this.threadParticipants.ops,
+      message: this.messages.ops,
       guardianLink: this.guardianLinks.ops,
     };
     const client: Row = {};
