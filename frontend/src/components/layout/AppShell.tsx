@@ -5,6 +5,7 @@ import { usePathname } from "next/navigation";
 import { useState, type ReactNode } from "react";
 import { useLogoutMutation } from "@/lib/api/authApi";
 import { useGetDashboardQuery } from "@/lib/api/dashboardApi";
+import { useGetUnreadMessagesQuery } from "@/lib/api/messagingApi";
 import { can, PERMISSIONS } from "@/lib/auth/permissions";
 import { useActiveModules } from "@/lib/modules/useModules";
 import { useAppSelector } from "@/store/hooks";
@@ -27,6 +28,7 @@ const GROUPS: { label: string; items: NavItem[] }[] = [
     items: [
       { href: "/dashboard", label: "Dashboard", permission: null },
       { href: "/calendar", label: "Calendar", permission: null, module: "calendar" },
+      { href: "/messages", label: "Messages", permission: null, module: "messaging" },
       { href: "/my-children", label: "My children", permission: PERMISSIONS.portalView, module: "student" },
     ],
   },
@@ -37,6 +39,7 @@ const GROUPS: { label: string; items: NavItem[] }[] = [
       { href: "/staff", label: "Staff", permission: PERMISSIONS.staffView, module: "staff" },
       { href: "/leave", label: "Leave", permission: "staff", module: "leave" },
       { href: "/staff-attendance", label: "Staff attendance", permission: "staff", module: "staffattendance" },
+      { href: "/payroll", label: "Payroll", permission: "staff", module: "payroll" },
       { href: "/enrollment", label: "Classes", permission: PERMISSIONS.studentView, module: "enrollment" },
     ],
   },
@@ -90,6 +93,11 @@ export default function AppShell({ children }: { children: ReactNode }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const dashboard = useGetDashboardQuery(undefined, { skip: !user?.school });
   const { words } = useTier();
+  // Unread conversations for the menu badge, checked every 30 seconds.
+  const unread = useGetUnreadMessagesQuery(undefined, {
+    skip: !user?.school || !activeModules.has("messaging"),
+    pollingInterval: 30_000,
+  });
 
   // The password page stands alone: nothing else is reachable until the password is changed.
   if (!user || user.mustChangePassword || pathname === "/change-password") return <>{children}</>;
@@ -134,6 +142,11 @@ export default function AppShell({ children }: { children: ReactNode }) {
                 }`}
               >
                 {item.label}
+                {item.href === "/messages" && (unread.data?.threads ?? 0) > 0 && (
+                  <span className="ml-2 rounded-full bg-brand px-1.5 py-0.5 text-[11px] font-semibold text-white" aria-label={`${unread.data?.threads} unread`}>
+                    {unread.data?.threads}
+                  </span>
+                )}
               </Link>
             );
           })}

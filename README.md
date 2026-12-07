@@ -78,6 +78,8 @@ The home page shows whether the frontend, backend and database are all connected
 | Staff leave: requests with yearly balances, review then approval, substitute teachers for the missed lessons | Staff leave | `leave` |
 | Calendar: term dates, exams, holidays and meetings, each shown to the people it concerns | Calendar | `calendar` |
 | Staff attendance: check-in and check-out on the school clock, the office register, lateness and metrics | Staff attendance | `staffattendance` |
+| Messaging: one-to-one conversations between teachers and parents and between staff; parents write only to their children's teachers and never to administrators (the communication firewall); unread badge | Messages | `messaging` |
+| Payroll: salary scales, allowances, deductions (percentages, fixed amounts, progressive bands), unpaid days, monthly payroll approved then locked, printable payslips, register CSV | Payroll | `payroll` |
 | Syllabus progress: planned topics per class and subject, coverage by section, progress against the dates, CSV report | Syllabus progress | `syllabus` |
 | Budget & expenses: department budgets per category, expenses paid against them, alerts at 80% and overdrafts only with approval | Budget & expenses | `budget` |
 | School shop: uniforms, textbooks, meal vouchers and stationery; stock, reorder alerts, sales with receipts, takings | Inventory & shop | `inventory` |

@@ -25,6 +25,9 @@
  *  - budgets at the same schools: four departments with expenses already paid; the Bursar records expenses
  *  - a school shop at the same schools: nine items, two to reorder, a few sales; the Bursar sells
  *  - financial reports wherever Finance is active; the Bursar sees them
+ *  - messaging at the same schools, with one parent-teacher conversation to show
+ *  - payroll at the same schools: salary scales, every staff member's pay, example deductions,
+ *    last month's payroll approved; the Bursar prepares payrolls
  *  - Sunrise, the second configuration: only students, staff and academic structure are active,
  *    with its own classes, subjects (technical and commercial), staff and students
  *  - Bright Future, a primary school: Class 1 to Class 6, every subject weighs the same,
@@ -41,13 +44,14 @@ import 'dotenv/config';
 import { randomBytes } from 'node:crypto';
 import { hash } from '@node-rs/argon2';
 import { PrismaPg } from '@prisma/adapter-pg';
-import { PrismaClient } from '../src/generated/prisma/client';
+import { PrismaClient, type Prisma } from '../src/generated/prisma/client';
 import type {
   InstitutionType,
   ModuleCategory,
   RoleArchetype,
 } from '../src/generated/prisma/enums';
 import { BASE_ROLES, PARENT_PERMISSIONS, TEACHER_PERMISSIONS } from '../src/core/tenancy/school-template';
+import { computePayslip, EXAMPLE_DEDUCTIONS, unpaidDaysOf, workingDaysOf } from '../src/modules/payroll/payroll-rules';
 import { DEFAULT_PERIODS, type PeriodInput } from '../src/modules/timetable/timetable-rules';
 
 const prisma = new PrismaClient({
@@ -78,6 +82,8 @@ const MODULES: {
   { code: 'syllabus', name: 'Syllabus progress', category: 'business', description: 'Planned topics per class and subject, coverage by section, progress reports', dependsOn: ['academic'] },
   { code: 'budget', name: 'Budget & expenses', category: 'business', description: 'Department budgets, expenses paid against them, overdraft alerts', dependsOn: ['academic'] },
   { code: 'inventory', name: 'Inventory & shop', category: 'business', description: 'Uniforms, textbooks, meal vouchers and stationery: stock, reorder alerts, sales', dependsOn: [] },
+  { code: 'payroll', name: 'Payroll', category: 'business', description: 'Salary scales, allowances, deductions, monthly payroll and payslips', dependsOn: ['staff'] },
+  { code: 'messaging', name: 'Messaging', category: 'business', description: 'Conversations between teachers, parents and staff, behind the communication firewall', dependsOn: ['staff'] },
   { code: 'analytics', name: 'Financial reports', category: 'business', description: 'Cashier day, fee aging, revenue against expenditure', dependsOn: ['finance'] },
   { code: 'finance', name: 'Finance', category: 'business', description: 'Fees, invoices, payments, receipts', dependsOn: ['student'] },
   { code: 'comms', name: 'Communication', category: 'extension', description: 'Notifications, announcements, parent portal', dependsOn: ['student'] },
@@ -128,6 +134,11 @@ const PERMISSIONS: Record<string, string> = {
   'inventory.sale.record': 'Sell at the school shop',
   'inventory.sale.void': 'Void a shop sale (the items go back in stock)',
   'inventory.report.view': 'View stock, reorder alerts and shop takings',
+  'payroll.setup.manage': 'Set salary scales, staff pay and deductions',
+  'payroll.run.manage': 'Compute and recompute a monthly payroll',
+  'payroll.run.approve': 'Approve (lock) or cancel a payroll',
+  'payroll.report.view': 'View payrolls, every payslip and the payroll register',
+  'messaging.family.contact': 'Write to any parent (the school office), not only the parents of students one teaches',
   'analytics.finance.view': 'View the financial reports (cashier day, fee aging, revenue and expenditure)',
   'enrollment.enroll': 'Enroll students',
   'enrollment.withdraw': 'Withdraw students',
@@ -173,6 +184,8 @@ const BURSAR_PERMISSIONS = [
   'inventory.sale.record',
   'inventory.report.view',
   'analytics.finance.view',
+  'payroll.run.manage',
+  'payroll.report.view',
 ];
 
 const SCHOOLS: { slug: string; name: string; type: InstitutionType; adminEmail: string; adminFirst: string; adminLast: string }[] = [
@@ -1256,6 +1269,166 @@ async function seedBudget(tenantId: string) {
 }
 
 /**
+ * Messaging at the demo schools (module "messaging"): switched on, with one
+ * conversation between a parent and a teacher of their child this year, so
+ * both see how it works. Skipped when the school already has conversations.
+ */
+async function seedMessaging(tenantId: string) {
+  await prisma.tenantModule.upsert({
+    where: { tenantId_moduleCode: { tenantId, moduleCode: 'messaging' } },
+    update: {},
+    create: { tenantId, moduleCode: 'messaging', active: true },
+  });
+  if (await prisma.messageThread.findFirst({ where: { tenantId }, select: { id: true } })) return;
+  const year = await prisma.academicYear.findFirst({ where: { tenantId, isCurrent: true }, select: { id: true } });
+  if (!year) return;
+  const links = await prisma.guardianLink.findMany({
+    where: { tenantId },
+    select: { userId: true, studentId: true, user: { select: { firstName: true, lastName: true } }, student: { select: { firstName: true, lastName: true } } },
+  });
+  for (const link of links) {
+    const enrollment = await prisma.enrollment.findFirst({ where: { tenantId, academicYearId: year.id, studentId: link.studentId, status: 'active' }, select: { sectionId: true } });
+    if (!enrollment) continue;
+    const assignment = await prisma.teacherAssignment.findFirst({
+      where: { tenantId, academicYearId: year.id, sectionId: enrollment.sectionId, staffMember: { userId: { not: null } } },
+      select: { subject: { select: { name: true } }, staffMember: { select: { userId: true, user: { select: { firstName: true, lastName: true } } } } },
+    });
+    const teacherId = assignment?.staffMember.userId;
+    const teacher = assignment?.staffMember.user;
+    if (!assignment || !teacherId || !teacher) continue;
+    const parentName = `${link.user.firstName} ${link.user.lastName}`;
+    const teacherName = `${teacher.firstName} ${teacher.lastName}`;
+    const child = `${link.student.firstName} ${link.student.lastName}`;
+    const first = new Date(Date.now() - 2 * 86_400_000);
+    const reply = new Date(Date.now() - 86_400_000);
+    const thread = await prisma.messageThread.create({
+      data: { tenantId, subject: `${assignment.subject.name} homework`, studentId: link.studentId, studentName: child, startedById: link.userId, lastMessageAt: reply },
+      select: { id: true },
+    });
+    await prisma.threadParticipant.createMany({
+      data: [
+        { tenantId, threadId: thread.id, userId: link.userId, name: parentName, kind: 'parent', lastReadAt: first },
+        { tenantId, threadId: thread.id, userId: teacherId, name: teacherName, kind: 'staff', lastReadAt: reply },
+      ],
+    });
+    await prisma.message.createMany({
+      data: [
+        { tenantId, threadId: thread.id, senderId: link.userId, senderName: parentName, body: `Good morning. ${link.student.firstName} was ill on Friday and missed the ${assignment.subject.name} lesson. Could you tell us what to revise?`, createdAt: first },
+        { tenantId, threadId: thread.id, senderId: teacherId, senderName: teacherName, body: 'Good morning. Thank you for letting me know. The notes are in the exercise book of a classmate; the exercises are on page 42, numbers 1 to 6.', createdAt: reply },
+      ],
+    });
+    return;
+  }
+}
+
+/**
+ * Payroll at the demo schools (module "payroll"): five salary scales, every
+ * active staff member on one (teachers on T2, others on A1) with housing and
+ * transport allowances, the example deductions, and last month's payroll
+ * already approved so staff have a payslip. Skipped when the school already
+ * has salary scales.
+ */
+const asJson = (v: unknown) => v as Prisma.InputJsonValue;
+
+const DEMO_SCALES: [code: string, name: string, basic: number][] = [
+  ['T1', 'Teacher, grade 1', 175_000],
+  ['T2', 'Teacher, grade 2', 220_000],
+  ['T3', 'Senior teacher', 285_000],
+  ['A1', 'Administration 1', 150_000],
+  ['S1', 'Support staff', 90_000],
+];
+
+async function seedPayroll(tenantId: string) {
+  await prisma.tenantModule.upsert({
+    where: { tenantId_moduleCode: { tenantId, moduleCode: 'payroll' } },
+    update: {},
+    create: { tenantId, moduleCode: 'payroll', active: true },
+  });
+  if (await prisma.salaryScale.findFirst({ where: { tenantId }, select: { id: true } })) return;
+  const scales = new Map<string, { id: string; code: string; name: string; basic: number }>();
+  for (const [code, name, basic] of DEMO_SCALES) {
+    const row = await prisma.salaryScale.create({ data: { tenantId, code, name, basicSalary: basic }, select: { id: true } });
+    scales.set(code, { id: row.id, code, name, basic });
+  }
+  await prisma.payrollSetting.create({ data: { tenantId, deductions: asJson(EXAMPLE_DEDUCTIONS), absencesUnpaid: false } });
+  const staff = await prisma.staffMember.findMany({
+    where: { tenantId, status: 'active' },
+    select: { id: true, staffNumber: true, firstName: true, lastName: true, position: true, category: true },
+    orderBy: { staffNumber: 'asc' },
+  });
+  const pays: { member: (typeof staff)[number]; scale: { id: string; code: string; name: string; basic: number }; allowances: { name: string; amount: number }[] }[] = [];
+  for (const [i, member] of staff.entries()) {
+    const scale = scales.get(member.category === 'teaching' ? (i % 4 === 0 ? 'T3' : 'T2') : 'A1')!;
+    const allowances = [
+      { name: 'Housing', amount: member.category === 'teaching' ? 30_000 : 20_000 },
+      { name: 'Transport', amount: 15_000 },
+    ];
+    await prisma.staffPay.create({ data: { tenantId, staffMemberId: member.id, salaryScaleId: scale.id, allowances: asJson(allowances) } });
+    pays.push({ member, scale, allowances });
+  }
+  if (pays.length === 0) return;
+
+  const now = new Date();
+  const last = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 1));
+  const month = last.toISOString().slice(0, 7);
+  const days = workingDaysOf(month);
+  const leave = await prisma.leaveRequest.findMany({ where: { tenantId, type: 'unpaid', status: 'approved' }, select: { staffMemberId: true, startDate: true, endDate: true } });
+  const at = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1, 9));
+  const run = await prisma.payrollRun.create({
+    data: {
+      tenantId,
+      month,
+      status: 'approved',
+      workingDays: days.length,
+      deductions: asJson(EXAMPLE_DEDUCTIONS),
+      gross: 0,
+      totalDeductions: 0,
+      net: 0,
+      createdByName: 'Demo data',
+      computedAt: at,
+      approvedByName: 'Demo data',
+      approvedAt: at,
+    },
+    select: { id: true },
+  });
+  const totals = { gross: 0, deductions: 0, net: 0 };
+  for (const [i, { member, scale, allowances }] of pays.entries()) {
+    const unpaid = unpaidDaysOf(
+      month,
+      leave.filter((l) => l.staffMemberId === member.id).map((l) => ({ start: l.startDate.toISOString().slice(0, 10), end: l.endDate.toISOString().slice(0, 10) })),
+      [],
+    );
+    const slip = computePayslip({ basic: scale.basic, allowances, unpaidDays: unpaid.length, workingDays: days.length }, EXAMPLE_DEDUCTIONS);
+    await prisma.payslip.create({
+      data: {
+        tenantId,
+        payrollRunId: run.id,
+        staffMemberId: member.id,
+        number: `PS-${month.replace('-', '')}-${String(i + 1).padStart(4, '0')}`,
+        staffNumber: member.staffNumber,
+        staffName: `${member.firstName} ${member.lastName}`,
+        position: member.position,
+        scaleCode: scale.code,
+        scaleName: scale.name,
+        basic: slip.basic,
+        allowances: asJson(slip.allowances),
+        allowancesTotal: slip.allowancesTotal,
+        unpaidDays: slip.unpaidDays,
+        absenceDeduction: slip.absenceDeduction,
+        gross: slip.gross,
+        deductions: asJson(slip.deductions),
+        totalDeductions: slip.totalDeductions,
+        net: slip.net,
+      },
+    });
+    totals.gross += slip.gross;
+    totals.deductions += slip.totalDeductions;
+    totals.net += slip.net;
+  }
+  await prisma.payrollRun.update({ where: { id: run.id }, data: { gross: totals.gross, totalDeductions: totals.deductions, net: totals.net } });
+}
+
+/**
  * The school shop at the demo schools (module "inventory"): uniforms,
  * textbooks, meal vouchers and stationery with their stock, two of them
  * at or below their reorder level, and a few sales of the last days.
@@ -1578,6 +1751,8 @@ async function main() {
     if (TIMETABLE_DEMO.includes(s.slug)) await seedSyllabus(tenant.id);
     if (TIMETABLE_DEMO.includes(s.slug)) await seedBudget(tenant.id);
     if (TIMETABLE_DEMO.includes(s.slug)) await seedInventory(tenant.id);
+    if (TIMETABLE_DEMO.includes(s.slug)) await seedPayroll(tenant.id);
+    if (TIMETABLE_DEMO.includes(s.slug)) await seedMessaging(tenant.id);
     await seedAnalytics(tenant.id);
   }
 
