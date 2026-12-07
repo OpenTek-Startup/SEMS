@@ -22,6 +22,10 @@ export default () => ({
     // Absolute session length, whatever the activity.
     maxHours: parseInt(process.env.SESSION_MAX_HOURS ?? '12', 10),
   },
+  // Key for data the server protects (second-factor secrets, receipt codes).
+  security: {
+    dataKey: process.env.DATA_KEY || undefined,
+  },
   // Outside channels of notifications (SRS FR-CM-03). Each is used only when
   // its variables are set; NOTIFY_SANDBOX=true pretends every one works.
   notify: {

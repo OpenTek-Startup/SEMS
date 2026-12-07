@@ -37,6 +37,7 @@ export const PERMISSIONS = {
   payrollRun: "payroll.run.manage",
   payrollApprove: "payroll.run.approve",
   payrollView: "payroll.report.view",
+  settingsManage: "core.settings.manage",
   notifyBroadcast: "notifications.broadcast.send",
   notifyAlerts: "notifications.alerts.send",
   notifyLog: "notifications.log.view",

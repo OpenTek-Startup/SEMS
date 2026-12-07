@@ -113,6 +113,12 @@ export interface AuthUserView {
   school: { id: string; slug: string; name: string } | null;
   roles: { id: string; name: string; archetype: string | null }[];
   permissions: string[];
+  /**
+   * Second factor (NFR 7.1). required: the school asks it of this person
+   * (they hold finance permissions); withheld: the permissions they get back
+   * once it is set up.
+   */
+  mfa: { enabled: boolean; required: boolean; withheld: string[] };
 }
 
 /** Shape of the database row loaded by AuthService (see USER_VIEW_SELECT). */
@@ -123,7 +129,8 @@ export interface UserViewRow {
   lastName: string;
   isSuperAdmin: boolean;
   mustChangePassword: boolean;
-  tenant: { id: string; slug: string; name: string } | null;
+  mfaEnabledAt?: Date | null;
+  tenant: { id: string; slug: string; name: string; financeMfa?: boolean } | null;
   roles: {
     role: {
       id: string;
@@ -152,5 +159,29 @@ export function toAuthUserView(row: UserViewRow): AuthUserView {
       .map(({ role }) => ({ id: role.id, name: role.name, archetype: role.archetype }))
       .sort((a, b) => a.name.localeCompare(b.name)),
     permissions: [...permissions].sort((a, b) => a.localeCompare(b)),
+    mfa: { enabled: Boolean(row.mfaEnabledAt), required: false, withheld: [] },
+  };
+}
+
+// --------------------------------------------------------- second factor
+
+/** Permissions that touch money: they need a second factor where the school asks for it. */
+export function isFinanceSensitive(code: string): boolean {
+  return /^(finance|budget|payroll|analytics)\./.test(code) || code === 'inventory.sale.void';
+}
+
+/**
+ * Where the school requires a second factor for finance (NFR 7.1), a person
+ * without one keeps every other permission; the finance ones wait until it is
+ * set up.
+ */
+export function applyMfaPolicy(view: AuthUserView, schoolRequires: boolean): AuthUserView {
+  const sensitive = view.permissions.filter(isFinanceSensitive);
+  const required = schoolRequires && sensitive.length > 0;
+  if (!required || view.mfa.enabled) return { ...view, mfa: { ...view.mfa, required } };
+  return {
+    ...view,
+    permissions: view.permissions.filter((c) => !isFinanceSensitive(c)),
+    mfa: { enabled: false, required: true, withheld: sensitive },
   };
 }
