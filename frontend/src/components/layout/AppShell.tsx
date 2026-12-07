@@ -10,6 +10,7 @@ import { can, PERMISSIONS } from "@/lib/auth/permissions";
 import { useActiveModules } from "@/lib/modules/useModules";
 import { useAppSelector } from "@/store/hooks";
 import GlobalSearch from "@/components/layout/GlobalSearch";
+import NotificationBell from "@/components/layout/NotificationBell";
 import { useTier } from "@/lib/tiers";
 
 type NavItem = {
@@ -67,6 +68,7 @@ const GROUPS: { label: string; items: NavItem[] }[] = [
     label: "Administration",
     items: [
       { href: "/users", label: "Users & roles", permission: PERMISSIONS.userView },
+      { href: "/notifications", label: "Notifications", permission: PERMISSIONS.notifyLog, module: "notifications" },
       { href: "/audit", label: "Audit log", permission: PERMISSIONS.auditView },
     ],
   },
@@ -217,6 +219,7 @@ export default function AppShell({ children }: { children: ReactNode }) {
             </div>
           )}
           <div className="ml-auto flex items-center gap-3">
+            {user.school && activeModules.has("notifications") && <NotificationBell />}
             <div className="flex h-9 w-9 items-center justify-center rounded-full bg-brand text-sm font-semibold text-white" aria-hidden="true">
               {`${user.firstName[0] ?? ""}${user.lastName[0] ?? ""}`.toUpperCase()}
             </div>

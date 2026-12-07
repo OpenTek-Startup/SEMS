@@ -79,6 +79,10 @@ export const TENANT_OWNED_MODELS = new Set<string>([
   'MessageThread',
   'ThreadParticipant',
   'Message',
+  // Notifications
+  'Notification',
+  'NotificationBroadcast',
+  'NotificationDelivery',
   // Guardians
   'GuardianLink',
 ]);

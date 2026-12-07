@@ -233,6 +233,10 @@ export class FakeAuthDb {
   readonly messageThreads = new FakeTable(true, { studentId: null, studentName: null }, true);
   readonly threadParticipants = new FakeTable(true, { lastReadAt: null }, false);
   readonly messages = new FakeTable(true, {}, false);
+  /** Notifications */
+  readonly notifications = new FakeTable(true, { broadcastId: null, readAt: null }, true);
+  readonly notificationBroadcasts = new FakeTable(true, {}, true);
+  readonly notificationDeliveries = new FakeTable(true, { userId: null, studentId: null, dedupeKey: null, channel: null, address: null }, true);
   /** Calendar */
   readonly calendarEvents = new FakeTable(
     true,
@@ -294,6 +298,9 @@ export class FakeAuthDb {
       this.messageThreads,
       this.threadParticipants,
       this.messages,
+      this.notifications,
+      this.notificationBroadcasts,
+      this.notificationDeliveries,
       this.guardianLinks,
     ];
     for (const t of tables) {
@@ -576,6 +583,9 @@ export class FakeAuthDb {
       messageThread: this.messageThreads.ops,
       threadParticipant: this.threadParticipants.ops,
       message: this.messages.ops,
+      notification: this.notifications.ops,
+      notificationBroadcast: this.notificationBroadcasts.ops,
+      notificationDelivery: this.notificationDeliveries.ops,
       guardianLink: this.guardianLinks.ops,
     };
     const client: Row = {};
