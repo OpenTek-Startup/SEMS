@@ -3418,6 +3418,120 @@ describe('YESE API (e2e)', () => {
         expect((await sunrise.get('/analytics/cashier').expect(403)).body.error.code).toBe('MODULE_INACTIVE');
       });
 
+      it('payroll: salary scales, allowances and deductions, a monthly payroll approved then locked, payslips for staff', async () => {
+        fakeDb.modules.push({ code: 'payroll', name: 'Payroll', category: 'business', dependsOn: ['staff'] });
+        fakeDb.activate(NORTHFIELD.id, ['payroll']);
+        app.get(ModuleRegistryService).invalidateAll();
+        for (const role of fakeDb.roles) {
+          if (role.archetype === 'admin') {
+            role.permissions = [...role.permissions, 'payroll.setup.manage', 'payroll.run.manage', 'payroll.run.approve', 'payroll.report.view'];
+          }
+        }
+        const ROLE_PAY = 'a0000000-0000-4000-8000-000000000049';
+        fakeDb.roles.push({ id: ROLE_PAY, tenantId: NORTHFIELD.id, name: 'Payroll clerk', archetype: null, permissions: ['payroll.run.manage', 'payroll.report.view'] });
+        fakeDb.addUser({ tenantId: NORTHFIELD.id, email: 'pay@northfield.school', firstName: 'Paul', lastName: 'Mbu', passwordHash }, [ROLE_PAY]);
+        const s = await school();
+        const a = s.a;
+        const clerk = api(await as('pay@northfield.school'));
+        const teacher = api(await as('teacher@northfield.school'));
+        const brenda = fakeDb.staffMembers.rows.find((m) => m.lastName === 'Ngwa')!;
+        const bursar = (await a.post('/staff', { firstName: 'Peter', lastName: 'Achu', position: 'Bursar' }).expect(201)).body.data;
+        const cook = (await a.post('/staff', { firstName: 'Grace', lastName: 'Mbah', position: 'Cook' }).expect(201)).body.data;
+
+        // Scales and each staff member's pay.
+        expect((await clerk.put('/payroll/scales', { code: 'T2', name: 'Teacher, grade 2', basicSalary: 200_000 }).expect(403)).body.error.code).toBe('PERMISSION_DENIED');
+        expect((await a.put('/payroll/scales', { code: 'T 2', name: 'Teacher', basicSalary: 200_000 }).expect(400)).body.error.code).toBe('SCALE_CODE_INVALID');
+        const t2 = (await a.put('/payroll/scales', { code: 't2', name: 'Teacher, grade 2', basicSalary: 200_000 }).expect(200)).body.data;
+        const a1 = (await a.put('/payroll/scales', { code: 'A1', name: 'Administration 1', basicSalary: 150_000 }).expect(200)).body.data;
+        expect(t2).toMatchObject({ code: 'T2', basicSalary: 200_000 });
+        const housing = [
+          { name: 'Housing', amount: 30_000 },
+          { name: 'Transport', amount: 20_000 },
+        ];
+        const set = await a.put(`/payroll/staff/${brenda.id}`, { salaryScaleId: t2.id, allowances: housing }).expect(200);
+        expect(set.body.data.pay).toMatchObject({ scaleCode: 'T2', allowancesTotal: 50_000 });
+        await a.put(`/payroll/staff/${bursar.id}`, { salaryScaleId: a1.id, allowances: [] }).expect(200);
+        await a.put(`/payroll/staff/${cook.id}`, { salaryScaleId: a1.id, allowances: [{ name: 'Meals', amount: 0 }] }).expect(400);
+        expect((await a.del(`/payroll/scales/${t2.id}`).expect(409)).body.error.code).toBe('SCALE_IN_USE');
+
+        // The school's deductions, in order; a payroll needs them.
+        expect((await a.post('/payroll/runs', { month: '2026-11' }).expect(409)).body.error.code).toBe('DEDUCTIONS_NOT_SET');
+        const setup = (await a.get('/payroll/setup').expect(200)).body.data;
+        expect(setup.configured).toBe(false);
+        expect(setup.staff.find((l: any) => l.staffMember.id === cook.id).pay).toBeNull();
+        const example = setup.example;
+        expect((await a.put('/payroll/settings', { deductions: [example[3]], absencesUnpaid: true }).expect(400)).body.error.code).toBe('DEDUCTION_INVALID');
+        await a.put('/payroll/settings', { deductions: example, absencesUnpaid: true }).expect(200);
+
+        // Unpaid leave and an unexcused absence come off the basic salary.
+        fakeDb.leaveRequests.rows.push({
+          id: '77777777-7777-4777-8777-777777777777',
+          tenantId: NORTHFIELD.id,
+          staffMemberId: brenda.id,
+          type: 'unpaid',
+          startDate: new Date('2026-11-05T00:00:00Z'),
+          endDate: new Date('2026-11-06T00:00:00Z'),
+          days: 2,
+          reason: 'Personal matters',
+          status: 'approved',
+        });
+        fakeDb.staffAttendanceRecords.rows.push({ id: '77777777-7777-4777-8777-777777777778', tenantId: NORTHFIELD.id, staffMemberId: brenda.id, date: new Date('2026-11-16T00:00:00Z'), status: 'absent' });
+
+        // A draft: one payslip per staff member with pay; the others are listed.
+        const draft = (await clerk.post('/payroll/runs', { month: '2026-11' }).expect(201)).body.data;
+        expect(draft.run).toMatchObject({ month: '2026-11', status: 'draft', workingDays: 21, staff: 2 });
+        expect(draft.missing.map((m: any) => m.name)).toEqual(['Grace Mbah']);
+        const slip = draft.payslips.find((p: any) => p.staffMember.id === brenda.id);
+        // 250 000 less 3 of 21 days of 200 000 (28 571) = 221 429
+        expect(slip).toMatchObject({ basic: 200_000, allowancesTotal: 50_000, unpaidDays: 3, absenceDeduction: 28_571, gross: 221_429 });
+        expect(slip.deductions.map((d: any) => d.code)).toEqual(['PENSION', 'HOUSING', 'INCOME_TAX', 'COUNCIL_TAX']);
+        expect(slip.net).toBe(slip.gross - slip.totalDeductions);
+        expect((await clerk.post('/payroll/runs', { month: '2026-11' }).expect(409)).body.error.code).toBe('RUN_EXISTS');
+        await a.post('/payroll/runs', { month: '2026-13' }).expect(400);
+
+        // Staff do not see a draft; the clerk cannot approve.
+        expect((await teacher.get(`/payroll/payslips/${slip.id}`).expect(404)).body.error.code).toBe('PAYSLIP_NOT_FOUND');
+        expect((await teacher.get('/payroll/my-payslips').expect(200)).body.data.payslips).toEqual([]);
+        expect((await clerk.post(`/payroll/runs/${draft.run.id}/approve`).expect(403)).body.error.code).toBe('PERMISSION_DENIED');
+
+        // Recomputed with the cook's pay, then approved and locked.
+        await a.put(`/payroll/staff/${cook.id}`, { salaryScaleId: a1.id, allowances: [{ name: 'Meals', amount: 5_000 }] }).expect(200);
+        const again = (await clerk.post(`/payroll/runs/${draft.run.id}/recompute`).expect(200)).body.data;
+        expect(again.run.staff).toBe(3);
+        expect(again.missing).toEqual([]);
+        const approved = (await a.post(`/payroll/runs/${draft.run.id}/approve`).expect(200)).body.data;
+        expect(approved.run).toMatchObject({ status: 'approved', approved: { by: 'M. Ndzana' } });
+        expect(approved.run.net).toBe(approved.payslips.reduce((sum: number, p: any) => sum + p.net, 0));
+        expect((await clerk.post(`/payroll/runs/${draft.run.id}/recompute`).expect(409)).body.error.code).toBe('RUN_LOCKED');
+        expect((await clerk.del(`/payroll/runs/${draft.run.id}`).expect(409)).body.error.code).toBe('RUN_LOCKED');
+
+        // The teacher sees her own payslip, not a colleague's.
+        const mine = (await teacher.get('/payroll/my-payslips').expect(200)).body.data;
+        expect(mine.payslips.map((p: any) => [p.month, p.net])).toEqual([['2026-11', slip.net]]);
+        expect((await teacher.get(`/payroll/payslips/${mine.payslips[0].id}`).expect(200)).body.data).toMatchObject({ school: 'School northfield', unpaidDays: 3 });
+        const other = approved.payslips.find((p: any) => p.staffMember.id === bursar.id);
+        await teacher.get(`/payroll/payslips/${other.id}`).expect(404);
+        await teacher.get('/payroll/runs').expect(403);
+
+        // The register as CSV.
+        const csv = await clerk.get(`/payroll/runs/${draft.run.id}/register.csv`).expect(200);
+        expect(csv.headers['content-type']).toContain('text/csv');
+        expect(csv.text).toContain('Net pay');
+        expect(csv.text).toContain('Brenda Ngwa');
+
+        // Cancelled with a reason, the month can be computed again.
+        expect((await a.post(`/payroll/runs/${draft.run.id}/cancel`, { reason: 'no' }).expect(400)).body.error.code).toBe('REASON_REQUIRED');
+        await a.post(`/payroll/runs/${draft.run.id}/cancel`, { reason: 'Wrong allowances for November' }).expect(200);
+        expect((await teacher.get('/payroll/my-payslips').expect(200)).body.data.payslips).toEqual([]);
+        const redo = (await clerk.post('/payroll/runs', { month: '2026-11' }).expect(201)).body.data;
+        await clerk.del(`/payroll/runs/${redo.run.id}`).expect(200);
+        expect((await a.get('/payroll/runs').expect(200)).body.data.map((r: any) => r.status)).toEqual(['cancelled']);
+        expect(fakeDb.actions()).toEqual(expect.arrayContaining(['payroll.run.computed', 'payroll.run.approved', 'payroll.run.cancelled', 'payroll.deductions.changed']));
+
+        const sunrise = api(await as('admin@sunrise.school', 'sunrise'));
+        expect((await sunrise.get('/payroll/runs').expect(403)).body.error.code).toBe('MODULE_INACTIVE');
+      });
+
       it('deleting an open assessment deletes its marks', async () => {
         const s = await school();
         const teacher = api(await as('teacher@northfield.school'));

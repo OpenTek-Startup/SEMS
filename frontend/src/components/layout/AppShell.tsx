@@ -37,6 +37,7 @@ const GROUPS: { label: string; items: NavItem[] }[] = [
       { href: "/staff", label: "Staff", permission: PERMISSIONS.staffView, module: "staff" },
       { href: "/leave", label: "Leave", permission: "staff", module: "leave" },
       { href: "/staff-attendance", label: "Staff attendance", permission: "staff", module: "staffattendance" },
+      { href: "/payroll", label: "Payroll", permission: "staff", module: "payroll" },
       { href: "/enrollment", label: "Classes", permission: PERMISSIONS.studentView, module: "enrollment" },
     ],
   },
