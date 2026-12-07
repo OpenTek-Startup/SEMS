@@ -69,6 +69,12 @@ export const TENANT_OWNED_MODELS = new Set<string>([
   'StockMovement',
   'Sale',
   'SaleLine',
+  // Payroll
+  'PayrollSetting',
+  'SalaryScale',
+  'StaffPay',
+  'PayrollRun',
+  'Payslip',
   // Guardians
   'GuardianLink',
 ]);

@@ -219,6 +219,16 @@ export class FakeAuthDb {
   readonly stockMovements = new FakeTable(true, { note: null, saleId: null }, true);
   readonly sales = new FakeTable(true, { buyer: null, studentId: null, voidedAt: null, voidedByName: null, voidReason: null }, true);
   readonly saleLines = new FakeTable(true, {}, false);
+  /** Payroll */
+  readonly payrollSettings = new FakeTable(true, { absencesUnpaid: false }, true);
+  readonly salaryScales = new FakeTable(true, {}, true);
+  readonly staffPays = new FakeTable(true, {}, true);
+  readonly payrollRuns = new FakeTable(
+    true,
+    { status: 'draft', approvedByName: null, approvedAt: null, cancelledByName: null, cancelledAt: null, cancelReason: null },
+    true,
+  );
+  readonly payslips = new FakeTable(true, {}, true);
   /** Calendar */
   readonly calendarEvents = new FakeTable(
     true,
@@ -272,6 +282,11 @@ export class FakeAuthDb {
       this.stockMovements,
       this.sales,
       this.saleLines,
+      this.payrollSettings,
+      this.salaryScales,
+      this.staffPays,
+      this.payrollRuns,
+      this.payslips,
       this.guardianLinks,
     ];
     for (const t of tables) {
@@ -546,6 +561,11 @@ export class FakeAuthDb {
       stockMovement: this.stockMovements.ops,
       sale: this.sales.ops,
       saleLine: this.saleLines.ops,
+      payrollSetting: this.payrollSettings.ops,
+      salaryScale: this.salaryScales.ops,
+      staffPay: this.staffPays.ops,
+      payrollRun: this.payrollRuns.ops,
+      payslip: this.payslips.ops,
       guardianLink: this.guardianLinks.ops,
     };
     const client: Row = {};

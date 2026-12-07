@@ -164,6 +164,11 @@ model Tenant {
   stockMovements          StockMovement[]
   sales                   Sale[]
   saleLines               SaleLine[]
+  payrollSettings         PayrollSetting[]
+  salaryScales            SalaryScale[]
+  staffPays               StaffPay[]
+  payrollRuns             PayrollRun[]
+  payslips                Payslip[]
   guardianLinks       GuardianLink[]
 
   @@map("tenants")
@@ -1235,4 +1240,125 @@ model SaleLine {
   @@index([saleId])
   @@index([tenantId])
   @@map("sale_lines")
+}
+
+// ---------------------------------------------------------- payroll
+// Payroll and deductions (module "payroll", SRS FR-HR-03): salary scales,
+// each staff member's scale and allowances, the school's deductions, and
+// the monthly payroll with one payslip per paid staff member.
+
+/// The school's deductions, in the order they are computed (one row per school).
+model PayrollSetting {
+  id             String   @id @default(uuid()) @db.Uuid
+  tenantId       String   @unique @map("tenant_id") @db.Uuid
+  /// [{ code, name, kind: percent|fixed|brackets, base, rate, amount, cap, brackets }]
+  deductions     Json
+  /// true: a working day marked "absent" in staff attendance is not paid
+  absencesUnpaid Boolean  @default(false) @map("absences_unpaid")
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+
+  @@map("payroll_settings")
+}
+
+/// A salary scale (grade): its basic monthly salary in XAF.
+model SalaryScale {
+  id          String   @id @default(uuid()) @db.Uuid
+  tenantId    String   @map("tenant_id") @db.Uuid
+  /// "T2"
+  code        String
+  name        String
+  basicSalary Int      @map("basic_salary")
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+
+  @@unique([tenantId, code])
+  @@index([tenantId])
+  @@map("salary_scales")
+}
+
+/// What one staff member is paid: a scale and the monthly allowances.
+model StaffPay {
+  id            String   @id @default(uuid()) @db.Uuid
+  tenantId      String   @map("tenant_id") @db.Uuid
+  staffMemberId String   @unique @map("staff_member_id") @db.Uuid
+  salaryScaleId String   @map("salary_scale_id") @db.Uuid
+  /// [{ name, amount }]
+  allowances    Json
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt     DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+
+  @@index([tenantId])
+  @@map("staff_pays")
+}
+
+/// The payroll of one month. A draft is recomputed at will; once approved it
+/// is locked. Never deleted after approval: it is cancelled, with the reason.
+model PayrollRun {
+  id               String    @id @default(uuid()) @db.Uuid
+  tenantId         String    @map("tenant_id") @db.Uuid
+  /// "2026-12"
+  month            String
+  /// draft, approved, cancelled
+  status           String    @default("draft")
+  workingDays      Int       @map("working_days")
+  /// the deductions as they were when the payroll was computed
+  deductions       Json
+  gross            Int
+  totalDeductions  Int       @map("total_deductions")
+  net              Int
+  createdByName    String    @map("created_by_name")
+  computedAt       DateTime  @map("computed_at") @db.Timestamptz(3)
+  approvedByName   String?   @map("approved_by_name")
+  approvedAt       DateTime? @map("approved_at") @db.Timestamptz(3)
+  cancelledByName  String?   @map("cancelled_by_name")
+  cancelledAt      DateTime? @map("cancelled_at") @db.Timestamptz(3)
+  cancelReason     String?   @map("cancel_reason")
+  createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt        DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+
+  @@index([tenantId, month])
+  @@map("payroll_runs")
+}
+
+/// One staff member's payslip in a payroll, with every figure as computed.
+model Payslip {
+  id               String   @id @default(uuid()) @db.Uuid
+  tenantId         String   @map("tenant_id") @db.Uuid
+  payrollRunId     String   @map("payroll_run_id") @db.Uuid
+  staffMemberId    String   @map("staff_member_id") @db.Uuid
+  /// "PS-202612-0007"
+  number           String
+  staffNumber      String   @map("staff_number")
+  staffName        String   @map("staff_name")
+  position         String
+  scaleCode        String   @map("scale_code")
+  scaleName        String   @map("scale_name")
+  basic            Int
+  /// [{ name, amount }]
+  allowances       Json
+  allowancesTotal  Int      @map("allowances_total")
+  unpaidDays       Int      @map("unpaid_days")
+  absenceDeduction Int      @map("absence_deduction")
+  gross            Int
+  /// [{ code, name, amount }]
+  deductions       Json
+  totalDeductions  Int      @map("total_deductions")
+  net              Int
+  createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+
+  @@unique([payrollRunId, staffMemberId])
+  @@index([tenantId])
+  @@index([staffMemberId])
+  @@map("payslips")
 }

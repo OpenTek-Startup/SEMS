@@ -27,6 +27,7 @@ import { CalendarModule } from './modules/calendar/calendar.module';
 import { StaffAttendanceModule } from './modules/staffattendance/staff-attendance.module';
 import { SyllabusModule } from './modules/syllabus/syllabus.module';
 import { BudgetModule } from './modules/budget/budget.module';
+import { PayrollModule } from './modules/payroll/payroll.module';
 import { InventoryModule } from './modules/inventory/inventory.module';
 import { AnalyticsModule } from './modules/analytics/analytics.module';
 import { PortalModule } from './modules/portal/portal.module';
@@ -69,6 +70,7 @@ import { PortalModule } from './modules/portal/portal.module';
     StaffAttendanceModule,
     SyllabusModule,
     BudgetModule,
+    PayrollModule,
     InventoryModule,
     AnalyticsModule,
     PortalModule,
