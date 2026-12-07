@@ -25,6 +25,7 @@
  *  - budgets at the same schools: four departments with expenses already paid; the Bursar records expenses
  *  - a school shop at the same schools: nine items, two to reorder, a few sales; the Bursar sells
  *  - financial reports wherever Finance is active; the Bursar sees them
+ *  - notifications at the same schools, with a welcome notice in everyone's bell
  *  - messaging at the same schools, with one parent-teacher conversation to show
  *  - payroll at the same schools: salary scales, every staff member's pay, example deductions,
  *    last month's payroll approved; the Bursar prepares payrolls
@@ -84,6 +85,7 @@ const MODULES: {
   { code: 'inventory', name: 'Inventory & shop', category: 'business', description: 'Uniforms, textbooks, meal vouchers and stationery: stock, reorder alerts, sales', dependsOn: [] },
   { code: 'payroll', name: 'Payroll', category: 'business', description: 'Salary scales, allowances, deductions, monthly payroll and payslips', dependsOn: ['staff'] },
   { code: 'messaging', name: 'Messaging', category: 'business', description: 'Conversations between teachers, parents and staff, behind the communication firewall', dependsOn: ['staff'] },
+  { code: 'notifications', name: 'Notifications', category: 'business', description: 'The bell, notices, absence alerts and fee reminders by WhatsApp, SMS or email', dependsOn: [] },
   { code: 'analytics', name: 'Financial reports', category: 'business', description: 'Cashier day, fee aging, revenue against expenditure', dependsOn: ['finance'] },
   { code: 'finance', name: 'Finance', category: 'business', description: 'Fees, invoices, payments, receipts', dependsOn: ['student'] },
   { code: 'comms', name: 'Communication', category: 'extension', description: 'Notifications, announcements, parent portal', dependsOn: ['student'] },
@@ -138,6 +140,9 @@ const PERMISSIONS: Record<string, string> = {
   'payroll.run.manage': 'Compute and recompute a monthly payroll',
   'payroll.run.approve': 'Approve (lock) or cancel a payroll',
   'payroll.report.view': 'View payrolls, every payslip and the payroll register',
+  'notifications.broadcast.send': 'Send notices to everyone, the staff or the parents (emergency notices also by WhatsApp, SMS or email)',
+  'notifications.alerts.send': 'Send absence alerts and fee reminders to guardians',
+  'notifications.log.view': 'See what was sent, to whom and through which channel',
   'messaging.family.contact': 'Write to any parent (the school office), not only the parents of students one teaches',
   'analytics.finance.view': 'View the financial reports (cashier day, fee aging, revenue and expenditure)',
   'enrollment.enroll': 'Enroll students',
@@ -1269,6 +1274,32 @@ async function seedBudget(tenantId: string) {
 }
 
 /**
+ * Notifications at the demo schools (module "notifications"): switched on,
+ * with one announcement in the bell of every staff member and parent. Nothing
+ * is sent outside the app. Skipped when the school already has notifications.
+ */
+async function seedNotifications(tenantId: string) {
+  await prisma.tenantModule.upsert({
+    where: { tenantId_moduleCode: { tenantId, moduleCode: 'notifications' } },
+    update: {},
+    create: { tenantId, moduleCode: 'notifications', active: true },
+  });
+  if (await prisma.notificationBroadcast.findFirst({ where: { tenantId }, select: { id: true } })) return;
+  const users = await prisma.user.findMany({
+    where: { tenantId, status: 'active', roles: { some: { role: { archetype: { in: ['admin', 'staff', 'parent'] } } } } },
+    select: { id: true },
+  });
+  if (users.length === 0) return;
+  const title = 'Welcome to notifications';
+  const body = 'School notices, absence alerts and fee reminders will appear here. Urgent ones are also sent by WhatsApp, SMS or email.';
+  const broadcast = await prisma.notificationBroadcast.create({
+    data: { tenantId, category: 'general', audience: 'everyone', title, body, createdById: users[0].id, createdByName: 'Demo data', recipients: users.length, sent: 0, failed: 0 },
+    select: { id: true },
+  });
+  await prisma.notification.createMany({ data: users.map((u) => ({ tenantId, userId: u.id, broadcastId: broadcast.id, category: 'general', title, body })) });
+}
+
+/**
  * Messaging at the demo schools (module "messaging"): switched on, with one
  * conversation between a parent and a teacher of their child this year, so
  * both see how it works. Skipped when the school already has conversations.
@@ -1753,6 +1784,7 @@ async function main() {
     if (TIMETABLE_DEMO.includes(s.slug)) await seedInventory(tenant.id);
     if (TIMETABLE_DEMO.includes(s.slug)) await seedPayroll(tenant.id);
     if (TIMETABLE_DEMO.includes(s.slug)) await seedMessaging(tenant.id);
+    if (TIMETABLE_DEMO.includes(s.slug)) await seedNotifications(tenant.id);
     await seedAnalytics(tenant.id);
   }
 

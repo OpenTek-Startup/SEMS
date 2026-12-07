@@ -172,6 +172,9 @@ model Tenant {
   messageThreads          MessageThread[]
   threadParticipants      ThreadParticipant[]
   messages                Message[]
+  notifications           Notification[]
+  notificationBroadcasts  NotificationBroadcast[]
+  notificationDeliveries  NotificationDelivery[]
   guardianLinks       GuardianLink[]
 
   @@map("tenants")
@@ -1426,4 +1429,82 @@ model Message {
   @@index([tenantId])
   @@index([threadId, createdAt])
   @@map("messages")
+}
+
+// ---------------------------------------------------- notifications
+// Notifications (module "notifications", SRS FR-CM-03): every notification
+// lands in the person's bell; high-priority ones (emergency notices, absence
+// alerts, fee reminders) also go out by WhatsApp, falling back to SMS, then
+// email. Each send is kept with what was tried for every recipient.
+
+/// One notification in a person's bell.
+model Notification {
+  id          String    @id @default(uuid()) @db.Uuid
+  tenantId    String    @map("tenant_id") @db.Uuid
+  userId      String    @map("user_id") @db.Uuid
+  broadcastId String?   @map("broadcast_id") @db.Uuid
+  /// emergency, absence, fee_reminder, general
+  category    String
+  title       String
+  body        String
+  readAt      DateTime? @map("read_at") @db.Timestamptz(3)
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+
+  @@index([tenantId])
+  @@index([userId, createdAt])
+  @@map("notifications")
+}
+
+/// One send: a notice to an audience, or a batch of absence alerts or fee reminders.
+model NotificationBroadcast {
+  id            String   @id @default(uuid()) @db.Uuid
+  tenantId      String   @map("tenant_id") @db.Uuid
+  category      String
+  /// "everyone", "staff", "parents", or what the batch was for ("absences of 2026-12-07")
+  audience      String
+  title         String
+  body          String
+  createdById   String   @map("created_by_id") @db.Uuid
+  createdByName String   @map("created_by_name")
+  recipients    Int
+  /// recipients reached outside the app, by any channel
+  sent          Int
+  /// recipients for whom every channel tried failed
+  failed        Int
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+
+  @@index([tenantId, createdAt])
+  @@map("notification_broadcasts")
+}
+
+/// What happened for one recipient of a send: the channels tried, in order.
+model NotificationDelivery {
+  id            String   @id @default(uuid()) @db.Uuid
+  tenantId      String   @map("tenant_id") @db.Uuid
+  broadcastId   String   @map("broadcast_id") @db.Uuid
+  /// null for a guardian without an account (reached by phone only)
+  userId        String?  @map("user_id") @db.Uuid
+  recipientName String   @map("recipient_name")
+  studentId     String?  @map("student_id") @db.Uuid
+  /// stops the same alert going twice, e.g. "absence:<student>:<day>:<recipient>"
+  dedupeKey     String?  @map("dedupe_key")
+  /// sent, failed, in_app
+  status        String
+  channel       String?
+  /// masked phone number or email the message went to
+  address       String?
+  /// [{ channel, ok, error }]
+  attempts      Json
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+
+  @@index([tenantId])
+  @@index([broadcastId])
+  @@index([tenantId, dedupeKey])
+  @@map("notification_deliveries")
 }

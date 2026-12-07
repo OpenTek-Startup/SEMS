@@ -22,4 +22,16 @@ export default () => ({
     // Absolute session length, whatever the activity.
     maxHours: parseInt(process.env.SESSION_MAX_HOURS ?? '12', 10),
   },
+  // Outside channels of notifications (SRS FR-CM-03). Each is used only when
+  // its variables are set; NOTIFY_SANDBOX=true pretends every one works.
+  notify: {
+    sandbox: process.env.NOTIFY_SANDBOX === 'true',
+    whatsappToken: process.env.WHATSAPP_TOKEN,
+    whatsappPhoneNumberId: process.env.WHATSAPP_PHONE_NUMBER_ID,
+    twilioSid: process.env.TWILIO_ACCOUNT_SID,
+    twilioToken: process.env.TWILIO_AUTH_TOKEN,
+    twilioFrom: process.env.TWILIO_FROM,
+    brevoKey: process.env.BREVO_API_KEY,
+    mailFrom: process.env.MAIL_FROM,
+  },
 });

@@ -29,6 +29,7 @@ import { SyllabusModule } from './modules/syllabus/syllabus.module';
 import { BudgetModule } from './modules/budget/budget.module';
 import { PayrollModule } from './modules/payroll/payroll.module';
 import { MessagingModule } from './modules/messaging/messaging.module';
+import { NotificationsModule } from './modules/notifications/notifications.module';
 import { InventoryModule } from './modules/inventory/inventory.module';
 import { AnalyticsModule } from './modules/analytics/analytics.module';
 import { PortalModule } from './modules/portal/portal.module';
@@ -73,6 +74,7 @@ import { PortalModule } from './modules/portal/portal.module';
     BudgetModule,
     PayrollModule,
     MessagingModule,
+    NotificationsModule,
     InventoryModule,
     AnalyticsModule,
     PortalModule,
