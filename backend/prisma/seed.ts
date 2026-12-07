@@ -25,6 +25,7 @@
  *  - budgets at the same schools: four departments with expenses already paid; the Bursar records expenses
  *  - a school shop at the same schools: nine items, two to reorder, a few sales; the Bursar sells
  *  - financial reports wherever Finance is active; the Bursar sees them
+ *  - messaging at the same schools, with one parent-teacher conversation to show
  *  - payroll at the same schools: salary scales, every staff member's pay, example deductions,
  *    last month's payroll approved; the Bursar prepares payrolls
  *  - Sunrise, the second configuration: only students, staff and academic structure are active,
@@ -82,6 +83,7 @@ const MODULES: {
   { code: 'budget', name: 'Budget & expenses', category: 'business', description: 'Department budgets, expenses paid against them, overdraft alerts', dependsOn: ['academic'] },
   { code: 'inventory', name: 'Inventory & shop', category: 'business', description: 'Uniforms, textbooks, meal vouchers and stationery: stock, reorder alerts, sales', dependsOn: [] },
   { code: 'payroll', name: 'Payroll', category: 'business', description: 'Salary scales, allowances, deductions, monthly payroll and payslips', dependsOn: ['staff'] },
+  { code: 'messaging', name: 'Messaging', category: 'business', description: 'Conversations between teachers, parents and staff, behind the communication firewall', dependsOn: ['staff'] },
   { code: 'analytics', name: 'Financial reports', category: 'business', description: 'Cashier day, fee aging, revenue against expenditure', dependsOn: ['finance'] },
   { code: 'finance', name: 'Finance', category: 'business', description: 'Fees, invoices, payments, receipts', dependsOn: ['student'] },
   { code: 'comms', name: 'Communication', category: 'extension', description: 'Notifications, announcements, parent portal', dependsOn: ['student'] },
@@ -136,6 +138,7 @@ const PERMISSIONS: Record<string, string> = {
   'payroll.run.manage': 'Compute and recompute a monthly payroll',
   'payroll.run.approve': 'Approve (lock) or cancel a payroll',
   'payroll.report.view': 'View payrolls, every payslip and the payroll register',
+  'messaging.family.contact': 'Write to any parent (the school office), not only the parents of students one teaches',
   'analytics.finance.view': 'View the financial reports (cashier day, fee aging, revenue and expenditure)',
   'enrollment.enroll': 'Enroll students',
   'enrollment.withdraw': 'Withdraw students',
@@ -1266,6 +1269,59 @@ async function seedBudget(tenantId: string) {
 }
 
 /**
+ * Messaging at the demo schools (module "messaging"): switched on, with one
+ * conversation between a parent and a teacher of their child this year, so
+ * both see how it works. Skipped when the school already has conversations.
+ */
+async function seedMessaging(tenantId: string) {
+  await prisma.tenantModule.upsert({
+    where: { tenantId_moduleCode: { tenantId, moduleCode: 'messaging' } },
+    update: {},
+    create: { tenantId, moduleCode: 'messaging', active: true },
+  });
+  if (await prisma.messageThread.findFirst({ where: { tenantId }, select: { id: true } })) return;
+  const year = await prisma.academicYear.findFirst({ where: { tenantId, isCurrent: true }, select: { id: true } });
+  if (!year) return;
+  const links = await prisma.guardianLink.findMany({
+    where: { tenantId },
+    select: { userId: true, studentId: true, user: { select: { firstName: true, lastName: true } }, student: { select: { firstName: true, lastName: true } } },
+  });
+  for (const link of links) {
+    const enrollment = await prisma.enrollment.findFirst({ where: { tenantId, academicYearId: year.id, studentId: link.studentId, status: 'active' }, select: { sectionId: true } });
+    if (!enrollment) continue;
+    const assignment = await prisma.teacherAssignment.findFirst({
+      where: { tenantId, academicYearId: year.id, sectionId: enrollment.sectionId, staffMember: { userId: { not: null } } },
+      select: { subject: { select: { name: true } }, staffMember: { select: { userId: true, user: { select: { firstName: true, lastName: true } } } } },
+    });
+    const teacherId = assignment?.staffMember.userId;
+    const teacher = assignment?.staffMember.user;
+    if (!assignment || !teacherId || !teacher) continue;
+    const parentName = `${link.user.firstName} ${link.user.lastName}`;
+    const teacherName = `${teacher.firstName} ${teacher.lastName}`;
+    const child = `${link.student.firstName} ${link.student.lastName}`;
+    const first = new Date(Date.now() - 2 * 86_400_000);
+    const reply = new Date(Date.now() - 86_400_000);
+    const thread = await prisma.messageThread.create({
+      data: { tenantId, subject: `${assignment.subject.name} homework`, studentId: link.studentId, studentName: child, startedById: link.userId, lastMessageAt: reply },
+      select: { id: true },
+    });
+    await prisma.threadParticipant.createMany({
+      data: [
+        { tenantId, threadId: thread.id, userId: link.userId, name: parentName, kind: 'parent', lastReadAt: first },
+        { tenantId, threadId: thread.id, userId: teacherId, name: teacherName, kind: 'staff', lastReadAt: reply },
+      ],
+    });
+    await prisma.message.createMany({
+      data: [
+        { tenantId, threadId: thread.id, senderId: link.userId, senderName: parentName, body: `Good morning. ${link.student.firstName} was ill on Friday and missed the ${assignment.subject.name} lesson. Could you tell us what to revise?`, createdAt: first },
+        { tenantId, threadId: thread.id, senderId: teacherId, senderName: teacherName, body: 'Good morning. Thank you for letting me know. The notes are in the exercise book of a classmate; the exercises are on page 42, numbers 1 to 6.', createdAt: reply },
+      ],
+    });
+    return;
+  }
+}
+
+/**
  * Payroll at the demo schools (module "payroll"): five salary scales, every
  * active staff member on one (teachers on T2, others on A1) with housing and
  * transport allowances, the example deductions, and last month's payroll
@@ -1696,6 +1752,7 @@ async function main() {
     if (TIMETABLE_DEMO.includes(s.slug)) await seedBudget(tenant.id);
     if (TIMETABLE_DEMO.includes(s.slug)) await seedInventory(tenant.id);
     if (TIMETABLE_DEMO.includes(s.slug)) await seedPayroll(tenant.id);
+    if (TIMETABLE_DEMO.includes(s.slug)) await seedMessaging(tenant.id);
     await seedAnalytics(tenant.id);
   }
 

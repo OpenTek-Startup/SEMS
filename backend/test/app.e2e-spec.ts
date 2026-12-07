@@ -3532,6 +3532,70 @@ describe('YESE API (e2e)', () => {
         expect((await sunrise.get('/payroll/runs').expect(403)).body.error.code).toBe('MODULE_INACTIVE');
       });
 
+      it('messaging: parents write to their children’s teachers, never to administrators; staff reply; only the two people read', async () => {
+        fakeDb.modules.push({ code: 'messaging', name: 'Messaging', category: 'business', dependsOn: ['staff'] });
+        fakeDb.activate(NORTHFIELD.id, ['messaging']);
+        app.get(ModuleRegistryService).invalidateAll();
+        for (const role of fakeDb.roles) {
+          if (role.archetype === 'admin') role.permissions = [...role.permissions, 'messaging.family.contact'];
+        }
+        const ROLE_PARENT = 'a0000000-0000-4000-8000-000000000059';
+        fakeDb.roles.push({ id: ROLE_PARENT, tenantId: NORTHFIELD.id, name: 'Parent', archetype: 'parent', permissions: ['student.portal.view'] });
+        const mother = fakeDb.addUser({ tenantId: NORTHFIELD.id, email: 'mother@northfield.school', firstName: 'Grace', lastName: 'Abena', passwordHash }, [ROLE_PARENT]);
+        const father = fakeDb.addUser({ tenantId: NORTHFIELD.id, email: 'father@northfield.school', firstName: 'Paul', lastName: 'Eto', passwordHash }, [ROLE_PARENT]);
+        const s = await school();
+        const a = s.a;
+        fakeDb.guardianLinks.rows.push({ id: '88888888-8888-4888-8888-888888888881', tenantId: NORTHFIELD.id, userId: mother.id, studentId: s.ada.id, relationship: 'Mother' });
+        fakeDb.guardianLinks.rows.push({ id: '88888888-8888-4888-8888-888888888882', tenantId: NORTHFIELD.id, userId: father.id, studentId: s.eto.id, relationship: 'Father' });
+        const teacher = api(await as('teacher@northfield.school'));
+        const mum = api(await as('mother@northfield.school'));
+        const dad = api(await as('father@northfield.school'));
+        const admin = fakeDb.users.find((u) => u.email === 'admin@northfield.school')!;
+        const teacherUser = fakeDb.users.find((u) => u.email === 'teacher@northfield.school')!;
+
+        // The mother sees only her daughter's teacher; the father (Form 1 B has no teacher) sees nobody.
+        const contacts = (await mum.get('/messaging/contacts').expect(200)).body.data;
+        expect(contacts.map((c: any) => [c.name, c.kind, c.detail])).toEqual([['R. Fon', 'staff', 'Mathematics teacher of Ada Abena (Form 1 A)']]);
+        expect((await dad.get('/messaging/contacts').expect(200)).body.data).toEqual([]);
+
+        // The firewall: no conversation with an administrator, nor with a teacher of someone else's child.
+        const start = (who: ReturnType<typeof api>, recipientUserId: string, over: object = {}) =>
+          who.post('/messaging/threads', { recipientUserId, subject: 'Homework', body: 'Good morning.', ...over });
+        expect((await start(mum, admin.id).expect(403)).body.error.code).toBe('MESSAGING_FIREWALL');
+        expect((await start(dad, teacherUser.id).expect(403)).body.error.code).toBe('MESSAGING_FIREWALL');
+        expect(fakeDb.actions()).toContain('messaging.firewall.blocked');
+        expect((await start(mum, teacherUser.id, { studentId: s.eto.id }).expect(400)).body.error.code).toBe('STUDENT_NOT_SHARED');
+        expect((await start(mum, teacherUser.id, { body: '   ' }).expect(400)).body.error.code).toBe('MESSAGE_EMPTY');
+
+        // The mother writes; the teacher sees it unread, opens it and replies.
+        const thread = (await start(mum, teacherUser.id, { studentId: s.ada.id, body: 'Ada was sick on Friday.' }).expect(201)).body.data;
+        expect(thread).toMatchObject({ subject: 'Homework', student: { name: 'Ada Abena' }, with: { name: 'R. Fon', kind: 'staff' } });
+        expect((await teacher.get('/messaging/unread').expect(200)).body.data).toEqual({ threads: 1, messages: 1 });
+        const inbox = (await teacher.get('/messaging/threads').expect(200)).body.data;
+        expect(inbox).toEqual([expect.objectContaining({ subject: 'Homework', with: expect.objectContaining({ name: 'Grace Abena', kind: 'parent' }), unread: 1 })]);
+        await teacher.get(`/messaging/threads/${thread.id}`).expect(200);
+        expect((await teacher.get('/messaging/unread').expect(200)).body.data).toEqual({ threads: 0, messages: 0 });
+        const replied = (await teacher.post(`/messaging/threads/${thread.id}/messages`, { body: 'Thank you, I will share the notes.' }).expect(201)).body.data;
+        expect(replied.messages.map((m: any) => [m.senderName, m.mine])).toEqual([
+          ['Grace Abena', false],
+          ['R. Fon', true],
+        ]);
+        expect((await mum.get('/messaging/unread').expect(200)).body.data).toEqual({ threads: 1, messages: 1 });
+
+        // Nobody else can read or write in it, not even an administrator.
+        expect((await dad.get(`/messaging/threads/${thread.id}`).expect(404)).body.error.code).toBe('THREAD_NOT_FOUND');
+        await a.post(`/messaging/threads/${thread.id}/messages`, { body: 'Hello' }).expect(404);
+
+        // The office may write to any parent, and the parent may reply.
+        const office = (await start(a, father.id, { subject: 'School fees', body: 'Please see the bursar.' }).expect(201)).body.data;
+        await dad.post(`/messaging/threads/${office.id}/messages`, { body: 'I will come on Monday.' }).expect(201);
+        // A teacher may not write to the parent of a student she does not teach.
+        expect((await start(teacher, father.id).expect(403)).body.error.code).toBe('MESSAGING_FIREWALL');
+
+        const sunrise = api(await as('admin@sunrise.school', 'sunrise'));
+        expect((await sunrise.get('/messaging/threads').expect(403)).body.error.code).toBe('MODULE_INACTIVE');
+      });
+
       it('deleting an open assessment deletes its marks', async () => {
         const s = await school();
         const teacher = api(await as('teacher@northfield.school'));

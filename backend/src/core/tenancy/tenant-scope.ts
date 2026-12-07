@@ -75,6 +75,10 @@ export const TENANT_OWNED_MODELS = new Set<string>([
   'StaffPay',
   'PayrollRun',
   'Payslip',
+  // Messaging
+  'MessageThread',
+  'ThreadParticipant',
+  'Message',
   // Guardians
   'GuardianLink',
 ]);
