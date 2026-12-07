@@ -10,6 +10,7 @@ import { TenantPrismaService } from './../src/core/tenancy/tenant-prisma.service
 import { FakeAuthDb } from './fake-auth-db';
 import { RequireModule, RequirePermission } from './../src/core/auth/decorators';
 import { ModuleRegistryService } from './../src/core/modules/module-registry.service';
+import { NotificationChannels } from './../src/modules/notifications/notification-channels';
 import { TenantDirectory } from './../src/core/tenancy/tenant-directory.service';
 
 // The e2e suite runs without a real database (also in CI):
@@ -3594,6 +3595,98 @@ describe('YESE API (e2e)', () => {
 
         const sunrise = api(await as('admin@sunrise.school', 'sunrise'));
         expect((await sunrise.get('/messaging/threads').expect(403)).body.error.code).toBe('MODULE_INACTIVE');
+      });
+
+      it('notifications: notices and alerts land in the bell and go out by WhatsApp, then SMS, then email; each alert at most once', async () => {
+        fakeDb.modules.push(
+          { code: 'notifications', name: 'Notifications', category: 'business', dependsOn: [] },
+          { code: 'attendance', name: 'Attendance', category: 'business', dependsOn: ['enrollment'] },
+          { code: 'finance', name: 'Finance', category: 'business', dependsOn: ['student'] },
+        );
+        fakeDb.activate(NORTHFIELD.id, ['notifications', 'attendance', 'finance']);
+        app.get(ModuleRegistryService).invalidateAll();
+        for (const role of fakeDb.roles) {
+          if (role.archetype === 'admin') {
+            role.permissions = [...role.permissions, 'notifications.broadcast.send', 'notifications.alerts.send', 'notifications.log.view', 'finance.fees.manage'];
+          }
+        }
+        const ROLE_PARENT = 'a0000000-0000-4000-8000-000000000069';
+        fakeDb.roles.push({ id: ROLE_PARENT, tenantId: NORTHFIELD.id, name: 'Parent', archetype: 'parent', permissions: ['student.portal.view'] });
+        const mother = fakeDb.addUser({ tenantId: NORTHFIELD.id, email: 'mother@northfield.school', firstName: 'Grace', lastName: 'Abena', passwordHash }, [ROLE_PARENT]);
+        const s = await school();
+        const a = s.a;
+        fakeDb.guardianLinks.rows.push({ id: '99999999-9999-4999-8999-999999999991', tenantId: NORTHFIELD.id, userId: mother.id, studentId: s.ada.id, relationship: 'Mother' });
+        // Samuel's guardian has no account, only a phone number on his record.
+        Object.assign(fakeDb.students.rows.find((r) => r.id === s.eto.id)!, { guardianName: 'Paul Eto', guardianPhone: '655 44 33 22' });
+        const teacher = api(await as('teacher@northfield.school'));
+        const mum = api(await as('mother@northfield.school'));
+
+        // WhatsApp refuses (no approved template), SMS and email work.
+        const channels = app.get(NotificationChannels);
+        const out: string[] = [];
+        channels.use('whatsapp', async () => {
+          throw new Error('template not approved');
+        });
+        channels.use('sms', async (to: string) => {
+          out.push(`sms ${to}`);
+        });
+        channels.use('email', async (to: string) => {
+          out.push(`email ${to}`);
+        });
+        try {
+          expect((await a.get('/notifications/channels').expect(200)).body.data.channels.every((c: any) => c.configured)).toBe(true);
+
+          // An emergency notice to everyone: staff and parents, in the bell and outside it.
+          expect((await teacher.post('/notifications/broadcasts', { category: 'emergency', audience: 'everyone', title: 'School closed', body: 'Heavy rain.' }).expect(403)).body.error.code).toBe(
+            'PERMISSION_DENIED',
+          );
+          expect((await a.post('/notifications/broadcasts', { category: 'emergency', audience: 'everyone', title: 'x', body: 'Heavy rain.' }).expect(400)).body.error.code).toBe('TITLE_INVALID');
+          const notice = (await a.post('/notifications/broadcasts', { category: 'emergency', audience: 'everyone', title: 'School closed today', body: 'Heavy rain: no classes today.' }).expect(201)).body
+            .data;
+          expect(notice).toMatchObject({ categoryName: 'Emergency notice', recipients: 3, sent: 3, failed: 0, sentBy: 'M. Ndzana' });
+          expect(out).toEqual(expect.arrayContaining(['email mother@northfield.school', 'email teacher@northfield.school']));
+
+          // Absence alerts for a day: Ada's mother by email, Samuel's guardian by SMS after WhatsApp failed.
+          const register = '99999999-9999-4999-8999-999999999992';
+          fakeDb.attendanceRegisters.rows.push({ id: register, tenantId: NORTHFIELD.id, sectionId: s.f1a.id, academicYearId: s.year.id, day: new Date('2026-12-07T00:00:00Z'), takenByUserId: mother.id, takenByName: 'R. Fon' });
+          const register2 = '99999999-9999-4999-8999-999999999993';
+          fakeDb.attendanceRegisters.rows.push({ id: register2, tenantId: NORTHFIELD.id, sectionId: s.f1b.id, academicYearId: s.year.id, day: new Date('2026-12-07T00:00:00Z'), takenByUserId: mother.id, takenByName: 'R. Fon' });
+          fakeDb.attendanceRecords.rows.push(
+            { id: '99999999-9999-4999-8999-999999999994', tenantId: NORTHFIELD.id, registerId: register, studentId: s.ada.id, status: 'absent', note: null },
+            { id: '99999999-9999-4999-8999-999999999995', tenantId: NORTHFIELD.id, registerId: register, studentId: s.che.id, status: 'present', note: null },
+            { id: '99999999-9999-4999-8999-999999999996', tenantId: NORTHFIELD.id, registerId: register2, studentId: s.eto.id, status: 'absent', note: null },
+          );
+          expect((await a.post('/notifications/absence-alerts', { day: '2026-12-08' }).expect(409)).body.error.code).toBe('NO_ABSENCES');
+          out.length = 0;
+          const alerts = (await a.post('/notifications/absence-alerts', { day: '2026-12-07' }).expect(201)).body.data;
+          expect(alerts).toMatchObject({ categoryName: 'Absence alert', recipients: 2, sent: 2, failed: 0, unreachable: [] });
+          expect(out.sort()).toEqual(['email mother@northfield.school', 'sms 237655443322']);
+          expect((await a.post('/notifications/absence-alerts', { day: '2026-12-07' }).expect(409)).body.error.code).toBe('ALREADY_SENT');
+          const detail = (await a.get(`/notifications/broadcasts/${alerts.id}`).expect(200)).body.data;
+          expect(detail.deliveries.map((d: any) => [d.recipient, d.student, d.channel, d.address, d.attempts.map((x: any) => `${x.channel}:${x.ok}`)])).toEqual([
+            ['Grace Abena', 'Ada Abena', 'email', 'mo•••@northfield.school', ['email:true']],
+            ['Paul Eto', 'Samuel Eto', 'sms', '+237 6•• •• •• 22', ['whatsapp:false', 'sms:true']],
+          ]);
+
+          // Fee reminders: everyone in Form 1 owes the first instalment; Clarisse and Daniel have no guardian contact.
+          await a.post('/finance/fees', { classId: fakeDb.classes.rows.find((c) => c.name === 'Form 1')!.id, name: 'Tuition', amount: 50000, dueDate: '2026-09-07' }).expect(201);
+          const fees = (await a.post('/notifications/fee-reminders').expect(201)).body.data;
+          expect(fees).toMatchObject({ categoryName: 'Fee reminder', recipients: 2, unreachable: ['Clarisse Bih', 'Daniel Che'] });
+
+          // The mother's bell.
+          const bell = (await mum.get('/notifications/mine').expect(200)).body.data;
+          expect(bell.unread).toBe(3);
+          expect(bell.items.map((n: any) => n.categoryName).sort()).toEqual(['Absence alert', 'Emergency notice', 'Fee reminder']);
+          await teacher.post(`/notifications/mine/${bell.items[0].id}/read`).expect(404);
+          expect((await mum.post('/notifications/mine/read-all').expect(200)).body.data.unread).toBe(0);
+          await teacher.get('/notifications/broadcasts').expect(403);
+          expect((await a.get('/notifications/broadcasts').expect(200)).body.data).toHaveLength(3);
+        } finally {
+          for (const c of ['whatsapp', 'sms', 'email'] as const) channels.use(c, null);
+        }
+
+        const sunrise = api(await as('admin@sunrise.school', 'sunrise'));
+        expect((await sunrise.get('/notifications/mine').expect(403)).body.error.code).toBe('MODULE_INACTIVE');
       });
 
       it('deleting an open assessment deletes its marks', async () => {
