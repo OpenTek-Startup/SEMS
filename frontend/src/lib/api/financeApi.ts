@@ -66,6 +66,8 @@ export interface Receipt {
   student: { id: string; fullName: string; matricule: string };
   section: { id: string; label: string } | null;
   balance: Balance;
+  /** printed on the receipt; checked by anyone at /verify-receipt */
+  verification?: { code: string; school: string };
 }
 
 export interface Collections {

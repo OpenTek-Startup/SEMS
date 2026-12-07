@@ -85,6 +85,7 @@ The home page shows whether the frontend, backend and database are all connected
 | Budget & expenses: department budgets per category, expenses paid against them, alerts at 80% and overdrafts only with approval | Budget & expenses | `budget` |
 | School shop: uniforms, textbooks, meal vouchers and stationery; stock, reorder alerts, sales with receipts, takings | Inventory & shop | `inventory` |
 | Financial reports: cashier day, fee aging (1–30, 31–60, 61–90, 90+ days late), revenue against expenditure by day, week or month; CSV | Financial reports | `analytics` |
+| Security: two-step verification (authenticator app, recovery codes) required by default for finance, budget, payroll and report users, whose finance permissions wait until it is on; receipt verification codes checked on the public page /verify-receipt | Security; Check a receipt | core, `finance` |
 | Finance: fee items per class, balances, payments with numbered receipts, voids (never deleted), cashier collections | Fees & payments | `finance` |
 | Guardians and parent portal: parent accounts linked to children; parents see published results, report cards, attendance and fees | My children; student page | `student` |
 

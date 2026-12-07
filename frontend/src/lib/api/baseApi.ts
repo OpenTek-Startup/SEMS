@@ -48,7 +48,7 @@ const rawBaseQuery = fetchBaseQuery({
 });
 
 /** Auth calls that must never trigger an automatic refresh-and-retry. */
-const NO_RETRY = ["/auth/login", "/auth/refresh", "/auth/logout"];
+const NO_RETRY = ["/auth/login", "/auth/login/mfa", "/auth/refresh", "/auth/logout"];
 
 /** Sign-out reasons worth explaining on the sign-in page. */
 const EXPLAINED = new Set([

@@ -5,12 +5,28 @@ import type {
   AuthUser,
   ChangePasswordRequest,
   LoginRequest,
+  MfaChallenge,
 } from "@/lib/auth/types";
 
 export const authApi = baseApi.injectEndpoints({
   endpoints: (build) => ({
-    login: build.mutation<AuthSession, LoginRequest>({
+    login: build.mutation<AuthSession | MfaChallenge, LoginRequest>({
       query: (body) => ({ url: "/auth/login", method: "POST", body }),
+      transformResponse: (response: ApiSuccess<AuthSession | MfaChallenge>) => response.data,
+      async onQueryStarted(_arg, { dispatch, queryFulfilled }) {
+        try {
+          const { data } = await queryFulfilled;
+          // With a second factor the session comes from loginMfa instead.
+          if ("accessToken" in data) dispatch(signedIn(data));
+        } catch {
+          // The sign-in form shows the error.
+        }
+      },
+    }),
+
+    /** Second step of sign-in for someone with a second factor. */
+    loginMfa: build.mutation<AuthSession, { mfaToken: string; code: string }>({
+      query: (body) => ({ url: "/auth/login/mfa", method: "POST", body }),
       transformResponse: (response: ApiSuccess<AuthSession>) => response.data,
       async onQueryStarted(_arg, { dispatch, queryFulfilled }) {
         try {
@@ -58,6 +74,7 @@ export const authApi = baseApi.injectEndpoints({
 
 export const {
   useLoginMutation,
+  useLoginMfaMutation,
   useRestoreSessionMutation,
   useLogoutMutation,
   useChangePasswordMutation,

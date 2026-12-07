@@ -11,6 +11,7 @@ import { FakeAuthDb } from './fake-auth-db';
 import { RequireModule, RequirePermission } from './../src/core/auth/decorators';
 import { ModuleRegistryService } from './../src/core/modules/module-registry.service';
 import { NotificationChannels } from './../src/modules/notifications/notification-channels';
+import { stepAt, totp } from './../src/core/security/secret-box';
 import { TenantDirectory } from './../src/core/tenancy/tenant-directory.service';
 
 // The e2e suite runs without a real database (also in CI):
@@ -312,6 +313,58 @@ describe('YESE API (e2e)', () => {
       fakeDb.activate(NORTHFIELD.id, ['student', 'academic']);
       fakeDb.activate(SUNRISE.id, ['student']);
       app.get(ModuleRegistryService).invalidateAll();
+    });
+
+    it('second factor (NFR 7.1): finance permissions wait for it; codes cannot be replayed; recovery codes work once', async () => {
+      fakeDb.modules.push({ code: 'finance', name: 'Finance', category: 'business', dependsOn: [] });
+      fakeDb.activate(NORTHFIELD.id, ['finance']);
+      app.get(ModuleRegistryService).invalidateAll();
+      fakeDb.roles.find((r) => r.id === ROLE_ADMIN)!.permissions.push('finance.report.view', 'core.settings.manage');
+      Object.assign(fakeDb.tenants.find((t) => t.id === NORTHFIELD.id)!, { financeMfa: true });
+      const auth = (token: string) => ({ 'X-Tenant': 'northfield', Authorization: `Bearer ${token}` });
+
+      // Without a second factor the finance permission is withheld, everything else stays.
+      const first = await signIn('admin@northfield.school');
+      expect(first.res.body.data.user.mfa).toEqual({ enabled: false, required: true, withheld: ['finance.report.view'] });
+      expect(first.res.body.data.user.permissions).not.toContain('finance.report.view');
+      expect((await http().get('/api/finance/balances').set(auth(first.token)).expect(403)).body.error.code).toBe('PERMISSION_DENIED');
+
+      // Set-up: a key for the app, confirmed with a code.
+      const setup = (await http().post('/api/auth/mfa/setup').set(auth(first.token)).expect(200)).body.data;
+      expect(setup.otpauthUrl).toContain(`secret=${setup.secret}`);
+      const code = totp(setup.secret, stepAt(Date.now()));
+      const wrong = String((Number(code) + 500_000) % 1_000_000).padStart(6, '0');
+      expect((await http().post('/api/auth/mfa/enable').set(auth(first.token)).send({ code: wrong }).expect(400)).body.error.code).toBe('MFA_CODE_INVALID');
+      const on = (await http().post('/api/auth/mfa/enable').set(auth(first.token)).send({ code }).expect(200)).body.data;
+      expect(on.recoveryCodes).toHaveLength(10);
+      expect(on.user.permissions).toContain('finance.report.view');
+      await http().get('/api/finance/balances').set(auth(first.token)).expect((r: { status: number }) => expect(r.status).not.toBe(403));
+      expect(fakeDb.users.find((u) => u.email === 'admin@northfield.school')!.mfaSecret).not.toContain(setup.secret);
+
+      // Sign-in now asks for a code; the one already used is refused, a recovery code works once.
+      const login = await http().post('/api/auth/login').set('X-Tenant', 'northfield').send({ email: 'admin@northfield.school', password: PASSWORD }).expect(200);
+      expect(login.body.data).toEqual({ mfaRequired: true, mfaToken: expect.any(String) });
+      expect(login.headers['set-cookie']).toBeUndefined();
+      const step2 = (c: string) => http().post('/api/auth/login/mfa').set('X-Tenant', 'northfield').send({ mfaToken: login.body.data.mfaToken, code: c });
+      expect((await step2(code).expect(401)).body.error.code).toBe('MFA_CODE_INVALID');
+      const done = await step2(on.recoveryCodes[0].toLowerCase()).expect(200);
+      expect(done.body.data.accessToken).toEqual(expect.any(String));
+      expect(refreshCookie(done)).toMatch(/^yese_rt=/);
+      expect((await step2(on.recoveryCodes[0]).expect(401)).body.error.code).toBe('MFA_CODE_INVALID');
+      // The challenge is not an access token.
+      await http().get('/api/auth/me').set(auth(login.body.data.mfaToken)).expect(401);
+      expect((await http().get('/api/auth/mfa').set(auth(done.body.data.accessToken)).expect(200)).body.data).toMatchObject({ enabled: true, recoveryCodesLeft: 9 });
+
+      // Turning it off needs the password and a code; the school can drop the rule.
+      const token = done.body.data.accessToken as string;
+      expect((await http().post('/api/auth/mfa/disable').set(auth(token)).send({ password: 'wrong-password', code: on.recoveryCodes[1] }).expect(401)).body.error.code).toBe(
+        'INVALID_CREDENTIALS',
+      );
+      const off = (await http().post('/api/auth/mfa/disable').set(auth(token)).send({ password: PASSWORD, code: on.recoveryCodes[1] }).expect(200)).body.data;
+      expect(off.user.mfa).toMatchObject({ enabled: false, required: true });
+      await http().put('/api/auth/mfa/policy').set(auth(token)).send({ required: false }).expect(200);
+      expect((await http().get('/api/auth/me').set(auth(token)).expect(200)).body.data.permissions).toContain('finance.report.view');
+      expect(fakeDb.actions()).toEqual(expect.arrayContaining(['auth.mfa.enabled', 'auth.mfa.failed', 'auth.mfa.passed', 'auth.mfa.disabled', 'auth.mfa.policy']));
     });
 
     it('signs in: access token + user in JSON, refresh token in an httpOnly cookie', async () => {
@@ -3687,6 +3740,40 @@ describe('YESE API (e2e)', () => {
 
         const sunrise = api(await as('admin@sunrise.school', 'sunrise'));
         expect((await sunrise.get('/notifications/mine').expect(403)).body.error.code).toBe('MODULE_INACTIVE');
+      });
+
+      it('receipts carry a verification code that anyone can check without signing in (FR-FN-02)', async () => {
+        fakeDb.modules.push({ code: 'finance', name: 'Finance', category: 'business', dependsOn: ['student'] });
+        fakeDb.activate(NORTHFIELD.id, ['finance']);
+        app.get(ModuleRegistryService).invalidateAll();
+        for (const role of fakeDb.roles) {
+          if (role.archetype === 'admin') role.permissions = [...role.permissions, 'finance.fees.manage', 'finance.payment.record', 'finance.payment.void', 'finance.report.view'];
+        }
+        const s = await school();
+        const a = s.a;
+        await a.post('/finance/fees', { name: 'PTA levy', amount: 10000 }).expect(201);
+        const receipt = (await a.post('/finance/payments', { studentId: s.ada.id, amount: 6000, method: 'cash' }).expect(201)).body.data;
+        expect(receipt.verification).toEqual({ code: expect.stringMatching(/^[A-Z2-7]{5}-[A-Z2-7]{5}$/), school: 'northfield' });
+        const check = (number: string, code: string) =>
+          http().get(`/api/public/receipts/check?number=${encodeURIComponent(number)}&code=${encodeURIComponent(code)}`).set('X-Tenant', 'northfield').expect(200);
+        const number = receipt.payment.receiptNumber as string;
+        expect((await check(number, receipt.verification.code.toLowerCase())).body.data).toMatchObject({
+          valid: true,
+          receiptNumber: number,
+          amount: 6000,
+          student: 'Abena Ada (' + s.ada.matricule + ')',
+          status: 'valid',
+        });
+        // A wrong code, or a real code for an altered amount, proves nothing and shows nothing.
+        expect((await check(number, 'AAAAA-AAAAA')).body.data).toEqual({ valid: false });
+        fakeDb.payments.rows.find((p) => p.receiptNumber === number)!.amount = 60000;
+        expect((await check(number, receipt.verification.code)).body.data).toEqual({ valid: false });
+        fakeDb.payments.rows.find((p) => p.receiptNumber === number)!.amount = 6000;
+        // A voided receipt still checks, as voided.
+        await a.post(`/finance/payments/${receipt.payment.id}/void`, { reason: 'Recorded twice by mistake' }).expect((r: { status: number }) => expect(r.status).toBeLessThan(300));
+        expect((await check(number, receipt.verification.code)).body.data).toMatchObject({ valid: true, status: 'voided' });
+        // Another school cannot check it.
+        expect((await http().get(`/api/public/receipts/check?number=${number}&code=${receipt.verification.code}`).set('X-Tenant', 'sunrise').expect(200)).body.data).toEqual({ valid: false });
       });
 
       it('deleting an open assessment deletes its marks', async () => {

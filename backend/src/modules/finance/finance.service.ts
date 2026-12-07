@@ -1,5 +1,8 @@
 import { BadRequestException, ConflictException, HttpException, Injectable, NotFoundException } from '@nestjs/common';
 import { AuditService } from '../../core/audit/audit.service';
+import { ModuleRegistryService } from '../../core/modules/module-registry.service';
+import { DataKeys } from '../../core/security/data-keys.service';
+import { sameCode, verificationCode } from '../../core/security/secret-box';
 import type { AuthContext } from '../../core/auth/auth.types';
 import { currentTenant, currentTenantId } from '../../core/tenancy/tenant-context';
 import { TenantPrismaService } from '../../core/tenancy/tenant-prisma.service';
@@ -70,7 +73,24 @@ export interface ReceiptView {
   section: { id: string; label: string } | null;
   /** the student's balance now (after every payment not voided) */
   balance: Balance;
+  /** printed on the receipt; anyone holding it can check it at /verify-receipt (FR-FN-02) */
+  verification: { code: string; school: string };
 }
+
+/** What the public receipt check shows: enough to compare with the paper, nothing more. */
+export type ReceiptCheck =
+  | { valid: false }
+  | {
+      valid: true;
+      school: string;
+      receiptNumber: string;
+      amount: number;
+      paidOn: string;
+      method: string;
+      student: string;
+      status: 'valid' | 'voided';
+      voidedOn: string | null;
+    };
 
 const PAYMENT_SELECT = {
   id: true,
@@ -124,6 +144,8 @@ export class FinanceService {
   constructor(
     private readonly tdb: TenantPrismaService,
     private readonly audit: AuditService,
+    private readonly keys: DataKeys,
+    private readonly modules: ModuleRegistryService,
   ) {}
 
   private get db() {
@@ -358,7 +380,37 @@ export class FinanceService {
       student,
       section,
       balance: { due, paid, balance, overdue, status },
+      verification: { code: this.receiptCode(p), school: currentTenant()?.slug ?? '' },
     };
+  }
+
+  /**
+   * The public receipt check (FR-FN-02): a receipt number with its
+   * verification code gives the amount, date and student as recorded, and
+   * whether the payment was voided. A wrong code tells nothing.
+   */
+  async checkReceipt(number: string, code: string): Promise<ReceiptCheck> {
+    const tenantId = this.requireSchool();
+    if (!(await this.modules.isActive(tenantId, 'finance'))) return { valid: false };
+    const p = (await this.db.payment.findFirst({ where: { receiptNumber: number.trim().toUpperCase() }, select: PAYMENT_SELECT })) as PaymentRow | null;
+    if (!p || !sameCode(code, this.receiptCode(p))) return { valid: false };
+    const student = await this.db.student.findFirst({ where: { id: p.studentId }, select: { firstName: true, lastName: true, matricule: true } });
+    return {
+      valid: true,
+      school: currentTenant()?.name ?? '',
+      receiptNumber: p.receiptNumber,
+      amount: p.amount,
+      paidOn: formatDay(p.paidOn),
+      method: p.method,
+      student: student ? `${student.lastName} ${student.firstName} (${student.matricule})` : '',
+      status: p.voidedAt ? 'voided' : 'valid',
+      voidedOn: p.voidedAt ? formatDay(p.voidedAt) : null,
+    };
+  }
+
+  /** Binds the school, number, amount, date and student: change any of them and the code no longer matches. */
+  private receiptCode(p: PaymentRow): string {
+    return verificationCode(this.keys.key('receipt'), [currentTenantId() ?? '', p.receiptNumber, p.amount, formatDay(p.paidOn), p.studentId]);
   }
 
   /** Voids a payment (it stays on record, no longer counted). The reason is kept, and audited. */

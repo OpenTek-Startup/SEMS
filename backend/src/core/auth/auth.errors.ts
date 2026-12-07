@@ -30,7 +30,10 @@ export type AuthErrorCode =
   | 'TOO_MANY_ATTEMPTS'
   | 'PERMISSION_DENIED'
   | 'SUPER_ADMIN_ONLY'
-  | 'MODULE_INACTIVE';
+  | 'MODULE_INACTIVE'
+  | 'MFA_CODE_INVALID'
+  | 'MFA_NOT_SET_UP'
+  | 'MFA_ALREADY_ON';
 
 export function unauthorized(code: AuthErrorCode, message: string) {
   return new UnauthorizedException({ statusCode: 401, error: 'Unauthorized', code, message });

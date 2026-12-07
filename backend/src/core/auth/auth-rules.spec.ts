@@ -1,4 +1,6 @@
 import {
+  applyMfaPolicy,
+  isFinanceSensitive,
   bearerToken,
   hashToken,
   isIdle,
@@ -107,6 +109,23 @@ describe('auth rules', () => {
     expect(view.school).toEqual({ id: 't1', slug: 'northfield', name: 'Northfield Bilingual College' });
     expect(view.roles.map((r) => r.name)).toEqual(['Administrator', 'Exam Officer']);
     expect(view.permissions).toEqual(['core.user.view', 'results.publish', 'student.record.view']);
+    expect(view.mfa).toEqual({ enabled: false, required: false, withheld: [] });
     expect(view).not.toHaveProperty('passwordHash');
+  });
+
+  it('withholds finance permissions until a second factor is set up, where the school asks for one', () => {
+    const base = {
+      id: 'u1', email: 'b@x.cm', firstName: 'P.', lastName: 'Achu', isSuperAdmin: false, mustChangePassword: false,
+      school: null, roles: [], permissions: ['budget.expense.record', 'finance.payment.record', 'inventory.sale.record', 'inventory.sale.void', 'student.record.view'],
+      mfa: { enabled: false, required: false, withheld: [] },
+    };
+    expect(isFinanceSensitive('payroll.run.approve')).toBe(true);
+    expect(isFinanceSensitive('inventory.sale.record')).toBe(false);
+    const held = applyMfaPolicy(base, true);
+    expect(held.permissions).toEqual(['inventory.sale.record', 'student.record.view']);
+    expect(held.mfa).toEqual({ enabled: false, required: true, withheld: ['budget.expense.record', 'finance.payment.record', 'inventory.sale.void'] });
+    expect(applyMfaPolicy({ ...base, mfa: { ...base.mfa, enabled: true } }, true).permissions).toEqual(base.permissions);
+    expect(applyMfaPolicy(base, false)).toEqual(base);
+    expect(applyMfaPolicy({ ...base, permissions: ['student.record.view'] }, true).mfa.required).toBe(false);
   });
 });

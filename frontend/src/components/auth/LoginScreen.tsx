@@ -2,7 +2,7 @@
 
 import { useEffect, useState, useSyncExternalStore, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
-import { useLoginMutation, useRestoreSessionMutation } from "@/lib/api/authApi";
+import { useLoginMfaMutation, useLoginMutation, useRestoreSessionMutation } from "@/lib/api/authApi";
 import { apiErrorMessage, httpStatus } from "@/lib/api/baseApi";
 import { useGetCurrentTenantQuery } from "@/lib/api/healthApi";
 import { DEV_TENANT, DEV_TENANT_SWITCH, devTenant, setDevTenant } from "@/lib/config";
@@ -104,6 +104,10 @@ export default function LoginScreen() {
   const school = useGetCurrentTenantQuery();
   const tenant = useDevTenant();
   const [login, { isLoading }] = useLoginMutation();
+  const [loginMfa, mfaState] = useLoginMfaMutation();
+  // Set when the password was right and a second factor is on: the code is asked next.
+  const [challenge, setChallenge] = useState<string | null>(null);
+  const [code, setCode] = useState("");
   const [restoreSession] = useRestoreSessionMutation();
 
   const [email, setEmail] = useState("");
@@ -131,8 +135,12 @@ export default function LoginScreen() {
     event.preventDefault();
     setError(null);
     try {
-      await login({ email: email.trim(), password }).unwrap();
-      // Redirect happens in the effect above once the store says "authenticated".
+      const result = await login({ email: email.trim(), password }).unwrap();
+      if ("mfaRequired" in result) {
+        setChallenge(result.mfaToken);
+        setCode("");
+      }
+      // Otherwise the redirect happens in the effect above once the store says "authenticated".
     } catch (err) {
       const message = apiErrorMessage(err, "Sign-in failed. Please try again.");
       // A school account tried on the platform: say where to choose the school.
@@ -141,6 +149,20 @@ export default function LoginScreen() {
           ? `${message} You are signing in to the platform (Super Admin only). For a school account, choose its school above.`
           : message,
       );
+    }
+  }
+
+  async function onCode(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!challenge) return;
+    setError(null);
+    try {
+      await loginMfa({ mfaToken: challenge, code: code.trim() }).unwrap();
+    } catch (err) {
+      const status = httpStatus(err);
+      // The challenge lasts 5 minutes: after that, start again from the password.
+      if (status === 401 && apiErrorMessage(err, "").includes("took too long")) setChallenge(null);
+      setError(apiErrorMessage(err, "Sign-in failed. Please try again."));
     }
   }
 
@@ -198,6 +220,45 @@ export default function LoginScreen() {
             </p>
           )}
 
+          {challenge ? (
+            <form onSubmit={onCode} className="mt-6 space-y-4" noValidate>
+              <div>
+                <label htmlFor="code" className={labelClass}>
+                  Code from your authenticator app
+                </label>
+                <input
+                  id="code"
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                  autoFocus
+                  required
+                  value={code}
+                  onChange={(e) => setCode(e.target.value)}
+                  className={`${fieldClass} tracking-[0.3em]`}
+                  placeholder="123456"
+                />
+                <p className="mt-1 text-xs text-muted">Lost your phone? Type one of your recovery codes (XXXXX-XXXXX) instead.</p>
+              </div>
+              {error && (
+                <p role="alert" className="rounded-lg bg-err-bg p-3 text-sm text-err">
+                  {error}
+                </p>
+              )}
+              <button type="submit" disabled={mfaState.isLoading || code.trim().length < 6} className={primaryButtonClass}>
+                {mfaState.isLoading ? "Checking…" : "Continue"}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setChallenge(null);
+                  setError(null);
+                }}
+                className="w-full text-center text-sm font-medium text-brand hover:underline"
+              >
+                Back
+              </button>
+            </form>
+          ) : (
           <form onSubmit={onSubmit} className="mt-6 space-y-4" noValidate>
             <div>
               <label htmlFor="email" className={labelClass}>
@@ -252,6 +313,7 @@ export default function LoginScreen() {
               {isLoading ? "Signing in…" : "Sign in"}
             </button>
           </form>
+          )}
 
           <p className="mt-6 border-t border-line pt-4 text-xs leading-relaxed text-muted">
             Signing in to <strong>{school.data?.slug ?? (tenant || "the platform")}</strong> on YESE. For

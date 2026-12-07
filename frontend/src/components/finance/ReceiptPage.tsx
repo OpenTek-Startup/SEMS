@@ -131,6 +131,20 @@ export default function ReceiptPage() {
                 <p className="mt-1">School stamp</p>
               </div>
             </div>
+            {r.verification && (
+              <div className="mt-6 rounded-lg border border-ink/30 p-3 text-[11px]">
+                <p>
+                  Verification code: <span className="font-mono text-sm font-bold tracking-wider">{r.verification.code}</span>
+                </p>
+                <p className="mt-1 text-muted">
+                  Anyone can check this receipt against the school&apos;s records at{" "}
+                  <span className="font-mono">
+                    {typeof window === "undefined" ? "" : window.location.origin}/verify-receipt
+                  </span>{" "}
+                  with the receipt number and this code. If the amount shown there differs from this paper, the paper was altered.
+                </p>
+              </div>
+            )}
             <p className="mt-6 border-t border-ink/20 pt-2 text-[10px] text-muted">
               Printed by YESE on {new Date().toLocaleDateString()}. Keep this receipt: it is your proof of payment.
             </p>

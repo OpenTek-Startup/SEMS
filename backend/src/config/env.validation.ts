@@ -48,6 +48,13 @@ class EnvironmentVariables {
   @MinLength(32, { message: 'JWT_SECRET must be at least 32 characters' })
   JWT_SECRET: string;
 
+  // Protects second-factor secrets and receipt codes. Optional: without it
+  // they derive from JWT_SECRET (see core/security/data-keys.service.ts).
+  @IsOptional()
+  @IsString()
+  @MinLength(32, { message: 'DATA_KEY must be at least 32 characters' })
+  DATA_KEY?: string;
+
   @IsOptional()
   @IsString()
   @Matches(/^\d+[smhd]?$/, { message: 'JWT_EXPIRES_IN must look like 15m, 900, 1h or 1d' })

@@ -32,6 +32,9 @@ export const NOTIFY_BROADCAST = 'notifications.broadcast.send';
 export const NOTIFY_ALERTS = 'notifications.alerts.send';
 export const NOTIFY_LOG = 'notifications.log.view';
 
+/** Emergency notices a school may send per day: each one costs WhatsApp or SMS credit for every recipient. */
+export const EMERGENCY_PER_DAY = 5;
+
 function fail(status: 400 | 404 | 409, problem: Problem): HttpException {
   if (status === 404) return new NotFoundException(problem);
   if (status === 409) return new ConflictException(problem);
@@ -189,6 +192,14 @@ export class NotificationsService {
     const notice = checkNotice(input);
     if (!notice.ok) throw fail(400, notice.problem);
     const audience = input.audience as Audience;
+    if (input.category === 'emergency') {
+      const since = new Date();
+      since.setUTCHours(0, 0, 0, 0);
+      const today = await this.db.notificationBroadcast.count({ where: { category: 'emergency', createdAt: { gte: since } } });
+      if (today >= EMERGENCY_PER_DAY) {
+        throw fail(409, { code: 'DAILY_LIMIT', message: `${EMERGENCY_PER_DAY} emergency notices were already sent today. Send an announcement in the app instead, or wait until tomorrow.` });
+      }
+    }
     const people = await this.people();
     const chosen = people.filter((p) => (audience === 'everyone' ? true : audience === 'staff' ? p.kind === 'staff' : p.kind === 'parent'));
     if (chosen.length === 0) throw fail(409, { code: 'NO_RECIPIENTS', message: 'Nobody is in this audience yet.' });

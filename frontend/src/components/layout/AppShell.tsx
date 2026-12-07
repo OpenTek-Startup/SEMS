@@ -30,6 +30,7 @@ const GROUPS: { label: string; items: NavItem[] }[] = [
       { href: "/dashboard", label: "Dashboard", permission: null },
       { href: "/calendar", label: "Calendar", permission: null, module: "calendar" },
       { href: "/messages", label: "Messages", permission: null, module: "messaging" },
+      { href: "/security", label: "Security", permission: null },
       { href: "/my-children", label: "My children", permission: PERMISSIONS.portalView, module: "student" },
     ],
   },
@@ -229,6 +230,14 @@ export default function AppShell({ children }: { children: ReactNode }) {
             </div>
           </div>
         </header>
+        {user.mfa?.required && !user.mfa.enabled && pathname !== "/security" && (
+          <div role="status" className="border-b border-warn/30 bg-warn-bg px-4 py-2.5 text-sm text-warn sm:px-8 print:hidden">
+            Your school requires two-step verification for people who handle money. Until you set it up, your finance permissions are paused.{" "}
+            <Link href="/security" className="font-semibold underline">
+              Set it up now
+            </Link>
+          </div>
+        )}
         {children}
       </div>
     </div>
