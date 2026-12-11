@@ -14,6 +14,14 @@ export interface AuthUser {
   roles: { id: string; name: string; archetype: RoleArchetype | null }[];
   /** permission codes, e.g. "student.record.view" */
   permissions: string[];
+  /** second factor: required where the school asks it of finance users; withheld = permissions given back once it is on */
+  mfa?: { enabled: boolean; required: boolean; withheld: string[] };
+}
+
+/** A correct password for someone with a second factor: the code is asked next. */
+export interface MfaChallenge {
+  mfaRequired: true;
+  mfaToken: string;
 }
 
 export interface AuthSession {

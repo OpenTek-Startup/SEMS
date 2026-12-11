@@ -10,6 +10,7 @@ import { ModuleRegistryService } from '../modules/module-registry.service';
 import { currentTenantId } from '../tenancy/tenant-context';
 import {
   ACTIVITY_WRITE_INTERVAL_SECONDS,
+  applyMfaPolicy,
   type AuthUserView,
   FAILED_LOGIN_WINDOW_MINUTES,
   hashToken,
@@ -24,6 +25,21 @@ import {
 } from './auth-rules';
 import { badRequest, forbidden, tooManyAttempts, unauthorized } from './auth.errors';
 import type { AccessTokenPayload, AuthContext, ClientInfo } from './auth.types';
+
+/** A correct password for someone with a second factor: the code is asked next (POST /auth/login/mfa). */
+export interface MfaChallenge {
+  mfaRequired: true;
+  /** short-lived (5 minutes); only good for POST /auth/login/mfa */
+  mfaToken: string;
+}
+
+interface MfaTokenPayload {
+  sub: string;
+  tid: string | null;
+  typ: 'mfa';
+}
+
+const MFA_CHALLENGE_SECONDS = 300;
 
 /** What a successful sign-in or refresh produces (the controller moves the refresh token into a cookie). */
 export interface SignInResult {
@@ -41,7 +57,8 @@ const USER_VIEW_SELECT = {
   lastName: true,
   isSuperAdmin: true,
   mustChangePassword: true,
-  tenant: { select: { id: true, slug: true, name: true } },
+  mfaEnabledAt: true,
+  tenant: { select: { id: true, slug: true, name: true, financeMfa: true } },
   roles: {
     select: {
       role: {
@@ -118,7 +135,7 @@ export class AuthService {
 
   // ------------------------------------------------------------- sign in
 
-  async login(emailInput: string, password: string, client: ClientInfo): Promise<SignInResult> {
+  async login(emailInput: string, password: string, client: ClientInfo): Promise<SignInResult | MfaChallenge> {
     const tenantId = currentTenantId() ?? null;
     const email = normalizeEmail(emailInput);
 
@@ -126,7 +143,7 @@ export class AuthService {
 
     const found = await this.prisma.user.findFirst({
       where: { tenantId, email },
-      select: { id: true, passwordHash: true, status: true, isSuperAdmin: true },
+      select: { id: true, passwordHash: true, status: true, isSuperAdmin: true, mfaEnabledAt: true },
     });
     // Without a school, only platform Super Admins can sign in.
     const user = found && (tenantId !== null || found.isSuperAdmin) ? found : null;
@@ -159,6 +176,31 @@ export class AuthService {
       throw forbidden('ACCOUNT_DISABLED', 'This account is disabled. Contact your school administrator.');
     }
 
+    // A second factor is set up: no session yet, the code comes next.
+    if (user.mfaEnabledAt) {
+      const payload: MfaTokenPayload = { sub: user.id, tid: tenantId, typ: 'mfa' };
+      return { mfaRequired: true, mfaToken: await this.jwt.signAsync(payload, { expiresIn: MFA_CHALLENGE_SECONDS }) };
+    }
+    return this.startSession(user.id, tenantId, client);
+  }
+
+  /** Reads a challenge from login(): the user it was for, or an error once expired or forged. */
+  async readMfaChallenge(token: string): Promise<string> {
+    let payload: MfaTokenPayload;
+    try {
+      payload = await this.jwt.verifyAsync<MfaTokenPayload>(token, { algorithms: ['HS256'] });
+    } catch {
+      throw unauthorized('SESSION_ENDED', 'This sign-in took too long. Enter your email and password again.');
+    }
+    if (payload.typ !== 'mfa' || !payload.sub || (payload.tid ?? null) !== (currentTenantId() ?? null)) {
+      throw unauthorized('TOKEN_INVALID', 'Invalid sign-in token.');
+    }
+    return payload.sub;
+  }
+
+  /** Opens a session for a user whose password (and second factor, if any) were checked. */
+  async startSession(userId: string, tenantId: string | null, client: ClientInfo): Promise<SignInResult> {
+    const user = { id: userId };
     const now = new Date();
     const refreshToken = newRefreshToken();
     const session = await this.prisma.session.create({
@@ -309,6 +351,8 @@ export class AuthService {
     if (row.tenant) {
       // Permissions of modules the school has not switched on do not count (FR-ID-06).
       view.permissions = effectivePermissions(view.permissions, await this.modules.activeModules(row.tenant.id));
+      // Finance permissions wait for a second factor where the school asks for one (NFR 7.1).
+      return applyMfaPolicy(view, row.tenant.financeMfa === true);
     }
     return view;
   }

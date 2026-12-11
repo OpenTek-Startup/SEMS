@@ -118,6 +118,9 @@ model Tenant {
   slug      String          @unique
   type      InstitutionType
   status    TenantStatus    @default(active)
+  /// People with finance, budget, payroll or financial-report permissions must
+  /// use a second factor (NFR 7.1); until they set it up those permissions are withheld.
+  financeMfa Boolean        @default(true) @map("finance_mfa")
   /// The school's changes to its tier's grading profile (scale, pass mark,
   /// weighting, ranks, grade bands); null or {} = the tier's default. See results/grading.ts.
   grading   Json?
@@ -195,6 +198,15 @@ model User {
   isSuperAdmin       Boolean    @default(false) @map("is_super_admin")
   mustChangePassword Boolean    @default(false) @map("must_change_password")
   lastLoginAt        DateTime?  @map("last_login_at") @db.Timestamptz(3)
+  /// Second factor (NFR 7.1): the TOTP secret, sealed with DATA_KEY; set once confirmed.
+  mfaSecret          String?    @map("mfa_secret")
+  /// A secret being set up, until the person confirms it with a code.
+  mfaPendingSecret   String?    @map("mfa_pending_secret")
+  mfaEnabledAt       DateTime?  @map("mfa_enabled_at") @db.Timestamptz(3)
+  /// The last 30-second step accepted, so a code is never used twice.
+  mfaLastStep        Int?       @map("mfa_last_step")
+  /// SHA-256 of the unused recovery codes.
+  mfaRecoveryHashes  String[]   @default([]) @map("mfa_recovery_hashes")
   createdAt          DateTime   @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt          DateTime   @updatedAt @map("updated_at") @db.Timestamptz(3)
 

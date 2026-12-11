@@ -321,6 +321,11 @@ export class FakeAuthDb {
       isSuperAdmin: false,
       mustChangePassword: false,
       lastLoginAt: null,
+      mfaSecret: null,
+      mfaPendingSecret: null,
+      mfaEnabledAt: null,
+      mfaLastStep: null,
+      mfaRecoveryHashes: [],
       createdAt: new Date(),
       ...user,
     };
