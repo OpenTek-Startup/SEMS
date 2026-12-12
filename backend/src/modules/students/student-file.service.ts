@@ -82,7 +82,7 @@ export class StudentFileService {
     const checked = checkBackground(dto);
     if (!checked.ok) throw fail(400, checked.problem);
     await this.db.student.update({ where: { id: studentId }, data: checked.value });
-    await this.audit.record({ action: 'student.background.updated', tenantId, actorUserId: actor.userId, entity: 'student', entityId: studentId, detail: checked.value, ipAddress: ip });
+    await this.audit.record({ action: 'student.background.updated', tenantId, actorUserId: actor.userId, entity: 'student', entityId: studentId, detail: { nationality: checked.value.nationality, homeAddress: checked.value.homeAddress, previousSchool: checked.value.previousSchool }, ipAddress: ip });
     return this.file(actor, studentId, ip);
   }
 

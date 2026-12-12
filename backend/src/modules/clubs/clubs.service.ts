@@ -1,4 +1,5 @@
 import { BadRequestException, ConflictException, ForbiddenException, HttpException, Injectable, NotFoundException } from '@nestjs/common';
+import type { Prisma } from '../../generated/prisma/client';
 import { AuditService } from '../../core/audit/audit.service';
 import { AuthService } from '../../core/auth/auth.service';
 import type { AuthContext } from '../../core/auth/auth.types';
@@ -260,7 +261,7 @@ export class ClubsService {
     return new Map(rows.map((s) => [s.id, { id: s.id, fullName: `${s.lastName} ${s.firstName}`, matricule: s.matricule }]));
   }
 
-  private async log(actor: AuthContext, action: string, id: string, detail: Record<string, unknown>, ip: string | null) {
+  private async log(actor: AuthContext, action: string, id: string, detail: Prisma.InputJsonObject, ip: string | null) {
     await this.audit.record({ action, tenantId: currentTenantId(), actorUserId: actor.userId, entity: 'club', entityId: id, detail, ipAddress: ip });
   }
 

@@ -1,4 +1,5 @@
 import { BadRequestException, ConflictException, HttpException, Injectable, NotFoundException } from '@nestjs/common';
+import type { Prisma } from '../../generated/prisma/client';
 import { AuditService } from '../../core/audit/audit.service';
 import type { AuthContext } from '../../core/auth/auth.types';
 import { currentTenantId } from '../../core/tenancy/tenant-context';
@@ -162,7 +163,7 @@ export class HrService {
     return d;
   }
 
-  private async log(actor: AuthContext, action: string, id: string, detail: Record<string, unknown>, ip: string | null) {
+  private async log(actor: AuthContext, action: string, id: string, detail: Prisma.InputJsonObject, ip: string | null) {
     await this.audit.record({ action, tenantId: currentTenantId(), actorUserId: actor.userId, entity: action.includes('contract') ? 'staff_member' : 'department', entityId: id, detail, ipAddress: ip });
   }
 
