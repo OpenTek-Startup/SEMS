@@ -322,7 +322,9 @@ describe('YESE API (e2e)', () => {
       fakeDb.modules.push({ code: 'finance', name: 'Finance', category: 'business', dependsOn: [] });
       fakeDb.activate(NORTHFIELD.id, ['finance']);
       app.get(ModuleRegistryService).invalidateAll();
-      fakeDb.roles.find((r) => r.id === ROLE_ADMIN)!.permissions.push('finance.report.view', 'core.settings.manage');
+      // A new array: ADMIN_PERMISSIONS is shared by every test.
+      const admin = fakeDb.roles.find((r) => r.id === ROLE_ADMIN)!;
+      admin.permissions = [...admin.permissions, 'finance.report.view', 'core.settings.manage'];
       Object.assign(fakeDb.tenants.find((t) => t.id === NORTHFIELD.id)!, { financeMfa: true });
       const auth = (token: string) => ({ 'X-Tenant': 'northfield', Authorization: `Bearer ${token}` });
 
@@ -4350,9 +4352,10 @@ describe('YESE API (e2e)', () => {
         }
         const ROLE_PARENT = 'a0000000-0000-4000-8000-000000000069';
         fakeDb.roles.push({ id: ROLE_PARENT, tenantId: NORTHFIELD.id, name: 'Parent', archetype: 'parent', permissions: ['student.portal.view'] });
-        fakeDb.roles.push({ id: 'a0000000-0000-4000-8000-000000000089', tenantId: NORTHFIELD.id, name: 'Student', archetype: 'student', permissions: ['student.self.view'] });
         const mother = fakeDb.addUser({ tenantId: NORTHFIELD.id, email: 'mother@northfield.school', firstName: 'Grace', lastName: 'Abena', passwordHash }, [ROLE_PARENT]);
         const s = await school();
+        // The Student role comes after the class is filled, so the logins below are the first ones.
+        fakeDb.roles.push({ id: 'a0000000-0000-4000-8000-000000000089', tenantId: NORTHFIELD.id, name: 'Student', archetype: 'student', permissions: ['student.self.view'] });
         const a = s.a;
         fakeDb.guardianLinks.rows.push({ id: '88888888-8888-4888-8888-888888888891', tenantId: NORTHFIELD.id, userId: mother.id, studentId: s.ada.id, relationship: 'Mother' });
         const teacher = api(await as('teacher@northfield.school'));
