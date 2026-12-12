@@ -11,6 +11,8 @@ export interface Enrollment {
   reason: string | null;
   section: { id: string; label: string };
   student: { id: string; matricule: string; fullName: string; gender: string };
+  /** a login just created with the enrollment (secondary, university): shown once */
+  login?: { email: string; temporaryPassword: string };
 }
 
 export interface SectionCount {

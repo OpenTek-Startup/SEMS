@@ -40,6 +40,10 @@ const STAFF_SELECT = {
   status: true,
   hireDate: true,
   userId: true,
+  departmentId: true,
+  contractType: true,
+  contractStart: true,
+  contractEnd: true,
 } satisfies Prisma.StaffMemberSelect;
 
 const ACCOUNT_SELECT = { id: true, email: true, status: true, firstName: true, lastName: true } satisfies Prisma.UserSelect;

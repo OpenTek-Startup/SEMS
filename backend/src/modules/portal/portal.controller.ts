@@ -2,7 +2,7 @@ import { Body, Controller, Delete, Get, Param, ParseUUIDPipe, Post, Query, Req }
 import type { Request } from 'express';
 import type { AuthContext } from '../../core/auth/auth.types';
 import { CurrentAuth, RequireModule, RequirePermission } from '../../core/auth/decorators';
-import { GuardianDto, ReportCardQueryDto } from './dto/portal.dto';
+import { GuardianDto, MyReportCardQueryDto, ReportCardQueryDto } from './dto/portal.dto';
 import { PortalService } from './portal.service';
 
 const ip = (req: Request) => req.ip ?? null;
@@ -15,6 +15,8 @@ const ip = (req: Request) => req.ip ?? null;
  *   DELETE /students/:id/guardians/:userId               unlink  (student.guardian.manage)
  *   GET    /portal/children                              the signed-in guardian's children: published results, attendance, fees  (student.portal.view)
  *   GET    /portal/report-card?studentId=&termId=        a child's published report card  (student.portal.view)
+ *   GET    /portal/me                                    the student portal: own class, timetable, results, attendance, fees  (student.self.view)
+ *   GET    /portal/me/report-card?termId=                own published report card  (student.self.view)
  */
 @Controller()
 @RequireModule('student')
@@ -54,5 +56,17 @@ export class PortalController {
   @RequirePermission('student.portal.view')
   reportCard(@CurrentAuth() auth: AuthContext, @Query() query: ReportCardQueryDto) {
     return this.portal.reportCard(auth, query.studentId, query.termId);
+  }
+
+  @Get('portal/me')
+  @RequirePermission('student.self.view')
+  me(@CurrentAuth() auth: AuthContext) {
+    return this.portal.me(auth);
+  }
+
+  @Get('portal/me/report-card')
+  @RequirePermission('student.self.view')
+  myReportCard(@CurrentAuth() auth: AuthContext, @Query() query: MyReportCardQueryDto) {
+    return this.portal.myReportCard(auth, query.termId);
   }
 }

@@ -16,6 +16,8 @@ export interface AuditItem {
   entityId: string | null;
   target: AuditPerson | null;
   detail: Record<string, unknown> | null;
+  /** done by the platform Super Admin through a support session */
+  impersonatedBy?: { name: string } | null;
 }
 
 export interface AuditPage {

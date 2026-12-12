@@ -1,10 +1,12 @@
-import { Body, Controller, Get, Param, ParseUUIDPipe, Patch, Post, Put, Req } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, HttpStatus, Param, ParseUUIDPipe, Patch, Post, Put, Query, Req } from '@nestjs/common';
 import type { Request } from 'express';
 import type { AuthContext } from '../../core/auth/auth.types';
 import { CurrentAuth, SuperAdminOnly } from '../../core/auth/decorators';
 import { ModuleRegistryService } from '../../core/modules/module-registry.service';
 import { CreateSchoolDto, SetModuleActiveDto, SetSchoolStatusDto } from './dto/platform.dto';
+import { SchoolUsersQueryDto, SetPlanDto, StartSupportDto } from './dto/support.dto';
 import { PlatformService } from './platform.service';
+import { SupportService } from './support.service';
 
 const ip = (req: Request) => req.ip ?? null;
 
@@ -15,6 +17,13 @@ const ip = (req: Request) => req.ip ?? null;
  *   POST  /platform/schools                       create a school and its first administrator
  *   PATCH /platform/schools/:id/status            { status } suspend or reactivate a school
  *   PUT   /platform/schools/:id/modules/:code     { active } switch a module on/off
+ *   GET   /platform/plans                         the plans and their student quotas (FR-PL-02)
+ *   GET   /platform/usage                         every school's plan, quota and students this year
+ *   PUT   /platform/schools/:id/plan              { plan, studentQuota? }
+ *   GET   /platform/schools/:id/users?search=     people the Super Admin may enter as (FR-PL-03)
+ *   POST  /platform/schools/:id/support           { userId, reason, minutes, allowChanges? } -> one-time ticket
+ *   GET   /platform/support                       the latest support sessions
+ *   POST  /platform/support/:id/end               end one now
  */
 @SuperAdminOnly()
 @Controller('platform')
@@ -22,7 +31,44 @@ export class PlatformController {
   constructor(
     private readonly registry: ModuleRegistryService,
     private readonly platform: PlatformService,
+    private readonly support: SupportService,
   ) {}
+
+  @Get('plans')
+  plans() {
+    return this.support.plans();
+  }
+
+  @Get('usage')
+  usage() {
+    return this.support.usage();
+  }
+
+  @Put('schools/:id/plan')
+  setPlan(@CurrentAuth() auth: AuthContext, @Param('id', ParseUUIDPipe) tenantId: string, @Body() dto: SetPlanDto, @Req() req: Request) {
+    return this.support.setPlan(auth, tenantId, dto, ip(req));
+  }
+
+  @Get('schools/:id/users')
+  users(@Param('id', ParseUUIDPipe) tenantId: string, @Query() q: SchoolUsersQueryDto) {
+    return this.support.users(tenantId, q.search);
+  }
+
+  @Post('schools/:id/support')
+  startSupport(@CurrentAuth() auth: AuthContext, @Param('id', ParseUUIDPipe) tenantId: string, @Body() dto: StartSupportDto, @Req() req: Request) {
+    return this.support.start(auth, tenantId, dto, ip(req));
+  }
+
+  @Get('support')
+  supportSessions() {
+    return this.support.list();
+  }
+
+  @Post('support/:id/end')
+  @HttpCode(HttpStatus.OK)
+  endSupport(@CurrentAuth() auth: AuthContext, @Param('id', ParseUUIDPipe) id: string, @Req() req: Request) {
+    return this.support.end(auth, id, ip(req));
+  }
 
   @Get('modules')
   modules() {

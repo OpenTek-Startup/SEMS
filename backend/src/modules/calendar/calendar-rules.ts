@@ -100,13 +100,22 @@ export function checkEvent(input: EventInput): { ok: true; event: CleanEvent } |
   };
 }
 
+/** The permissions of the family portals: holding only these, a person is a parent or a student, not staff. */
+export const FAMILY_PERMISSIONS = ['student.portal.view', 'student.self.view'] as const;
+
 /**
  * Which audiences a viewer sees. Staff (and whoever manages the calendar)
- * see every event; a parent sees events for everyone and for parents.
+ * see every event; a parent sees events for everyone and for parents; a
+ * student, for everyone and for students. Someone who is both (a parent who
+ * is also a student) sees both.
  */
-export function visibleAudiences(viewer: { manager: boolean; parentOnly: boolean }): Audience[] {
-  if (viewer.manager || !viewer.parentOnly) return [...AUDIENCES];
-  return ['everyone', 'parents'];
+export function visibleAudiences(viewer: { manager: boolean; permissions: ReadonlySet<string> }): Audience[] {
+  const staff = [...viewer.permissions].some((p) => !(FAMILY_PERMISSIONS as readonly string[]).includes(p));
+  if (viewer.manager || staff) return [...AUDIENCES];
+  const out: Audience[] = ['everyone'];
+  if (viewer.permissions.has('student.portal.view')) out.push('parents');
+  if (viewer.permissions.has('student.self.view')) out.push('students');
+  return out;
 }
 
 export function checkRange(from: string, to: string): Problem | null {

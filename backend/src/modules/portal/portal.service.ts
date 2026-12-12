@@ -15,6 +15,7 @@ import type { GradingSummary, ReportCardData, StudentResult, TermResults } from 
 import { ResultsService, type SectionResults } from '../results/results.service';
 import type { Problem } from '../staff/staff-rules';
 import { generateTemporaryPassword } from '../users/user-rules';
+import { TimetableService } from '../timetable/timetable.service';
 import type { GuardianDto } from './dto/portal.dto';
 
 function fail(status: 400 | 404 | 409, problem: Problem): HttpException {
@@ -59,7 +60,16 @@ export interface ChildView {
   /** this year so far (null: the Attendance module is off) */
   attendance: { present: number; absent: number; late: number; excused: number; days: number; rate: number | null } | null;
   /** this year (null: the Finance module is off) */
-  fees: (Balance & { payments: { receiptNumber: string; amount: number; paidOn: string; method: string }[] }) | null;
+  fees:
+    | (Balance & {
+        /** fees before awards and the sibling discount */
+        gross: number;
+        reduced: number;
+        /** each award or discount and what it takes off this year */
+        reductions: { label: string; amount: number }[];
+        payments: { receiptNumber: string; amount: number; paidOn: string; method: string }[];
+      })
+    | null;
 }
 
 /**
@@ -80,6 +90,7 @@ export class PortalService {
     private readonly results: ResultsService,
     private readonly attendance: AttendanceService,
     private readonly finance: FinanceService,
+    private readonly timetable: TimetableService,
   ) {}
 
   private get db() {
@@ -199,72 +210,113 @@ export class PortalService {
     const tenantId = this.requireSchool();
     const links = await this.db.guardianLink.findMany({ where: { userId: actor.userId }, select: { studentId: true, relationship: true } });
     if (links.length === 0) return [];
-    const [active, year, students, sections] = await Promise.all([
-      this.modules.activeModules(tenantId),
-      this.db.academicYear.findFirst({ where: { isCurrent: true }, select: { id: true, name: true, startDate: true } }),
-      this.db.student.findMany({
-        where: { id: { in: links.map((l) => l.studentId) } },
-        select: { id: true, firstName: true, lastName: true, matricule: true, gender: true },
-      }),
-      this.sectionLabels(),
-    ]);
-
+    const context = await this.context(tenantId);
     const out: ChildView[] = [];
     for (const link of links) {
-      const s = students.find((x) => x.id === link.studentId);
-      if (!s) continue;
-      const enrollment = year
-        ? (
-            await this.db.enrollment.findMany({
-              where: { academicYearId: year.id, studentId: s.id },
-              select: { sectionId: true, status: true },
-            })
-          ).sort((a, b) => (a.status === 'active' ? -1 : 0) - (b.status === 'active' ? -1 : 0))[0]
-        : undefined;
-      const section = enrollment ? { id: enrollment.sectionId, label: sections.get(enrollment.sectionId) ?? '' } : null;
-
-      let results: ChildTerm[] | null = null;
-      if (active.has('results') && year) results = await this.publishedTerms(s.id, year.id);
-
-      let attendance: ChildView['attendance'] = null;
-      if (active.has('attendance') && year) {
-        const t = (await this.attendance.totalsFor([s.id], new Date(year.startDate), todayOf())).get(s.id);
-        const c = t ?? { present: 0, absent: 0, late: 0, excused: 0, days: 0 };
-        attendance = { present: c.present, absent: c.absent, late: c.late, excused: c.excused, days: c.days, rate: attendanceRate(c) };
-      }
-
-      let fees: ChildView['fees'] = null;
-      if (active.has('finance') && year) {
-        const st = await this.finance.statement(s.id, year.id);
-        fees = {
-          due: st.due,
-          paid: st.paid,
-          balance: st.balance,
-          overdue: st.overdue,
-          status: st.status,
-          payments: st.payments
-            .filter((p) => !p.voided)
-            .map((p) => ({ receiptNumber: p.receiptNumber, amount: p.amount, paidOn: p.paidOn, method: p.method })),
-        };
-      }
-
-      out.push({
-        student: { id: s.id, fullName: `${s.lastName} ${s.firstName}`, matricule: s.matricule, gender: s.gender },
-        relationship: link.relationship,
-        year: year ? { id: year.id, name: year.name } : null,
-        section,
-        results,
-        attendance,
-        fees,
-      });
+      const view = await this.studentView(link.studentId, link.relationship, context);
+      if (view) out.push(view);
     }
     return out.sort((a, b) => a.student.fullName.localeCompare(b.student.fullName));
+  }
+
+  /**
+   * The student portal (FR-CM-05): the signed-in student's own class,
+   * timetable, published results, attendance and fees. Only for a login
+   * linked to a student record (secondary and university, FR-ID-02).
+   */
+  async me(actor: AuthContext): Promise<ChildView & { timetable: Awaited<ReturnType<TimetableService['section']>> | null }> {
+    const tenantId = this.requireSchool();
+    const own = await this.db.student.findFirst({ where: { userId: actor.userId }, select: { id: true } });
+    if (!own) throw fail(404, { code: 'NO_STUDENT_RECORD', message: 'Your account is not linked to a student record.' });
+    const context = await this.context(tenantId);
+    const view = (await this.studentView(own.id, null, context))!;
+    let timetable: Awaited<ReturnType<TimetableService['section']>> | null = null;
+    if (context.active.has('timetable') && view.section) {
+      timetable = await this.timetable.section(view.section.id).catch(() => null);
+    }
+    return { ...view, timetable };
+  }
+
+  /** The signed-in student's own published report card for one term. */
+  async myReportCard(actor: AuthContext, termId: string): Promise<ReportCardData> {
+    this.requireSchool();
+    const own = await this.db.student.findFirst({ where: { userId: actor.userId }, select: { id: true } });
+    if (!own) throw fail(404, { code: 'NO_STUDENT_RECORD', message: 'Your account is not linked to a student record.' });
+    return this.publishedCard(own.id, termId);
+  }
+
+  private async context(tenantId: string) {
+    const [active, year, sections] = await Promise.all([
+      this.modules.activeModules(tenantId),
+      this.db.academicYear.findFirst({ where: { isCurrent: true }, select: { id: true, name: true, startDate: true } }),
+      this.sectionLabels(),
+    ]);
+    return { active, year, sections };
+  }
+
+  /** What the school has published about one student: class, results, attendance, fees. */
+  private async studentView(studentId: string, relationship: string | null, ctx: Awaited<ReturnType<PortalService['context']>>): Promise<ChildView | null> {
+    const { active, year, sections } = ctx;
+    const s = await this.db.student.findFirst({ where: { id: studentId }, select: { id: true, firstName: true, lastName: true, matricule: true, gender: true } });
+    if (!s) return null;
+    const enrollment = year
+      ? (
+          await this.db.enrollment.findMany({
+            where: { academicYearId: year.id, studentId: s.id },
+            select: { sectionId: true, status: true },
+          })
+        ).sort((a, b) => (a.status === 'active' ? -1 : 0) - (b.status === 'active' ? -1 : 0))[0]
+      : undefined;
+    const section = enrollment ? { id: enrollment.sectionId, label: sections.get(enrollment.sectionId) ?? '' } : null;
+
+    let results: ChildTerm[] | null = null;
+    if (active.has('results') && year) results = await this.publishedTerms(s.id, year.id);
+
+    let attendance: ChildView['attendance'] = null;
+    if (active.has('attendance') && year) {
+      const t = (await this.attendance.totalsFor([s.id], new Date(year.startDate), todayOf())).get(s.id);
+      const c = t ?? { present: 0, absent: 0, late: 0, excused: 0, days: 0 };
+      attendance = { present: c.present, absent: c.absent, late: c.late, excused: c.excused, days: c.days, rate: attendanceRate(c) };
+    }
+
+    let fees: ChildView['fees'] = null;
+    if (active.has('finance') && year) {
+      const st = await this.finance.statement(s.id, year.id);
+      fees = {
+        due: st.due,
+        paid: st.paid,
+        balance: st.balance,
+        overdue: st.overdue,
+        credit: st.credit,
+        status: st.status,
+        gross: st.gross,
+        reduced: st.reduced,
+        reductions: reductionSummary(st.lines),
+        payments: st.payments
+          .filter((p) => !p.voided)
+          .map((p) => ({ receiptNumber: p.receiptNumber, amount: p.amount, paidOn: p.paidOn, method: p.method })),
+      };
+    }
+
+    return {
+      student: { id: s.id, fullName: `${s.lastName} ${s.firstName}`, matricule: s.matricule, gender: s.gender },
+      relationship,
+      year: year ? { id: year.id, name: year.name } : null,
+      section,
+      results,
+      attendance,
+      fees,
+    };
   }
 
   /** The published report card of one linked child for one term (never a provisional one). */
   async reportCard(actor: AuthContext, studentId: string, termId: string): Promise<ReportCardData> {
     this.requireSchool();
     await this.assertLinked(actor, studentId);
+    return this.publishedCard(studentId, termId);
+  }
+
+  private async publishedCard(studentId: string, termId: string): Promise<ReportCardData> {
     const publications = await this.db.resultPublication.findMany({ where: { termId }, select: { sectionId: true, snapshot: true } });
     const mine = publications.find((p) => this.lineOf((p.snapshot as unknown as SectionResults).results, studentId));
     if (!mine) throw fail(404, { code: 'NOT_PUBLISHED', message: 'The results of this term are not published yet.' });
@@ -338,4 +390,11 @@ export class PortalService {
     if (!tenantId) throw fail(400, { code: 'SCHOOL_REQUIRED', message: 'This action needs a school.' });
     return tenantId;
   }
+}
+
+/** "Excellence scholarship: 50 000", "Sibling discount (10%): 9 000", added up over the fee lines. */
+function reductionSummary(lines: readonly { reductions: readonly { label: string; amount: number }[] }[]): { label: string; amount: number }[] {
+  const out = new Map<string, number>();
+  for (const l of lines) for (const r of l.reductions) out.set(r.label, (out.get(r.label) ?? 0) + r.amount);
+  return [...out.entries()].map(([label, amount]) => ({ label, amount }));
 }

@@ -66,6 +66,37 @@ export interface AbsenceAlerts {
   }[];
 }
 
+/** GET /attendance/lessons: the lessons of a day (FR-AC-07, period level). */
+export interface Lesson {
+  section: { id: string; label: string };
+  period: number;
+  start: string | null;
+  end: string | null;
+  subject: { id: string; name: string };
+  teacher: string | null;
+  room: string | null;
+  taken: { by: string; at: string; counts: AttendanceCounts } | null;
+}
+
+/** GET /attendance/lesson: one lesson's register; `daily` is the student's status on the day's register (null: not taken). */
+export interface LessonRegister extends Omit<Lesson, "taken"> {
+  year: { id: string; name: string };
+  day: string;
+  taken: { by: string; at: string } | null;
+  editable: boolean;
+  reason: string | null;
+  lines: (RegisterLine & { daily: AttendanceStatus | null })[];
+  counts: AttendanceCounts;
+}
+
+export interface StudentLessons {
+  student: { id: string; fullName: string; matricule: string };
+  from: string;
+  to: string;
+  subjects: (AttendanceCounts & { subjectId: string; name: string; lessons: number; absenceRate: number })[];
+  skipped: { day: string; period: number; subject: string }[];
+}
+
 const attendanceBase = baseApi.enhanceEndpoints({ addTagTypes: ["Attendance", "Enrollment"] });
 const unwrap = <T,>(response: ApiSuccess<T>) => response.data;
 
@@ -95,6 +126,29 @@ export const attendanceApi = attendanceBase.injectEndpoints({
       transformResponse: unwrap<StudentAttendance>,
       providesTags: ["Attendance"],
     }),
+    getLessons: build.query<{ day: string; weekday: number; lessons: Lesson[] }, string>({
+      query: (day) => `/attendance/lessons?day=${day}`,
+      transformResponse: unwrap<{ day: string; weekday: number; lessons: Lesson[] }>,
+      providesTags: ["Attendance"],
+    }),
+    getLessonRegister: build.query<LessonRegister, { sectionId: string; period: number; day: string }>({
+      query: ({ sectionId, period, day }) => `/attendance/lesson?sectionId=${sectionId}&period=${period}&day=${day}`,
+      transformResponse: unwrap<LessonRegister>,
+      providesTags: ["Attendance", "Enrollment"],
+    }),
+    saveLessonRegister: build.mutation<
+      LessonRegister,
+      { sectionId: string; period: number; day: string; lines: { studentId: string; status: AttendanceStatus; note?: string | null }[] }
+    >({
+      query: (body) => ({ url: "/attendance/lesson", method: "PUT", body }),
+      transformResponse: unwrap<LessonRegister>,
+      invalidatesTags: ["Attendance"],
+    }),
+    getStudentLessons: build.query<StudentLessons, string>({
+      query: (studentId) => `/attendance/lessons/student?studentId=${studentId}`,
+      transformResponse: unwrap<StudentLessons>,
+      providesTags: ["Attendance"],
+    }),
     getAbsenceAlerts: build.query<AbsenceAlerts, void>({
       query: () => "/attendance/alerts",
       transformResponse: unwrap<AbsenceAlerts>,
@@ -109,4 +163,8 @@ export const {
   useGetAttendanceDayQuery,
   useGetStudentAttendanceQuery,
   useGetAbsenceAlertsQuery,
+  useGetLessonsQuery,
+  useGetLessonRegisterQuery,
+  useSaveLessonRegisterMutation,
+  useGetStudentLessonsQuery,
 } = attendanceApi;

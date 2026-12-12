@@ -306,3 +306,28 @@ export function toSectionList(classes: readonly ClassRow[], sections: readonly S
     c.sections.map((s) => ({ ...s, classId: c.id, className: c.name, level: c.level })),
   );
 }
+
+// ------------------------------------------------- prerequisites (FR-AC-01)
+
+/**
+ * Checks the prerequisites a subject is given: other subjects of the school,
+ * at most 10, never itself, and no loop (Maths II needs Maths I, which may
+ * not need Maths II, directly or through other subjects). `edges` are the
+ * school's other prerequisites (subject -> subjects it requires).
+ */
+export function checkPrerequisites(subjectId: string, requires: readonly string[], known: ReadonlySet<string>, edges: ReadonlyMap<string, readonly string[]>): Problem | null {
+  if (requires.length > 10) return { code: 'PREREQUISITES_INVALID', message: 'A subject can require at most 10 others.' };
+  if (requires.includes(subjectId)) return { code: 'PREREQUISITES_INVALID', message: 'A subject cannot require itself.' };
+  if (requires.some((r) => !known.has(r))) return { code: 'SUBJECT_NOT_FOUND', message: 'A required subject does not exist in your school.' };
+  // A loop exists if subjectId can be reached from one of the subjects it requires.
+  const seen = new Set<string>();
+  const stack = [...requires];
+  while (stack.length) {
+    const s = stack.pop()!;
+    if (s === subjectId) return { code: 'PREREQUISITE_LOOP', message: 'This would make a loop: a subject would end up requiring itself.' };
+    if (seen.has(s)) continue;
+    seen.add(s);
+    stack.push(...(edges.get(s) ?? []));
+  }
+  return null;
+}

@@ -49,6 +49,8 @@ export interface PayrollSetup {
   staff: StaffPay[];
   deductions: DeductionRule[];
   absencesUnpaid: boolean;
+  /** four-eyes rule: the person who computed a payroll cannot approve it */
+  fourEyes?: boolean;
   configured: boolean;
   example: DeductionRule[];
 }
@@ -122,7 +124,7 @@ export const payrollApi = base.injectEndpoints({
       transformResponse: unwrap<StaffPay>,
       invalidatesTags: ["Payroll"],
     }),
-    savePayrollSettings: build.mutation<{ deductions: DeductionRule[]; absencesUnpaid: boolean }, { deductions: DeductionRule[]; absencesUnpaid: boolean }>({
+    savePayrollSettings: build.mutation<{ deductions: DeductionRule[]; absencesUnpaid: boolean }, { deductions: DeductionRule[]; absencesUnpaid: boolean; fourEyes?: boolean }>({
       query: (body) => ({ url: "/payroll/settings", method: "PUT", body }),
       transformResponse: unwrap<{ deductions: DeductionRule[]; absencesUnpaid: boolean }>,
       invalidatesTags: ["Payroll"],

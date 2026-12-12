@@ -18,6 +18,18 @@ export interface AuthContext {
   tenantId: string | null;
   isSuperAdmin: boolean;
   mustChangePassword: boolean;
+  /** set when the platform Super Admin is using this session to support the school (FR-PL-03) */
+  support?: SupportInfo | null;
+}
+
+/** A Super Admin support session, as the guard and the frontend banner see it. */
+export interface SupportInfo {
+  id: string;
+  superAdminId: string;
+  superAdminName: string;
+  reason: string;
+  readOnly: boolean;
+  endsAt: Date;
 }
 
 export type AuthenticatedRequest = Request & { auth?: AuthContext };

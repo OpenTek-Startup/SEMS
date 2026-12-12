@@ -1,3 +1,4 @@
+import type { SectionWeek } from "./timetableApi";
 import { baseApi, type ApiSuccess } from "./baseApi";
 import type { Balance } from "./financeApi";
 import type { GradingSummary, ReportCardData } from "./resultsApi";
@@ -36,7 +37,15 @@ export interface Child {
   /** published results only (null: Results is not used by the school) */
   results: ChildTerm[] | null;
   attendance: { present: number; absent: number; late: number; excused: number; days: number; rate: number | null } | null;
-  fees: (Balance & { payments: { receiptNumber: string; amount: number; paidOn: string; method: string }[] }) | null;
+  fees:
+    | (Balance & {
+        gross?: number;
+        reduced?: number;
+        /** scholarships, bursaries and the sibling discount, with what each takes off this year */
+        reductions?: { label: string; amount: number }[];
+        payments: { receiptNumber: string; amount: number; paidOn: string; method: string }[];
+      })
+    | null;
 }
 
 const portalBase = baseApi.enhanceEndpoints({ addTagTypes: ["Guardians", "Portal"] });
@@ -68,6 +77,17 @@ export const portalApi = portalBase.injectEndpoints({
       transformResponse: unwrap<Child[]>,
       providesTags: ["Portal"],
     }),
+    /** The student portal (FR-CM-05): the signed-in student's own class, timetable, results, attendance and fees. */
+    getMyPortal: build.query<Child & { timetable: SectionWeek | null }, void>({
+      query: () => "/portal/me",
+      transformResponse: unwrap<Child & { timetable: SectionWeek | null }>,
+      providesTags: ["Portal"],
+    }),
+    getMyReportCard: build.query<ReportCardData, string>({
+      query: (termId) => `/portal/me/report-card?termId=${termId}`,
+      transformResponse: unwrap<ReportCardData>,
+      providesTags: ["Portal"],
+    }),
     getChildReportCard: build.query<ReportCardData, { studentId: string; termId: string }>({
       query: ({ studentId, termId }) => `/portal/report-card?studentId=${studentId}&termId=${termId}`,
       transformResponse: unwrap<ReportCardData>,
@@ -76,5 +96,12 @@ export const portalApi = portalBase.injectEndpoints({
   }),
 });
 
-export const { useGetGuardiansQuery, useAddGuardianMutation, useRemoveGuardianMutation, useGetChildrenQuery, useGetChildReportCardQuery } =
-  portalApi;
+export const {
+  useGetGuardiansQuery,
+  useAddGuardianMutation,
+  useRemoveGuardianMutation,
+  useGetChildrenQuery,
+  useGetChildReportCardQuery,
+  useGetMyPortalQuery,
+  useGetMyReportCardQuery,
+} = portalApi;

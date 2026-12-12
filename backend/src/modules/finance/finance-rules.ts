@@ -1,5 +1,7 @@
 /**
  * Pure rules for school fees and payments (SRS FR-FN-01 to FR-FN-03, FR-FN-06).
+ * Awards and the sibling discount are in reductions-rules.ts: balanceOf takes
+ * the fee lines after them.
  * No Nest or Prisma here, so every rule is unit-tested.
  *
  *  - A fee item belongs to a year, for one class or for every class.
@@ -56,6 +58,8 @@ export interface Balance {
   balance: number;
   /** owed on fee items whose due date has passed */
   overdue: number;
+  /** paid beyond what is due (an award granted after payment): to refund or carry over */
+  credit: number;
   status: BalanceStatus;
 }
 
@@ -70,7 +74,7 @@ export function balanceOf(
   const dueByToday = fees.filter((f) => f.dueDate !== null && f.dueDate <= today).reduce((sum, f) => sum + f.amount, 0);
   const balance = Math.max(0, due - paid);
   const status: BalanceStatus = due === 0 ? 'nothing_due' : balance === 0 ? 'paid' : paid === 0 ? 'unpaid' : 'partial';
-  return { due, paid, balance, overdue: Math.max(0, dueByToday - paid), status };
+  return { due, paid, balance, overdue: Math.max(0, dueByToday - paid), credit: Math.max(0, paid - due), status };
 }
 
 /** A fee item: a name, a positive whole amount, a real due date if given. */

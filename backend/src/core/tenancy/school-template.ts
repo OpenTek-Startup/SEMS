@@ -29,7 +29,12 @@ export const TEACHER_PERMISSIONS: readonly string[] = [
   'attendance.report.view',
   'assessment.create',
   'assessment.marks.enter',
+  'homework.assignment.manage',
+  'clubs.view',
 ];
 
 /** The Parent role: their own linked children only, read-only (parent portal). */
 export const PARENT_PERMISSIONS: readonly string[] = ['student.portal.view'];
+
+/** A student's own login (secondary and university, FR-ID-02): the student portal. */
+export const STUDENT_PERMISSIONS: readonly string[] = ['student.self.view'];

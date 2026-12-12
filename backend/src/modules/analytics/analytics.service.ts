@@ -2,7 +2,8 @@ import { BadRequestException, HttpException, Injectable, NotFoundException } fro
 import { currentTenantId } from '../../core/tenancy/tenant-context';
 import { TenantPrismaService } from '../../core/tenancy/tenant-prisma.service';
 import { formatDay, parseDay, toSectionList, today as todayOf, type Problem } from '../academic/academic-rules';
-import { feesForClass, METHOD_LABEL, type PaymentMethod } from '../finance/finance-rules';
+import { METHOD_LABEL, type PaymentMethod } from '../finance/finance-rules';
+import { NetFeesService } from '../finance/net-fees.service';
 import { csvCell } from '../syllabus/syllabus-rules';
 import {
   addAging,
@@ -37,7 +38,10 @@ const methodName = (m: string) => METHOD_LABEL[m as PaymentMethod] ?? m;
  */
 @Injectable()
 export class AnalyticsService {
-  constructor(private readonly tdb: TenantPrismaService) {}
+  constructor(
+    private readonly tdb: TenantPrismaService,
+    private readonly netFees: NetFeesService,
+  ) {}
 
   private get db() {
     return this.tdb.db;
@@ -105,14 +109,14 @@ export class AnalyticsService {
     this.requireSchool();
     const year = await this.findYear(yearId);
     const today = formatDay(todayOf());
-    const [enrollments, fees, payments, sections] = await Promise.all([
-      this.db.enrollment.findMany({ where: { academicYearId: year.id, status: 'active' }, select: { studentId: true, sectionId: true } }),
-      this.db.feeItem.findMany({ where: { academicYearId: year.id }, select: { id: true, name: true, amount: true, dueDate: true, classId: true } }),
+    // What each student owes after scholarships and the sibling discount.
+    const [net, payments, sections] = await Promise.all([
+      this.netFees.forYear(year.id),
       this.db.payment.findMany({ where: { academicYearId: year.id }, select: { studentId: true, amount: true, voidedAt: true } }),
       this.sectionInfo(),
     ]);
     if (sectionId && !sections.has(sectionId)) throw fail(404, { code: 'SECTION_NOT_FOUND', message: 'This class does not exist in your school.' });
-    const items = fees.map((f) => ({ id: f.id, name: f.name, amount: f.amount, classId: f.classId, dueDate: f.dueDate ? formatDay(f.dueDate) : null }));
+    const enrollments = [...net.students.values()];
     const paid = new Map<string, number>();
     for (const p of payments) if (!p.voidedAt) paid.set(p.studentId, (paid.get(p.studentId) ?? 0) + p.amount);
     const students = new Map(
@@ -124,7 +128,7 @@ export class AnalyticsService {
       const s = students.get(e.studentId);
       const section = sections.get(e.sectionId);
       if (!s || !section) continue;
-      const aging = agingOf(feesForClass(items, section.classId), paid.get(s.id) ?? 0, today);
+      const aging = agingOf(e.lines.map((l) => ({ amount: l.net, dueDate: l.dueDate })), paid.get(s.id) ?? 0, today);
       const total = agingTotal(aging);
       if (total === 0) continue;
       lines.push({

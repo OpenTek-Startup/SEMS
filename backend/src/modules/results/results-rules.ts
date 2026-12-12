@@ -729,3 +729,132 @@ export function studentYear(terms: readonly TermOfYear[], studentId: string, pro
     classified: year.stats.classified,
   };
 }
+
+// ------------------------------------------------------ transcripts (FR-AC-05)
+
+export interface TranscriptSubject {
+  subjectId: string;
+  code: string;
+  name: string;
+  /** coefficient, or credits (GPA profiles) */
+  coefficient: number;
+  /** mean of the subject's averages over the published terms; null without one */
+  average: number | null;
+  passed: boolean | null;
+  /** GPA profiles only */
+  letter: string | null;
+  gradePoints: number | null;
+}
+
+export interface TranscriptYear {
+  year: { id: string; name: string };
+  section: string;
+  terms: { name: string; average: number | null; rank: number | null }[];
+  subjects: TranscriptSubject[];
+  average: number | null;
+  rank: number | null;
+  classSize: number;
+  decision: Decision | null;
+  appreciation: string | null;
+  gpa: number | null;
+  credits: { attempted: number; earned: number } | null;
+}
+
+export interface TranscriptTotals {
+  /** mean of the year averages */
+  average: number | null;
+  /** GPA profiles: every course of every year, weighted by credits */
+  cgpa: number | null;
+  credits: { attempted: number; earned: number } | null;
+}
+
+/**
+ * One year of a transcript, from the PUBLISHED terms only (an official
+ * document never shows provisional marks): term averages and ranks, each
+ * subject's year average (mean of its term averages), the year average, rank
+ * and decision. A student who left before the last term keeps their terms,
+ * without a year rank.
+ */
+export function transcriptYear(
+  year: { id: string; name: string },
+  section: string,
+  terms: readonly TermOfYear[],
+  studentId: string,
+  profile: GradingProfile = SECONDARY,
+): TranscriptYear | null {
+  const published = terms.filter((t) => t.published);
+  const mine = published.map((t) => t.results.students.find((s) => s.student.studentId === studentId) ?? null);
+  if (mine.every((m) => m === null)) return null;
+  const annual = computeAnnual(published, profile);
+  const line = annual.students.find((l) => l.student.studentId === studentId) ?? null;
+
+  const bySubject = new Map<string, { code: string; name: string; coefficient: number; averages: (number | null)[] }>();
+  for (const r of mine) {
+    for (const s of r?.subjects ?? []) {
+      const entry = bySubject.get(s.subjectId) ?? { code: s.code, name: s.name, coefficient: s.coefficient, averages: [] };
+      entry.coefficient = s.coefficient;
+      entry.averages.push(s.average);
+      bySubject.set(s.subjectId, entry);
+    }
+  }
+  const subjects: TranscriptSubject[] = [...bySubject.entries()]
+    .map(([subjectId, e]) => {
+      const average = annualAverage(e.averages);
+      const band = profile.gpa ? bandFor(profile, average) : null;
+      return {
+        subjectId,
+        code: e.code,
+        name: e.name,
+        coefficient: e.coefficient,
+        average,
+        passed: average === null ? null : average >= profile.passMark,
+        letter: band?.letter ?? null,
+        gradePoints: band?.points ?? null,
+      };
+    })
+    .sort((a, b) => a.name.localeCompare(b.name));
+  const average = line ? line.average : annualAverage(mine.map((m) => m?.average ?? null));
+  const g = profile.gpa ? gpaOf(profile, subjects.map((s) => ({ average: s.average, weight: s.coefficient }))) : null;
+  return {
+    year,
+    section,
+    terms: published.map((t, i) => ({ name: t.name, average: mine[i]?.average ?? null, rank: mine[i]?.rank ?? null })),
+    subjects,
+    average,
+    rank: line?.rank ?? null,
+    classSize: annual.stats.size,
+    decision: average === null ? null : average >= profile.passMark ? 'promoted' : 'repeat',
+    appreciation: appreciation(average, profile),
+    gpa: g?.gpa ?? null,
+    credits: g ? { attempted: g.attempted, earned: g.earned } : null,
+  };
+}
+
+/** The whole transcript: the mean of the year averages; GPA profiles add the cumulative GPA and credits. */
+export function transcriptTotals(years: readonly TranscriptYear[], profile: GradingProfile = SECONDARY): TranscriptTotals {
+  const g = profile.gpa ? gpaOf(profile, years.flatMap((y) => y.subjects.map((s) => ({ average: s.average, weight: s.coefficient })))) : null;
+  return {
+    average: annualAverage(years.map((y) => y.average)),
+    cgpa: g?.gpa ?? null,
+    credits: g ? { attempted: g.attempted, earned: g.earned } : null,
+  };
+}
+
+/** "TR-2026-00004": the calendar year of issue, then a number that only goes up. */
+export function transcriptNumber(year: number, sequence: number): string {
+  return `TR-${year}-${String(sequence).padStart(5, '0')}`;
+}
+
+/**
+ * The subjects a student has passed in earlier years (FR-AC-01), from
+ * transcript years: a subject counts once its year average reached the pass
+ * mark in a year before `beforeYearStart`.
+ */
+export function passedSubjects(years: readonly (TranscriptYear & { startDate: string })[], beforeYearStart: string): Set<string> {
+  const out = new Set<string>();
+  for (const y of years) {
+    if (y.startDate >= beforeYearStart) continue;
+    for (const s of y.subjects) if (s.passed) out.add(s.subjectId);
+  }
+  return out;
+}

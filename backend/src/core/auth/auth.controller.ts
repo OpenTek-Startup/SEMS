@@ -2,12 +2,12 @@ import { Body, Controller, Get, HttpCode, HttpStatus, Param, ParseUUIDPipe, Post
 import { ConfigService } from '@nestjs/config';
 import type { CookieOptions, Request, Response } from 'express';
 import { readCookie, REFRESH_COOKIE, REFRESH_COOKIE_PATH } from './auth-rules';
-import { AuthService, type SignInResult } from './auth.service';
+import { AuthService, supportView, type SignInResult } from './auth.service';
 import type { AuthContext, ClientInfo } from './auth.types';
-import { AllowPendingPasswordChange, CurrentAuth, Public, RequirePermission } from './decorators';
+import { AllowInReadOnlySupport, AllowPendingPasswordChange, CurrentAuth, NotInSupport, Public, RequirePermission } from './decorators';
 import { ChangePasswordDto } from './dto/change-password.dto';
 import { LoginDto } from './dto/login.dto';
-import { MfaCodeDto, MfaDisableDto, MfaLoginDto, MfaPolicyDto } from './dto/mfa.dto';
+import { MfaCodeDto, MfaDisableDto, MfaLoginDto, MfaPolicyDto, SupportTicketDto } from './dto/mfa.dto';
 import { MfaService } from './mfa.service';
 
 function clientInfo(req: Request): ClientInfo {
@@ -26,6 +26,8 @@ function clientInfo(req: Request): ClientInfo {
  *   POST /auth/logout           (cookie)            -> { signedOut: true }, cookie cleared
  *   GET  /auth/me               Bearer              -> user
  *   POST /auth/change-password  Bearer { currentPassword, newPassword } -> user
+ *   POST /auth/support/redeem   { ticket } -> a Super Admin support session in this school (FR-PL-03)
+ *   POST /auth/support/end      Bearer, support session only -> { ended: true }, cookie cleared
  * All of them need the school (X-Tenant in development, subdomain in production),
  * except a platform Super Admin, who signs in with no school.
  */
@@ -86,13 +88,32 @@ export class AuthController {
 
   @Get('me')
   @AllowPendingPasswordChange()
-  me(@CurrentAuth() auth: AuthContext) {
-    return this.auth.userView(auth.userId);
+  async me(@CurrentAuth() auth: AuthContext) {
+    return { ...(await this.auth.userView(auth.userId)), support: supportView(auth.support) };
+  }
+
+  /** Opens a Super Admin support session in this school from its one-time ticket (FR-PL-03). */
+  @Public()
+  @Post('support/redeem')
+  @HttpCode(HttpStatus.OK)
+  async redeemSupport(@Body() dto: SupportTicketDto, @Req() req: Request, @Res({ passthrough: true }) res: Response) {
+    return this.respond(res, await this.auth.redeemSupportTicket(dto.ticket, clientInfo(req)));
+  }
+
+  /** The Super Admin leaves the school. */
+  @Post('support/end')
+  @HttpCode(HttpStatus.OK)
+  @AllowInReadOnlySupport()
+  async endSupport(@CurrentAuth() auth: AuthContext, @Req() req: Request, @Res({ passthrough: true }) res: Response) {
+    const result = await this.auth.endSupport(auth, clientInfo(req));
+    res.clearCookie(REFRESH_COOKIE, this.cookieOptions());
+    return result;
   }
 
   @Post('change-password')
   @HttpCode(HttpStatus.OK)
   @AllowPendingPasswordChange()
+  @NotInSupport()
   changePassword(
     @CurrentAuth() auth: AuthContext,
     @Body() dto: ChangePasswordDto,
@@ -131,6 +152,7 @@ export class AuthController {
  *   POST /auth/mfa/reset/:userId   clear someone's second factor (lost phone)       (core.user.manage)
  */
 @Controller('auth/mfa')
+@NotInSupport()
 export class MfaController {
   constructor(private readonly mfa: MfaService) {}
 

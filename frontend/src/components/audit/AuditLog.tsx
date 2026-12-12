@@ -181,6 +181,7 @@ export default function AuditLog() {
                       ) : (
                         <span className="text-muted">Unknown</span>
                       )}
+                      {item.impersonatedBy && <span className="mt-0.5 block text-xs font-semibold text-err">through {item.impersonatedBy.name}</span>}
                     </td>
                     <td className="px-4 py-3">
                       {describeAudit(item)}

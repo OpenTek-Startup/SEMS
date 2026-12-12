@@ -1,4 +1,4 @@
-import { absenceAlerts, attendanceRate, checkRegisterDay, countStatuses, isWeekend, registerLines, studentTotals } from './attendance-rules';
+import { absenceAlerts, attendanceRate, checkRegisterDay, countStatuses, isWeekend, lessonsBySubject, registerLines, skippedLessons, studentTotals, weekday } from './attendance-rules';
 
 describe('attendance rules', () => {
   it("today's register is open to its teacher; a past day needs edit_late; a future day never", () => {
@@ -70,5 +70,42 @@ describe('absence alerts', () => {
       ['three', 3, 7.5, 'warning'],
       ['rate', 2, 20, 'severe'],
     ]);
+  });
+});
+
+describe('lesson registers (period level)', () => {
+  it('knows the timetable day of a date', () => {
+    expect(['2026-12-07', '2026-12-11', '2026-12-12', '2026-12-13'].map(weekday)).toEqual([1, 5, 6, 7]);
+  });
+
+  it('adds lessons up by subject, most absences first', () => {
+    const r = (subjectId: string, day: string, period: number, status: 'present' | 'absent' | 'late' | 'excused') => ({ subjectId, day, period, status });
+    const bySubject = lessonsBySubject([
+      r('math', '2026-12-07', 1, 'present'),
+      r('math', '2026-12-08', 1, 'absent'),
+      r('eng', '2026-12-07', 2, 'late'),
+      r('math', '2026-12-09', 1, 'absent'),
+      r('eng', '2026-12-08', 2, 'excused'),
+    ]);
+    expect(bySubject).toEqual([
+      { subjectId: 'math', lessons: 3, present: 1, absent: 2, late: 0, excused: 0, absenceRate: 66.7 },
+      { subjectId: 'eng', lessons: 2, present: 0, absent: 0, late: 1, excused: 1, absenceRate: 0 },
+    ]);
+  });
+
+  it('flags lessons skipped on days the student was at school', () => {
+    const daily = new Map([
+      ['2026-12-07', 'present' as const],
+      ['2026-12-08', 'absent' as const],
+      ['2026-12-09', 'late' as const],
+    ]);
+    const skipped = skippedLessons(daily, [
+      { subjectId: 'math', day: '2026-12-09', period: 3, status: 'absent' },
+      { subjectId: 'math', day: '2026-12-08', period: 1, status: 'absent' },
+      { subjectId: 'eng', day: '2026-12-07', period: 2, status: 'absent' },
+      { subjectId: 'eng', day: '2026-12-07', period: 4, status: 'excused' },
+      { subjectId: 'eng', day: '2026-12-10', period: 1, status: 'absent' },
+    ]);
+    expect(skipped.map((s) => `${s.day}#${s.period}`)).toEqual(['2026-12-07#2', '2026-12-09#3']);
   });
 });

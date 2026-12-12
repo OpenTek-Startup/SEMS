@@ -124,10 +124,15 @@ model Tenant {
   /// The school's changes to its tier's grading profile (scale, pass mark,
   /// weighting, ranks, grade bands); null or {} = the tier's default. See results/grading.ts.
   grading   Json?
+  /// Subscription plan (FR-PL-02): trial, starter, standard, premium or custom.
+  plan         String       @default("standard")
+  /// Most students with an active enrollment in one academic year; null = no limit.
+  studentQuota Int?         @default(1000) @map("student_quota")
   createdAt DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt DateTime        @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   users           User[]
+  supportSessions SupportSession[]
   roles           Role[]
   userRoles       UserRole[]
   rolePermissions RolePermission[]
@@ -149,6 +154,15 @@ model Tenant {
   resultPublications ResultPublication[]
   attendanceRegisters AttendanceRegister[]
   attendanceRecords   AttendanceRecord[]
+  lessonRegisters     LessonRegister[]
+  lessonAttendances   LessonAttendance[]
+  transcriptIssues    TranscriptIssue[]
+  subjectPrerequisites SubjectPrerequisite[]
+  studentHealth       StudentHealth[]
+  emergencyContacts   EmergencyContact[]
+  clubs               Club[]
+  clubMemberships     ClubMembership[]
+  departments         Department[]
   feeItems            FeeItem[]
   payments            Payment[]
   timetablePeriods    TimetablePeriod[]
@@ -178,6 +192,11 @@ model Tenant {
   notifications           Notification[]
   notificationBroadcasts  NotificationBroadcast[]
   notificationDeliveries  NotificationDelivery[]
+  assignments             Assignment[]
+  assignmentSubmissions   AssignmentSubmission[]
+  feeReductions           FeeReduction[]
+  siblingDiscounts        SiblingDiscount[]
+  invoices                Invoice[]
   guardianLinks       GuardianLink[]
 
   @@map("tenants")
@@ -217,6 +236,8 @@ model User {
   staff     StaffMember?
 
   guardianOf   GuardianLink[]
+  /// Set when this account is a student's own login (FR-ID-02).
+  studentRecord Student?
 
   // Email is unique per school. (Super Admin emails are checked in code,
   // because PostgreSQL treats NULL tenant_id values as distinct.)
@@ -246,15 +267,48 @@ model Session {
   revokedReason     String?   @map("revoked_reason")
   userAgent         String?   @map("user_agent")
   ipAddress         String?   @map("ip_address")
+  /// Set when the platform Super Admin opened this session to support the school (FR-PL-03).
+  supportSessionId  String?   @unique @map("support_session_id") @db.Uuid
   createdAt         DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt         DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  user   User    @relation(fields: [userId], references: [id], onDelete: Cascade)
-  tenant Tenant? @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  user           User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tenant         Tenant?         @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  supportSession SupportSession? @relation(fields: [supportSessionId], references: [id], onDelete: Restrict)
 
   @@index([userId])
   @@index([tenantId])
   @@map("sessions")
+}
+
+/// The platform Super Admin's audited way into a school (FR-PL-03): seeing
+/// YESE as one of its users, for a stated reason, for at most an hour,
+/// read-only unless changes were asked for. Started with a one-time ticket
+/// (stored hashed, valid 2 minutes); every action in it is audited with the
+/// Super Admin as the impersonator, and the school sees it in its audit log.
+model SupportSession {
+  id              String    @id @default(uuid()) @db.Uuid
+  tenantId        String    @map("tenant_id") @db.Uuid
+  superAdminId    String    @map("super_admin_id") @db.Uuid
+  superAdminName  String    @map("super_admin_name")
+  targetUserId    String    @map("target_user_id") @db.Uuid
+  targetName      String    @map("target_name")
+  reason          String
+  readOnly        Boolean   @default(true) @map("read_only")
+  ticketHash      String    @unique @map("ticket_hash")
+  ticketExpiresAt DateTime  @map("ticket_expires_at") @db.Timestamptz(3)
+  startedAt       DateTime? @map("started_at") @db.Timestamptz(3)
+  endsAt          DateTime  @map("ends_at") @db.Timestamptz(3)
+  endedAt         DateTime? @map("ended_at") @db.Timestamptz(3)
+  /// ended | expired | ended_by_platform
+  endedReason     String?   @map("ended_reason")
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  tenant  Tenant   @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  session Session?
+
+  @@index([tenantId, createdAt])
+  @@map("support_sessions")
 }
 
 // ----------------------------------------------------------------- RBAC
@@ -381,6 +435,9 @@ model AcademicYear {
   enrollments        Enrollment[]
   feeItems     FeeItem[]
   payments     Payment[]
+  feeReductions    FeeReduction[]
+  siblingDiscount  SiblingDiscount?
+  invoices         Invoice[]
 
   @@unique([tenantId, name])
   @@index([tenantId])
@@ -463,6 +520,8 @@ model Subject {
   classes            ClassSubject[]
   teacherAssignments TeacherAssignment[]
   assessments        Assessment[]
+  prerequisites      SubjectPrerequisite[] @relation("prerequisiteOf")
+  requiredFor        SubjectPrerequisite[] @relation("prerequisite")
 
   @@unique([tenantId, code])
   @@unique([tenantId, name])
@@ -508,6 +567,11 @@ model StaffMember {
   /// inactive: has left the school; the record is kept for history.
   status      StaffStatus   @default(active)
   hireDate    DateTime?     @map("hire_date") @db.Date
+  departmentId  String?     @map("department_id") @db.Uuid
+  /// permanent | fixed_term | part_time | temporary | volunteer (FR-HR-01)
+  contractType  String?     @map("contract_type")
+  contractStart DateTime?   @map("contract_start") @db.Date
+  contractEnd   DateTime?   @map("contract_end") @db.Date
   /// The person's user account in the same school, if they sign in.
   userId      String?       @unique @map("user_id") @db.Uuid
   createdAt   DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
@@ -516,10 +580,30 @@ model StaffMember {
   tenant      Tenant              @relation(fields: [tenantId], references: [id], onDelete: Restrict)
   user        User?               @relation(fields: [userId], references: [id], onDelete: SetNull)
   assignments TeacherAssignment[]
+  department  Department?         @relation("members", fields: [departmentId], references: [id], onDelete: SetNull)
+  headOf      Department[]        @relation("head")
+  patronOf    Club[]
 
   @@unique([tenantId, staffNumber])
   @@index([tenantId])
   @@map("staff_members")
+}
+
+/// A school department (FR-HR-01), e.g. "Sciences", with an optional head.
+model Department {
+  id          String   @id @default(uuid()) @db.Uuid
+  tenantId    String   @map("tenant_id") @db.Uuid
+  name        String
+  headStaffId String?  @map("head_staff_id") @db.Uuid
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant  Tenant        @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  head    StaffMember?  @relation("head", fields: [headStaffId], references: [id], onDelete: SetNull)
+  members StaffMember[] @relation("members")
+
+  @@unique([tenantId, name])
+  @@map("departments")
 }
 
 // ------------------------------------------------------- teaching
@@ -570,8 +654,13 @@ model Student {
   guardianName         String?       @map("guardian_name")
   guardianPhone        String?       @map("guardian_phone")
   guardianRelationship String?       @map("guardian_relationship")
+  nationality          String?
+  homeAddress          String?       @map("home_address")
+  previousSchool       String?       @map("previous_school")
   status               StudentStatus @default(active)
   admittedOn           DateTime?     @map("admitted_on") @db.Date
+  /// The student's own login (secondary and university schools, FR-ID-02).
+  userId               String?       @unique @map("user_id") @db.Uuid
   createdAt            DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt            DateTime      @updatedAt @map("updated_at") @db.Timestamptz(3)
 
@@ -580,11 +669,108 @@ model Student {
   marks       Mark[]
   attendance  AttendanceRecord[]
   payments     Payment[]
+  feeReductions FeeReduction[]
+  invoices     Invoice[]
+  lessonAttendances LessonAttendance[]
+  transcriptIssues  TranscriptIssue[]
+  health            StudentHealth?
+  emergencyContacts EmergencyContact[]
+  clubMemberships   ClubMembership[]
   guardians    GuardianLink[]
+  user         User?        @relation(fields: [userId], references: [id], onDelete: SetNull)
 
   @@unique([tenantId, matricule])
   @@index([tenantId])
   @@map("students")
+}
+
+/// A student's health record (FR-ST-01), apart from the rest of the file:
+/// read only with student.health.view, every reading audited without content.
+model StudentHealth {
+  id            String   @id @default(uuid()) @db.Uuid
+  tenantId      String   @map("tenant_id") @db.Uuid
+  studentId     String   @unique @map("student_id") @db.Uuid
+  bloodGroup    String?  @map("blood_group")
+  allergies     String?
+  conditions    String?
+  medications   String?
+  doctorName    String?  @map("doctor_name")
+  doctorPhone   String?  @map("doctor_phone")
+  notes         String?
+  updatedByName String   @map("updated_by_name")
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt     DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant  Tenant  @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  student Student @relation(fields: [studentId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId])
+  @@map("student_health")
+}
+
+/// Up to three people to call in an emergency, in calling order.
+model EmergencyContact {
+  id           String   @id @default(uuid()) @db.Uuid
+  tenantId     String   @map("tenant_id") @db.Uuid
+  studentId    String   @map("student_id") @db.Uuid
+  name         String
+  relationship String?
+  phone        String
+  priority     Int
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  tenant  Tenant  @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  student Student @relation(fields: [studentId], references: [id], onDelete: Cascade)
+
+  @@unique([studentId, priority])
+  @@index([tenantId])
+  @@map("emergency_contacts")
+}
+
+/// A club, team or society (FR-ST-04), with a staff patron.
+model Club {
+  id          String   @id @default(uuid()) @db.Uuid
+  tenantId    String   @map("tenant_id") @db.Uuid
+  name        String
+  /// club | team | society | other
+  kind        String
+  description String?
+  meets       String?
+  capacity    Int?
+  patronId    String?  @map("patron_id") @db.Uuid
+  active      Boolean  @default(true)
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant  Tenant           @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  patron  StaffMember?     @relation(fields: [patronId], references: [id], onDelete: SetNull)
+  members ClubMembership[]
+
+  @@unique([tenantId, name])
+  @@map("clubs")
+}
+
+/// A student in a club. Leaving keeps the row (leftOn, reason): the history stays.
+model ClubMembership {
+  id         String    @id @default(uuid()) @db.Uuid
+  tenantId   String    @map("tenant_id") @db.Uuid
+  clubId     String    @map("club_id") @db.Uuid
+  studentId  String    @map("student_id") @db.Uuid
+  role       String    @default("member")
+  joinedOn   DateTime  @map("joined_on") @db.Date
+  leftOn     DateTime? @map("left_on") @db.Date
+  leftReason String?   @map("left_reason")
+  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt  DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant  Tenant  @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  club    Club    @relation(fields: [clubId], references: [id], onDelete: Restrict)
+  student Student @relation(fields: [studentId], references: [id], onDelete: Restrict)
+
+  @@index([tenantId])
+  @@index([clubId])
+  @@index([studentId])
+  @@map("club_memberships")
 }
 
 /// "Abena Ada is in Form 1 A for 2026-2027, since 7 Sep 2026".
@@ -710,6 +896,8 @@ model AuditLog {
   entityId    String?  @map("entity_id") @db.Uuid
   detail      Json?
   ipAddress   String?  @map("ip_address")
+  /// The platform Super Admin acting through a support session, if any (FR-PL-03).
+  impersonatorId String? @map("impersonator_id") @db.Uuid
   createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
 
   tenant Tenant? @relation(fields: [tenantId], references: [id], onDelete: Restrict)
@@ -773,6 +961,94 @@ model AttendanceRecord {
   @@map("attendance_records")
 }
 
+/// The register of one lesson (SRS FR-AC-07, period level): a timetable
+/// period of a section on a day, for its subject. Daily registers stay the
+/// school-day record; lesson registers show who missed which lesson.
+model LessonRegister {
+  id             String   @id @default(uuid()) @db.Uuid
+  tenantId       String   @map("tenant_id") @db.Uuid
+  academicYearId String   @map("academic_year_id") @db.Uuid
+  sectionId      String   @map("section_id") @db.Uuid
+  subjectId      String   @map("subject_id") @db.Uuid
+  day            DateTime @db.Date
+  period         Int
+  takenByUserId  String   @map("taken_by_user_id") @db.Uuid
+  takenByName    String   @map("taken_by_name")
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant  Tenant             @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  records LessonAttendance[]
+
+  @@unique([sectionId, day, period])
+  @@index([tenantId, day])
+  @@map("lesson_registers")
+}
+
+model LessonAttendance {
+  id         String           @id @default(uuid()) @db.Uuid
+  tenantId   String           @map("tenant_id") @db.Uuid
+  registerId String           @map("register_id") @db.Uuid
+  studentId  String           @map("student_id") @db.Uuid
+  status     AttendanceStatus
+  note       String?
+  createdAt  DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt  DateTime         @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant   Tenant         @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  register LessonRegister @relation(fields: [registerId], references: [id], onDelete: Cascade)
+  student  Student        @relation(fields: [studentId], references: [id], onDelete: Restrict)
+
+  @@unique([registerId, studentId])
+  @@index([tenantId])
+  @@index([studentId])
+  @@map("lesson_attendances")
+}
+
+/// An official transcript issued to a student (SRS FR-AC-05): every year's
+/// published results frozen in `snapshot`, numbered per school
+/// ("TR-2026-00004"), with a verification code anyone can check on the
+/// public page. Never deleted: voided with a reason.
+model TranscriptIssue {
+  id           String    @id @default(uuid()) @db.Uuid
+  tenantId     String    @map("tenant_id") @db.Uuid
+  studentId    String    @map("student_id") @db.Uuid
+  number       String
+  issuedOn     DateTime  @map("issued_on") @db.Date
+  snapshot     Json
+  issuedById   String    @map("issued_by_id") @db.Uuid
+  issuedByName String    @map("issued_by_name")
+  voidedAt     DateTime? @map("voided_at") @db.Timestamptz(3)
+  voidedByName String?   @map("voided_by_name")
+  voidReason   String?   @map("void_reason")
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  tenant  Tenant  @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  student Student @relation(fields: [studentId], references: [id], onDelete: Restrict)
+
+  @@unique([tenantId, number])
+  @@index([studentId])
+  @@map("transcript_issues")
+}
+
+/// A subject that must be passed (in an earlier year) before taking another
+/// (SRS FR-AC-01), e.g. Mathematics II requires Mathematics I.
+model SubjectPrerequisite {
+  id             String   @id @default(uuid()) @db.Uuid
+  tenantId       String   @map("tenant_id") @db.Uuid
+  subjectId      String   @map("subject_id") @db.Uuid
+  requiresId     String   @map("requires_id") @db.Uuid
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  tenant   Tenant  @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  subject  Subject @relation("prerequisiteOf", fields: [subjectId], references: [id], onDelete: Cascade)
+  requires Subject @relation("prerequisite", fields: [requiresId], references: [id], onDelete: Cascade)
+
+  @@unique([subjectId, requiresId])
+  @@index([tenantId])
+  @@map("subject_prerequisites")
+}
+
 // -------------------------------------------------------------- finance
 
 enum PaymentMethod {
@@ -802,6 +1078,7 @@ model FeeItem {
   tenant       Tenant       @relation(fields: [tenantId], references: [id], onDelete: Restrict)
   academicYear AcademicYear @relation(fields: [academicYearId], references: [id], onDelete: Restrict)
   schoolClass  SchoolClass? @relation(fields: [classId], references: [id], onDelete: Restrict)
+  reductions   FeeReduction[]
 
   @@unique([academicYearId, classId, name])
   @@index([tenantId])
@@ -836,6 +1113,99 @@ model Payment {
   @@index([tenantId, paidOn])
   @@index([studentId])
   @@map("payments")
+}
+
+/// A scholarship, bursary or other award granted to one student for the year
+/// (SRS FR-FN-01): a percentage (value 1-100) or a fixed number of francs, on
+/// one fee item or on all of the student's fees (feeItemId null). Never
+/// deleted: revoked with a reason, and both are audited.
+model FeeReduction {
+  id             String    @id @default(uuid()) @db.Uuid
+  tenantId       String    @map("tenant_id") @db.Uuid
+  academicYearId String    @map("academic_year_id") @db.Uuid
+  studentId      String    @map("student_id") @db.Uuid
+  /// scholarship | bursary | staff_child | other
+  kind           String
+  label          String
+  /// percent | fixed
+  mode           String
+  value          Int
+  feeItemId      String?   @map("fee_item_id") @db.Uuid
+  reason         String?
+  grantedById    String    @map("granted_by_id") @db.Uuid
+  grantedByName  String    @map("granted_by_name")
+  revokedAt      DateTime? @map("revoked_at") @db.Timestamptz(3)
+  revokedByName  String?   @map("revoked_by_name")
+  revokeReason   String?   @map("revoke_reason")
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant       Tenant       @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  academicYear AcademicYear @relation(fields: [academicYearId], references: [id], onDelete: Restrict)
+  student      Student      @relation(fields: [studentId], references: [id], onDelete: Restrict)
+  feeItem      FeeItem?     @relation(fields: [feeItemId], references: [id], onDelete: Restrict)
+
+  @@index([tenantId])
+  @@index([academicYearId, studentId])
+  @@map("fee_reductions")
+}
+
+/// The school's sibling discount for a year: the second child of a family
+/// gets secondPercent off, every further child thirdPercent, on the listed
+/// fee items (all of them when the list is empty).
+model SiblingDiscount {
+  id             String   @id @default(uuid()) @db.Uuid
+  tenantId       String   @map("tenant_id") @db.Uuid
+  academicYearId String   @unique @map("academic_year_id") @db.Uuid
+  secondPercent  Int      @map("second_percent")
+  thirdPercent   Int      @map("third_percent")
+  feeItemIds     String[] @default([]) @map("fee_item_ids") @db.Uuid
+  updatedByName  String   @map("updated_by_name")
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant       Tenant       @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  academicYear AcademicYear @relation(fields: [academicYearId], references: [id], onDelete: Restrict)
+
+  @@index([tenantId])
+  @@map("sibling_discounts")
+}
+
+/// An invoice issued to a student's family (SRS FR-FN-01): what was owed on
+/// the day, line by line, frozen in `lines` so the printed copy can always be
+/// shown again. Numbered per school ("INV-2026-00007"); never deleted, voided
+/// with a reason.
+model Invoice {
+  id             String    @id @default(uuid()) @db.Uuid
+  tenantId       String    @map("tenant_id") @db.Uuid
+  academicYearId String    @map("academic_year_id") @db.Uuid
+  studentId      String    @map("student_id") @db.Uuid
+  number         String
+  issuedOn       DateTime  @map("issued_on") @db.Date
+  sectionLabel   String    @map("section_label")
+  /// [{ name, dueDate, amount, reductions: [{ label, amount }], net }]
+  lines          Json
+  gross          Int
+  reduced        Int
+  net            Int
+  paid           Int
+  balance        Int
+  overdue        Int
+  issuedById     String    @map("issued_by_id") @db.Uuid
+  issuedByName   String    @map("issued_by_name")
+  voidedAt       DateTime? @map("voided_at") @db.Timestamptz(3)
+  voidedByName   String?   @map("voided_by_name")
+  voidReason     String?   @map("void_reason")
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant       Tenant       @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  academicYear AcademicYear @relation(fields: [academicYearId], references: [id], onDelete: Restrict)
+  student      Student      @relation(fields: [studentId], references: [id], onDelete: Restrict)
+
+  @@unique([tenantId, number])
+  @@index([studentId])
+  @@map("invoices")
 }
 
 // ------------------------------------------------------------ guardians
@@ -1273,6 +1643,8 @@ model PayrollSetting {
   deductions     Json
   /// true: a working day marked "absent" in staff attendance is not paid
   absencesUnpaid Boolean  @default(false) @map("absences_unpaid")
+  /// Four-eyes rule: a payroll is approved by someone other than the person who last computed it.
+  fourEyes       Boolean  @default(false) @map("four_eyes")
   createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt      DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
 
@@ -1332,6 +1704,9 @@ model PayrollRun {
   totalDeductions  Int       @map("total_deductions")
   net              Int
   createdByName    String    @map("created_by_name")
+  /// who last computed it (null for payrolls computed before the four-eyes rule existed)
+  computedById     String?   @map("computed_by_id") @db.Uuid
+  computedByName   String?   @map("computed_by_name")
   computedAt       DateTime  @map("computed_at") @db.Timestamptz(3)
   approvedByName   String?   @map("approved_by_name")
   approvedAt       DateTime? @map("approved_at") @db.Timestamptz(3)
@@ -1519,4 +1894,66 @@ model NotificationDelivery {
   @@index([broadcastId])
   @@index([tenantId, dedupeKey])
   @@map("notification_deliveries")
+}
+
+// --------------------------------------------------------- homework
+// Homework and assignments (module "homework", SRS FR-AC-04).
+
+/// A piece of work set by a teacher for one subject in one section.
+model Assignment {
+  id             String    @id @default(uuid()) @db.Uuid
+  tenantId       String    @map("tenant_id") @db.Uuid
+  academicYearId String    @map("academic_year_id") @db.Uuid
+  sectionId      String    @map("section_id") @db.Uuid
+  subjectId      String    @map("subject_id") @db.Uuid
+  title          String
+  instructions   String
+  /// "New Maths Form 1, p. 42, ex. 1-6"
+  bookReference  String?   @map("book_reference")
+  /// web links to files (shared drive)
+  links          String[]  @default([])
+  dueAt          DateTime  @map("due_at") @db.Timestamptz(3)
+  /// null: not scored, comments only
+  maxScore       Int?      @map("max_score")
+  allowLate      Boolean   @default(false) @map("allow_late")
+  /// draft, published, closed
+  status         String    @default("draft")
+  createdById    String    @map("created_by_id") @db.Uuid
+  createdByName  String    @map("created_by_name")
+  publishedAt    DateTime? @map("published_at") @db.Timestamptz(3)
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+
+  @@index([tenantId])
+  @@index([sectionId, subjectId])
+  @@map("assignments")
+}
+
+/// A student's answer to a piece of work, and its grade.
+model AssignmentSubmission {
+  id           String    @id @default(uuid()) @db.Uuid
+  tenantId     String    @map("tenant_id") @db.Uuid
+  assignmentId String    @map("assignment_id") @db.Uuid
+  studentId    String    @map("student_id") @db.Uuid
+  text         String?
+  link         String?
+  /// handed in on paper (graded by the teacher without an answer online)
+  onPaper      Boolean   @default(false) @map("on_paper")
+  submittedAt  DateTime? @map("submitted_at") @db.Timestamptz(3)
+  late         Boolean   @default(false)
+  score        Float?
+  feedback     String?
+  gradedAt     DateTime? @map("graded_at") @db.Timestamptz(3)
+  gradedByName String?   @map("graded_by_name")
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt    DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+
+  @@unique([assignmentId, studentId])
+  @@index([tenantId])
+  @@index([studentId])
+  @@map("assignment_submissions")
 }

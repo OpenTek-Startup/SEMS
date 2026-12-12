@@ -30,6 +30,8 @@ import { BudgetModule } from './modules/budget/budget.module';
 import { PayrollModule } from './modules/payroll/payroll.module';
 import { MessagingModule } from './modules/messaging/messaging.module';
 import { NotificationsModule } from './modules/notifications/notifications.module';
+import { HomeworkModule } from './modules/homework/homework.module';
+import { ClubsModule } from './modules/clubs/clubs.module';
 import { SecurityModule } from './core/security/data-keys.service';
 import { InventoryModule } from './modules/inventory/inventory.module';
 import { AnalyticsModule } from './modules/analytics/analytics.module';
@@ -77,6 +79,8 @@ import { PortalModule } from './modules/portal/portal.module';
     PayrollModule,
     MessagingModule,
     NotificationsModule,
+    HomeworkModule,
+    ClubsModule,
     InventoryModule,
     AnalyticsModule,
     PortalModule,

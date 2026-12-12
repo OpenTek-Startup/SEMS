@@ -17,3 +17,6 @@ desktop.ini
 branch_structure.json
 temp_auto_push.bat
 temp_interactive_push.bat
+
+# Git bundles used to hand over work: never commit them
+*.bundle

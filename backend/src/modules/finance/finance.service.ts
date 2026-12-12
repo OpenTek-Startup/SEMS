@@ -14,7 +14,6 @@ import {
   checkFeeItem,
   checkPayment,
   collections,
-  feesForClass,
   nextSequence,
   receiptNumber,
   type Balance,
@@ -22,6 +21,8 @@ import {
   type FeeItemInput,
   type PaymentMethod,
 } from './finance-rules';
+import { NetFeesService } from './net-fees.service';
+import type { FeeLine } from './reductions-rules';
 
 function fail(status: 400 | 404 | 409, problem: Problem): HttpException {
   if (status === 404) return new NotFoundException(problem);
@@ -30,6 +31,9 @@ function fail(status: 400 | 404 | 409, problem: Problem): HttpException {
 }
 
 type Year = { id: string; name: string; startDate: Date };
+
+/** Fee lines after reductions, as balanceOf reads them. */
+const netFees = (lines: readonly FeeLine[]) => lines.map((l) => ({ amount: l.net, dueDate: l.dueDate }));
 
 export interface FeeView {
   id: string;
@@ -55,13 +59,24 @@ export interface PaymentView {
 export interface StudentBalance extends Balance {
   student: { id: string; fullName: string; matricule: string };
   section: { id: string; label: string };
+  /** the fees before awards and the sibling discount */
+  gross: number;
+  /** awards and sibling discount together */
+  reduced: number;
 }
 
 export interface StatementView extends Balance {
   year: { id: string; name: string };
   student: { id: string; fullName: string; matricule: string };
   section: { id: string; label: string } | null;
+  /** the fee items of the class, at their full amount */
   fees: FeeView[];
+  /** each fee after awards and the sibling discount; `due` is their total */
+  lines: FeeLine[];
+  gross: number;
+  reduced: number;
+  /** the student's rank among siblings enrolled this year, when the school has a sibling discount */
+  sibling: { rank: number; size: number; percent: number } | null;
   payments: PaymentView[];
 }
 
@@ -146,6 +161,7 @@ export class FinanceService {
     private readonly audit: AuditService,
     private readonly keys: DataKeys,
     private readonly modules: ModuleRegistryService,
+    private readonly net: NetFeesService,
   ) {}
 
   private get db() {
@@ -212,7 +228,13 @@ export class FinanceService {
   async deleteFee(actor: AuthContext, id: string, ip: string | null): Promise<{ deleted: true }> {
     this.requireSchool();
     const before = await this.feeView(id);
+    const awarded = await this.db.feeReduction.count({ where: { feeItemId: id } });
+    if (awarded > 0) {
+      throw fail(409, { code: 'FEE_HAS_AWARDS', message: `"${before.name}" carries scholarships or bursaries: revoke or move them first.` });
+    }
     await this.db.feeItem.delete({ where: { id } });
+    const policy = await this.db.siblingDiscount.findFirst({ where: { feeItemIds: { has: id } }, select: { id: true, feeItemIds: true } });
+    if (policy) await this.db.siblingDiscount.update({ where: { id: policy.id }, data: { feeItemIds: policy.feeItemIds.filter((f: string) => f !== id) } });
     await this.audit.record({
       action: 'finance.fee.deleted',
       tenantId: actor.tenantId,
@@ -235,11 +257,9 @@ export class FinanceService {
   }> {
     this.requireSchool();
     const year = await this.findYear(query.yearId);
-    const enrollments = await this.db.enrollment.findMany({
-      where: { academicYearId: year.id, status: 'active', ...(query.sectionId ? { sectionId: query.sectionId } : {}) },
-      select: { studentId: true, sectionId: true },
-    });
-    const [sections, students, items, payments] = await Promise.all([
+    const yearNet = await this.net.forYear(year.id);
+    const enrollments = [...yearNet.students.values()].filter((e) => !query.sectionId || e.sectionId === query.sectionId);
+    const [sections, students, payments] = await Promise.all([
       this.sectionInfo(),
       enrollments.length
         ? this.db.student.findMany({
@@ -247,7 +267,6 @@ export class FinanceService {
             select: { id: true, firstName: true, lastName: true, matricule: true },
           })
         : Promise.resolve([]),
-      this.feeInputs(year.id),
       enrollments.length
         ? this.db.payment.findMany({
             where: { academicYearId: year.id, studentId: { in: enrollments.map((e) => e.studentId) } },
@@ -265,10 +284,12 @@ export class FinanceService {
       const s = studentById.get(e.studentId);
       const section = sections.get(e.sectionId);
       if (!s || !section) continue;
-      const balance = balanceOf(feesForClass(items, section.classId), paysOf.get(s.id) ?? [], today);
+      const balance = balanceOf(netFees(e.lines), paysOf.get(s.id) ?? [], today);
       lines.push({
         student: { id: s.id, fullName: `${s.lastName} ${s.firstName}`, matricule: s.matricule },
         section: { id: e.sectionId, label: section.label },
+        gross: e.gross,
+        reduced: e.reduced,
         ...balance,
       });
     }
@@ -300,19 +321,23 @@ export class FinanceService {
     const year = await this.findYear(yearId);
     const student = await this.findStudent(studentId);
     const section = await this.sectionOf(studentId, year.id);
-    const fees = section ? feesForClass(await this.feeInputs(year.id), section.classId) : [];
+    const net = section ? await this.net.forStudent(year.id, studentId, section.classId) : null;
     const payments = (await this.db.payment.findMany({
       where: { academicYearId: year.id, studentId },
       select: PAYMENT_SELECT,
     })) as PaymentRow[];
     payments.sort((a, b) => new Date(b.paidOn).getTime() - new Date(a.paidOn).getTime() || b.receiptNumber.localeCompare(a.receiptNumber));
     const views = await this.feeViews(year.id);
-    const balance = balanceOf(fees, payments.map((p) => ({ amount: p.amount, voided: p.voidedAt !== null })), formatDay(todayOf()));
+    const balance = balanceOf(net ? netFees(net.lines) : [], payments.map((p) => ({ amount: p.amount, voided: p.voidedAt !== null })), formatDay(todayOf()));
     return {
       year: { id: year.id, name: year.name },
       student,
       section: section ? { id: section.id, label: section.label } : null,
-      fees: fees.map((f) => views.find((v) => v.id === f.id)!).filter(Boolean),
+      fees: (net?.lines ?? []).map((l) => views.find((v) => v.id === l.feeItemId)!).filter(Boolean),
+      lines: net?.lines ?? [],
+      gross: net?.gross ?? 0,
+      reduced: net?.reduced ?? 0,
+      sibling: net?.sibling ? { rank: net.sibling.rank, size: net.sibling.size, percent: net.sibling.percent } : null,
       payments: payments.map(toPaymentView),
       ...balance,
     };
@@ -372,14 +397,14 @@ export class FinanceService {
     const p = (await this.db.payment.findFirst({ where: { id: paymentId }, select: PAYMENT_SELECT })) as PaymentRow | null;
     if (!p) throw fail(404, { code: 'PAYMENT_NOT_FOUND', message: 'This payment does not exist in your school.' });
     const statement = await this.statement(p.studentId, p.academicYearId);
-    const { year, student, section, due, paid, balance, overdue, status } = statement;
+    const { year, student, section, due, paid, balance, overdue, credit, status } = statement;
     return {
       school: { name: currentTenant()?.name ?? '' },
       year,
       payment: toPaymentView(p),
       student,
       section,
-      balance: { due, paid, balance, overdue, status },
+      balance: { due, paid, balance, overdue, credit, status },
       verification: { code: this.receiptCode(p), school: currentTenant()?.slug ?? '' },
     };
   }

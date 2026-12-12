@@ -30,3 +30,8 @@ export class ReportCardQueryDto {
   @IsUUID('all', { message: 'termId must be an id.' })
   termId: string;
 }
+
+export class MyReportCardQueryDto {
+  @IsUUID('all', { message: 'termId must be an id.' })
+  termId: string;
+}

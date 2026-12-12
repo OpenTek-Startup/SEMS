@@ -40,9 +40,13 @@ describe('calendar rules', () => {
   });
 
   it('shows parents only what concerns them', () => {
-    expect(visibleAudiences({ manager: false, parentOnly: true })).toEqual(['everyone', 'parents']);
-    expect(visibleAudiences({ manager: false, parentOnly: false })).toHaveLength(4);
-    expect(visibleAudiences({ manager: true, parentOnly: true })).toHaveLength(4);
+    const p = (...codes: string[]) => new Set(codes);
+    expect(visibleAudiences({ manager: false, permissions: p('student.portal.view') })).toEqual(['everyone', 'parents']);
+    // A student's own login sees the students' events, never the staff ones.
+    expect(visibleAudiences({ manager: false, permissions: p('student.self.view') })).toEqual(['everyone', 'students']);
+    expect(visibleAudiences({ manager: false, permissions: p() })).toEqual(['everyone']);
+    expect(visibleAudiences({ manager: false, permissions: p('attendance.register.take') })).toHaveLength(4);
+    expect(visibleAudiences({ manager: true, permissions: p('student.portal.view') })).toHaveLength(4);
   });
 
   it('checks ranges, overlaps and order', () => {

@@ -22,6 +22,8 @@ export interface AuditItem {
   /** The user the action was about, when entity = "user". */
   target: AuditPerson | null;
   detail: unknown;
+  /** set when the platform Super Admin did this through a support session (FR-PL-03) */
+  impersonatedBy: { name: string } | null;
 }
 
 export interface AuditPage {
@@ -79,6 +81,7 @@ export class AuditQueryService {
           entity: true,
           entityId: true,
           detail: true,
+          impersonatorId: true,
           actor: { select: PERSON_SELECT },
         },
       }),
@@ -95,6 +98,17 @@ export class AuditQueryService {
         : [];
     const targetById = new Map<string, PersonRow>(targets.map((t) => [t.id, t]));
 
+    // Super Admins who acted here through a support session, named as the sessions recorded them.
+    const supportIds = [...new Set(rows.map((r) => r.impersonatorId).filter((x): x is string => !!x))];
+    const supporters =
+      supportIds.length > 0
+        ? ((await this.tdb.db.supportSession.findMany({
+            where: { tenantId: currentTenantId(), superAdminId: { in: supportIds } },
+            select: { superAdminId: true, superAdminName: true },
+          })) as { superAdminId: string; superAdminName: string }[])
+        : [];
+    const supporterName = new Map(supporters.map((x) => [x.superAdminId, x.superAdminName]));
+
     const person = (p: PersonRow | null | undefined): AuditPerson | null =>
       p ? { id: p.id, name: fullName(p), email: p.email } : null;
 
@@ -109,6 +123,7 @@ export class AuditQueryService {
         entityId: r.entityId,
         target: r.entity === 'user' && r.entityId ? person(targetById.get(r.entityId)) : null,
         detail: r.detail,
+        impersonatedBy: r.impersonatorId ? { name: `${supporterName.get(r.impersonatorId) ?? 'YESE platform'} (YESE support)` } : null,
       })),
       page,
       pageSize,

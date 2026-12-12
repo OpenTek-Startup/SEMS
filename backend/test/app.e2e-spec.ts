@@ -68,6 +68,9 @@ describe('YESE API (e2e)', () => {
       role: fakeDb.role,
       rolePermission: fakeDb.rolePermission,
       userRole: fakeDb.userRole,
+      supportSession: fakeDb.supportSessions.ops,
+      academicYear: fakeDb.academicYears.ops,
+      enrollment: fakeDb.enrollments.ops,
     };
     unscoped.$transaction = (fn: (tx: Record<string, any>) => Promise<unknown>) => fn(unscoped);
 
@@ -2244,6 +2247,7 @@ describe('YESE API (e2e)', () => {
         get: (url: string) => http().get(`/api${url}`).set(auth),
         post: (url: string, body: object = {}) => http().post(`/api${url}`).set(auth).send(body),
         put: (url: string, body: object) => http().put(`/api${url}`).set(auth).send(body),
+        patch: (url: string, body: object) => http().patch(`/api${url}`).set(auth).send(body),
         del: (url: string) => http().delete(`/api${url}`).set(auth),
       });
 
@@ -2773,6 +2777,483 @@ describe('YESE API (e2e)', () => {
 
         const sunrise = api(await as('admin@sunrise.school', 'sunrise'));
         expect((await sunrise.get('/finance/fees').expect(403)).body.error.code).toBe('MODULE_INACTIVE');
+      });
+
+      it('lesson registers (FR-AC-07, period level): the teacher of the lesson takes it; lessons skipped while at school show up', async () => {
+        fakeDb.modules.push({ code: 'attendance', name: 'Attendance', category: 'business', dependsOn: ['enrollment'] });
+        fakeDb.activate(NORTHFIELD.id, ['staff', 'enrollment', 'assessment', 'results', 'attendance']);
+        app.get(ModuleRegistryService).invalidateAll();
+        for (const role of fakeDb.roles) {
+          if (role.archetype === 'admin') role.permissions = [...role.permissions, 'attendance.register.take', 'attendance.register.edit_late', 'attendance.report.view'];
+          if (role.id === ROLE_TEACHER) role.permissions = [...role.permissions, 'attendance.register.take', 'attendance.report.view'];
+        }
+        const day = (offset: number) => new Date(Date.now() + offset * 86_400_000).toISOString().slice(0, 10);
+        const weekdayOf = (d: string) => new Date(`${d}T00:00:00Z`).getUTCDay() || 7;
+        const a = api(await as('admin@northfield.school'));
+        const year = (await a.post('/academic/years', { name: 'This year', startDate: day(-120), endDate: day(120) }).expect(201)).body.data;
+        const math = (await a.post('/academic/subjects', { code: 'MATH', name: 'Mathematics' }).expect(201)).body.data;
+        const eng = (await a.post('/academic/subjects', { code: 'ENG', name: 'English' }).expect(201)).body.data;
+        const form1 = (await a.post('/academic/classes', { name: 'Form 1', level: 1 }).expect(201)).body.data;
+        await a.post(`/academic/classes/${form1.id}/sections`, { name: 'A' }).expect(201);
+        const [f1a, f1b] = (await a.post(`/academic/classes/${form1.id}/sections`, { name: 'B' }).expect(201)).body.data.sections;
+        await a.put(`/academic/classes/${form1.id}/subjects`, { subjects: [{ subjectId: math.id, coefficient: 4 }, { subjectId: eng.id, coefficient: 3 }] }).expect(200);
+        const brenda = (await a.post('/staff', { firstName: 'Brenda', lastName: 'Ngwa', position: 'Mathematics teacher' }).expect(201)).body.data;
+        await a.put(`/staff/${brenda.id}/account`, { userId: fakeDb.users.find((u) => u.email === 'teacher@northfield.school')!.id }).expect(200);
+        await a.put('/teaching/assignments', { sectionId: f1a.id, subjectId: math.id, staffMemberId: brenda.id }).expect(200);
+        const student = async (firstName: string, lastName: string) => (await a.post('/students', { firstName, lastName, gender: 'female' }).expect(201)).body.data;
+        const ada = await student('Ada', 'Abena');
+        const bih = await student('Clarisse', 'Bih');
+        const eto = await student('Samuel', 'Eto');
+        await a.post('/enrollment', { sectionId: f1a.id, studentIds: [ada.id, bih.id], enrolledOn: day(-100) }).expect(201);
+        await a.post('/enrollment', { sectionId: f1b.id, studentIds: [eto.id], enrolledOn: day(-100) }).expect(201);
+        // Today's timetable: Form 1 A has Mathematics (Brenda) at period 1 and English (no teacher) at period 2; Form 1 B has Mathematics at period 1.
+        const slot = (sectionId: string, period: number, subjectId: string, staffMemberId: string | null) =>
+          fakeDb.timetableSlots.rows.push({ id: `slot-${period}-${sectionId}`, tenantId: NORTHFIELD.id, academicYearId: year.id, sectionId, day: weekdayOf(day(0)), period, subjectId, staffMemberId, room: null });
+        slot(f1a.id, 1, math.id, brenda.id);
+        slot(f1a.id, 2, eng.id, null);
+        slot(f1b.id, 1, math.id, null);
+        const teacher = api(await as('teacher@northfield.school'));
+
+        // The teacher sees only her lesson; the administrator sees all three.
+        expect((await teacher.get('/attendance/lessons').expect(200)).body.data.lessons.map((l: any) => [l.section.label, l.period, l.subject.name, l.teacher, l.start])).toEqual([
+          ['Form 1 A', 1, 'Mathematics', 'Brenda Ngwa', '07:30'],
+        ]);
+        expect((await a.get('/attendance/lessons').expect(200)).body.data.lessons).toHaveLength(3);
+
+        // The daily register has everyone at school; then Bih misses Mathematics.
+        await a.put('/attendance/register', { sectionId: f1a.id, lines: [] }).expect(200);
+        const fresh = (await teacher.get(`/attendance/lesson?sectionId=${f1a.id}&period=1`).expect(200)).body.data;
+        expect(fresh).toMatchObject({ subject: { name: 'Mathematics' }, period: 1, taken: null, editable: true, counts: { present: 2 } });
+        expect(fresh.lines.map((l: any) => [l.fullName, l.status, l.daily])).toEqual([
+          ['Abena Ada', 'present', 'present'],
+          ['Bih Clarisse', 'present', 'present'],
+        ]);
+        const taken = (await teacher.put('/attendance/lesson', { sectionId: f1a.id, period: 1, lines: [{ studentId: bih.id, status: 'absent' }] }).expect(200)).body.data;
+        expect(taken.counts).toEqual({ present: 1, absent: 1, late: 0, excused: 0 });
+        await teacher.put('/attendance/lesson', { sectionId: f1a.id, period: 1, lines: [{ studentId: bih.id, status: 'absent', note: 'not in class' }] }).expect(200);
+        expect(fakeDb.lessonRegisters.rows).toHaveLength(1);
+        expect((await teacher.get('/attendance/lessons').expect(200)).body.data.lessons[0].taken).toMatchObject({ by: expect.any(String), counts: { absent: 1 } });
+
+        // Not her lessons, no such lesson, other days, other classes.
+        expect((await teacher.get(`/attendance/lesson?sectionId=${f1a.id}&period=2`).expect(403)).body.error.code).toBe('NOT_YOUR_LESSON');
+        expect((await teacher.get(`/attendance/lesson?sectionId=${f1b.id}&period=1`).expect(403)).body.error.code).toBe('NOT_YOUR_LESSON');
+        expect((await a.get(`/attendance/lesson?sectionId=${f1a.id}&period=5`).expect(404)).body.error.code).toBe('NO_LESSON');
+        expect((await teacher.put('/attendance/lesson', { sectionId: f1a.id, period: 1, lines: [{ studentId: eto.id, status: 'absent' }] }).expect(400)).body.error.code).toBe('NOT_IN_SECTION');
+        await a.put('/attendance/lesson', { sectionId: f1a.id, period: 2, lines: [{ studentId: ada.id, status: 'late' }] }).expect(200);
+
+        // The report: lessons by subject; Bih skipped Mathematics on a day she was at school.
+        const report = (await a.get(`/attendance/lessons/student?studentId=${bih.id}`).expect(200)).body.data;
+        expect(report.subjects.map((x: any) => [x.name, x.lessons, x.absent, x.absenceRate])).toEqual([
+          ['Mathematics', 1, 1, 100],
+          ['English', 1, 0, 0],
+        ]);
+        expect(report.skipped).toEqual([{ day: day(0), period: 1, subject: 'Mathematics' }]);
+        await teacher.get(`/attendance/lessons/student?studentId=${bih.id}`).expect(200);
+        expect(fakeDb.actions()).toEqual(expect.arrayContaining(['attendance.lesson.taken', 'attendance.lesson.corrected']));
+      });
+
+      it('transcripts (FR-AC-05): published results only; issued, numbered, checked publicly, voided; prerequisites (FR-AC-01)', async () => {
+        const s = await school();
+        const teacher = api(await as('teacher@northfield.school'));
+        const exams = api(await as('exams@northfield.school'));
+        for (const role of fakeDb.roles) if (role.permissions.includes('results.publish')) role.permissions = [...role.permissions, 'results.transcript.issue'];
+
+        expect((await exams.get(`/results/transcript?studentId=${s.ada.id}`).expect(200)).body.data.years).toEqual([]);
+        expect((await exams.post('/results/transcripts', { studentId: s.ada.id }).expect(409)).body.error.code).toBe('NOTHING_PUBLISHED');
+        const seq = await create(teacher, s);
+        await save(teacher, seq.id, [[s.ada.id, 16], [s.bih.id, 'ABS'], [s.che.id, 8]]).expect(200);
+        await teacher.post(`/assessments/${seq.id}/submit`).expect(201);
+        await exams.post(`/assessments/${seq.id}/validate`).expect(201);
+        await exams.post(`/assessments/${seq.id}/lock`).expect(201);
+        // Locked but not published: still nothing on the transcript.
+        expect((await exams.get(`/results/transcript?studentId=${s.ada.id}`).expect(200)).body.data.years).toEqual([]);
+        await exams.post('/results/publish', { termId: s.term.id, sectionId: s.f1a.id }).expect(201);
+
+        const live = (await exams.get(`/results/transcript?studentId=${s.ada.id}`).expect(200)).body.data;
+        expect(live).toMatchObject({
+          student: { fullName: 'Abena Ada' },
+          grading: { scale: 20, passMark: 10, gpa: false },
+          years: [{ year: { name: '2026-2027' }, section: 'Form 1 A', terms: [{ name: 'First Term', average: 16, rank: 1 }], average: 16, rank: 1, decision: 'promoted' }],
+          totals: { average: 16, cgpa: null },
+        });
+        expect(live.years[0].subjects.find((x: any) => x.code === 'MATH')).toMatchObject({ average: 16, passed: true });
+
+        await teacher.post('/results/transcripts', { studentId: s.ada.id }).expect(403);
+        const issued = (await exams.post('/results/transcripts', { studentId: s.ada.id }).expect(201)).body.data;
+        expect(issued).toMatchObject({ number: expect.stringMatching(/^TR-\d{4}-00001$/), transcript: { student: { fullName: 'Abena Ada' } }, voided: null, verification: { school: 'northfield' } });
+        expect((await exams.post('/results/transcripts', { studentId: s.ada.id }).expect(201)).body.data.number).toMatch(/-00002$/);
+
+        const check = (n: string, c: string) => http().get(`/api/public/transcripts/check?number=${n}&code=${c}`).set('X-Tenant', 'northfield');
+        expect((await check(issued.number, issued.verification.code).expect(200)).body.data).toMatchObject({ valid: true, student: { fullName: 'Abena Ada' }, years: ['2026-2027'], average: 16, voided: false });
+        expect((await check(issued.number, 'AAAAA-AAAAA').expect(200)).body.data).toEqual({ valid: false });
+        expect((await exams.post(`/results/transcripts/${issued.id}/void`, { reason: 'no' }).expect(400)).body.error.code).toBe('REASON_REQUIRED');
+        expect((await exams.post(`/results/transcripts/${issued.id}/void`, { reason: 'Issued with the wrong date of birth' }).expect(200)).body.data.voided).toMatchObject({ reason: 'Issued with the wrong date of birth' });
+        await exams.post(`/results/transcripts/${issued.id}/void`, { reason: 'Issued with the wrong date of birth' }).expect(409);
+        expect((await check(issued.number, issued.verification.code).expect(200)).body.data).toMatchObject({ valid: true, voided: true });
+        expect((await exams.get(`/results/transcripts?studentId=${s.ada.id}`).expect(200)).body.data.map((t: any) => t.voided)).toEqual([false, true]);
+
+        // Prerequisites: English requires Mathematics. Nobody in Form 1 A passed Mathematics in an earlier year.
+        expect((await s.a.put(`/academic/subjects/${s.eng.id}/prerequisites`, { requires: [s.eng.id] }).expect(400)).body.error.code).toBe('PREREQUISITES_INVALID');
+        await s.a.put(`/academic/subjects/${s.eng.id}/prerequisites`, { requires: [s.math.id] }).expect(200);
+        expect((await s.a.put(`/academic/subjects/${s.math.id}/prerequisites`, { requires: [s.eng.id] }).expect(400)).body.error.code).toBe('PREREQUISITE_LOOP');
+        await teacher.put(`/academic/subjects/${s.math.id}/prerequisites`, { requires: [] }).expect(403);
+        expect((await s.a.get('/academic/prerequisites').expect(200)).body.data).toEqual([
+          { subject: { id: s.eng.id, code: 'ENG', name: 'English' }, requires: [{ id: s.math.id, code: 'MATH', name: 'Mathematics' }] },
+        ]);
+        const gaps = (await exams.get(`/results/prerequisites?sectionId=${s.f1a.id}`).expect(200)).body.data;
+        expect(gaps.rules).toBe(1);
+        expect(gaps.students.map((x: any) => [x.student.fullName, x.missing])).toEqual([
+          ['Abena Ada', [{ subject: 'English', requires: 'Mathematics' }]],
+          ['Bih Clarisse', [{ subject: 'English', requires: 'Mathematics' }]],
+          ['Che Daniel', [{ subject: 'English', requires: 'Mathematics' }]],
+        ]);
+        expect(fakeDb.actions()).toEqual(expect.arrayContaining(['results.transcript.issued', 'results.transcript.voided', 'academic.subject.prerequisites']));
+      });
+
+      it('student file (FR-ST-01): background and emergency contacts for the school; the health record only with its permission, readings audited without content', async () => {
+        for (const role of fakeDb.roles) {
+          if (role.archetype === 'admin') role.permissions = [...role.permissions, 'student.health.view', 'student.health.edit'];
+          if (role.id === ROLE_TEACHER) role.permissions = [...role.permissions, 'student.record.view'];
+        }
+        const s = await school();
+        const teacher = api(await as('teacher@northfield.school'));
+        const file = (await s.a.get(`/students/${s.ada.id}/file`).expect(200)).body.data;
+        expect(file).toEqual({
+          student: { id: s.ada.id, fullName: 'Abena Ada', matricule: expect.any(String) },
+          background: { nationality: null, homeAddress: null, previousSchool: null },
+          contacts: [],
+          health: null,
+        });
+        await s.a.put(`/students/${s.ada.id}/background`, { nationality: ' Cameroonian ', homeAddress: 'Molyko, Buea', previousSchool: '' }).expect(200);
+        expect((await s.a.put(`/students/${s.ada.id}/contacts`, { contacts: [{ name: 'Grace', phone: 'none' }] }).expect(400)).body.error.code).toBe('CONTACTS_INVALID');
+        const withContacts = (
+          await s.a
+            .put(`/students/${s.ada.id}/contacts`, {
+              contacts: [
+                { name: 'Grace Abena', relationship: 'Mother', phone: '677 12 34 56' },
+                { name: 'Paul Abena', phone: '699 11 22 33' },
+              ],
+            })
+            .expect(200)
+        ).body.data;
+        expect(withContacts.background).toEqual({ nationality: 'Cameroonian', homeAddress: 'Molyko, Buea', previousSchool: null });
+        expect(withContacts.contacts.map((c: any) => [c.priority, c.name])).toEqual([
+          [1, 'Grace Abena'],
+          [2, 'Paul Abena'],
+        ]);
+
+        // Health: refused without the permission; changes audited by field name only.
+        await teacher.put(`/students/${s.ada.id}/health`, { allergies: 'Peanuts' }).expect(403);
+        expect((await s.a.put(`/students/${s.ada.id}/health`, { bloodGroup: 'C' }).expect(400)).body.error.code).toBe('HEALTH_INVALID');
+        const healthy = (await s.a.put(`/students/${s.ada.id}/health`, { bloodGroup: 'o+', allergies: 'Peanuts' }).expect(200)).body.data;
+        expect(healthy.health).toMatchObject({ bloodGroup: 'O+', allergies: 'Peanuts', conditions: null, updatedBy: 'M. Ndzana' });
+        const changed = fakeDb.audit.find((x) => x.action === 'student.health.updated')!;
+        expect(changed.detail).toEqual({ fields: ['bloodGroup', 'allergies'] });
+        expect(JSON.stringify(fakeDb.audit)).not.toContain('Peanuts');
+
+        // A teacher sees the contacts but not the health record.
+        const seen = (await teacher.get(`/students/${s.ada.id}/file`).expect(200)).body.data;
+        expect(seen.health).toBe('hidden');
+        expect(seen.contacts).toHaveLength(2);
+        const readings = fakeDb.audit.filter((x) => x.action === 'student.health.viewed');
+        await s.a.get(`/students/${s.ada.id}/file`).expect(200);
+        expect(fakeDb.audit.filter((x) => x.action === 'student.health.viewed').length).toBe(readings.length + 1);
+      });
+
+      it('clubs and teams (FR-ST-04): capacity, one captain at a time, the patron runs their club, leaving keeps the history', async () => {
+        fakeDb.modules.push({ code: 'clubs', name: 'Clubs', category: 'business', dependsOn: ['student'] });
+        fakeDb.activate(NORTHFIELD.id, ['clubs']);
+        app.get(ModuleRegistryService).invalidateAll();
+        for (const role of fakeDb.roles) {
+          if (role.archetype === 'admin') role.permissions = [...role.permissions, 'clubs.view', 'clubs.manage'];
+          if (role.id === ROLE_TEACHER) role.permissions = [...role.permissions, 'clubs.view'];
+        }
+        const s = await school();
+        const teacher = api(await as('teacher@northfield.school'));
+        const teacherId = fakeDb.users.find((u) => u.email === 'teacher@northfield.school')!.id;
+        const brenda = fakeDb.staffMembers.rows.find((r) => r.userId === teacherId)!;
+
+        await teacher.post('/clubs', { name: 'Football', kind: 'team' }).expect(403);
+        expect((await s.a.post('/clubs', { name: 'F', kind: 'team' }).expect(400)).body.error.code).toBe('CLUB_INVALID');
+        const team = (await s.a.post('/clubs', { name: 'Football team', kind: 'team', meets: 'Wednesdays 15:00', capacity: 2, patronId: brenda.id }).expect(201)).body.data;
+        expect(team.club).toMatchObject({ name: 'Football team', kind: 'team', capacity: 2, patron: { name: 'Brenda Ngwa' }, members: 0 });
+        expect(team.canRun).toBe(true);
+        expect((await teacher.get(`/clubs/${team.club.id}`).expect(200)).body.data.canRun).toBe(true);
+        expect((await s.a.post('/clubs', { name: 'football TEAM', kind: 'club' }).expect(409)).body.error.code).toBe('CLUB_EXISTS');
+        const id = team.club.id;
+
+        // The patron adds members, up to the capacity.
+        expect((await teacher.post(`/clubs/${id}/members`, { studentIds: [s.ada.id, s.bih.id, s.che.id] }).expect(409)).body.error.code).toBe('CLUB_FULL');
+        await teacher.post(`/clubs/${id}/members`, { studentIds: [s.ada.id, s.bih.id] }).expect(200);
+        await teacher.post(`/clubs/${id}/members`, { studentIds: [s.ada.id] }).expect(200); // already in: nothing changes
+
+        // One captain at a time.
+        await teacher.put(`/clubs/${id}/members/${s.ada.id}/role`, { role: 'captain' }).expect(200);
+        const moved = (await teacher.put(`/clubs/${id}/members/${s.bih.id}/role`, { role: 'captain' }).expect(200)).body.data;
+        expect(moved.members.map((m: any) => [m.student.fullName, m.role])).toEqual([
+          ['Bih Clarisse', 'captain'],
+          ['Abena Ada', 'member'],
+        ]);
+        await teacher.put(`/clubs/${id}/members/${s.che.id}/role`, { role: 'captain' }).expect(404);
+
+        // Leaving keeps the history; the place frees up.
+        const left = (await teacher.post(`/clubs/${id}/members/${s.bih.id}/leave`, { reason: 'Moved to the choir' }).expect(200)).body.data;
+        expect(left.members).toHaveLength(1);
+        expect(left.former[0]).toMatchObject({ student: { fullName: 'Bih Clarisse' }, leftReason: 'Moved to the choir', role: 'member' });
+        await teacher.post(`/clubs/${id}/members`, { studentIds: [s.che.id] }).expect(200);
+        expect((await s.a.get(`/clubs/student/${s.bih.id}`).expect(200)).body.data).toEqual([
+          expect.objectContaining({ club: expect.objectContaining({ name: 'Football team' }), leftOn: expect.any(String) }),
+        ]);
+
+        // Another club: the teacher is not its patron.
+        const choir = (await s.a.post('/clubs', { name: 'Choir', kind: 'club' }).expect(201)).body.data.club;
+        expect((await teacher.get(`/clubs/${choir.id}`).expect(200)).body.data.canRun).toBe(false);
+        expect((await teacher.post(`/clubs/${choir.id}/members`, { studentIds: [s.bih.id] }).expect(403)).body.error.code).toBe('NOT_YOUR_CLUB');
+        expect((await s.a.patch(`/clubs/${id}`, { name: 'Football team', kind: 'team', capacity: 1 }).expect(409)).body.error.code).toBe('CLUB_FULL');
+        await s.a.post(`/clubs/${choir.id}/close`).expect(200);
+        expect((await s.a.get('/clubs').expect(200)).body.data.map((c: any) => c.name)).toEqual(['Football team']);
+        expect((await s.a.post(`/clubs/${choir.id}/members`, { studentIds: [s.bih.id] }).expect(409)).body.error.code).toBe('CLUB_CLOSED');
+        expect(fakeDb.actions()).toEqual(expect.arrayContaining(['clubs.club.created', 'clubs.members.joined', 'clubs.members.role', 'clubs.members.left', 'clubs.club.closed']));
+      });
+
+      it('departments and contracts (FR-HR-01): unique departments with a head, contract rules, contracts ending soon', async () => {
+        const s = await school();
+        const day = (offset: number) => new Date(Date.now() + offset * 86_400_000).toISOString().slice(0, 10);
+        const brenda = (await s.a.post('/staff', { firstName: 'Grace', lastName: 'Tabe', position: 'Chemistry teacher' }).expect(201)).body.data;
+        const paul = (await s.a.post('/staff', { firstName: 'Paul', lastName: 'Mbu', position: 'Physics teacher' }).expect(201)).body.data;
+        const eric = (await s.a.post('/staff', { firstName: 'Eric', lastName: 'Abena', position: 'Bursar', category: 'non_teaching' }).expect(201)).body.data;
+
+        const sciences = (await s.a.post('/hr/departments', { name: 'Sciences', headStaffId: brenda.id }).expect(201)).body.data;
+        expect(sciences).toEqual([{ id: expect.any(String), name: 'Sciences', head: { id: brenda.id, name: 'Grace Tabe' }, members: 1 }]);
+        expect((await s.a.post('/hr/departments', { name: 'sciences' }).expect(409)).body.error.code).toBe('DEPARTMENT_EXISTS');
+        const sciId = sciences[0].id;
+
+        expect((await s.a.put(`/hr/staff/${paul.id}/contract`, { contractType: 'fixed_term', contractStart: day(-300) }).expect(400)).body.error.code).toBe('CONTRACT_INVALID');
+        expect((await s.a.put(`/hr/staff/${brenda.id}/contract`, { contractType: 'permanent', contractStart: '2024-09-02', contractEnd: day(30) }).expect(400)).body.error.code).toBe(
+          'CONTRACT_INVALID',
+        );
+        const contracted = (await s.a.put(`/hr/staff/${paul.id}/contract`, { departmentId: sciId, contractType: 'fixed_term', contractStart: day(-300), contractEnd: day(20) }).expect(200)).body.data;
+        expect(contracted).toMatchObject({ departmentId: sciId, contract: { type: 'fixed_term', start: day(-300), end: day(20) } });
+        await s.a.put(`/hr/staff/${eric.id}/contract`, { contractType: 'temporary', contractStart: day(-90), contractEnd: day(-5) }).expect(200);
+        await s.a.put(`/hr/staff/${brenda.id}/contract`, { departmentId: sciId, contractType: 'permanent', contractStart: '2024-09-02' }).expect(200);
+
+        const ending = (await s.a.get('/hr/contracts/ending').expect(200)).body.data.contracts;
+        expect(ending.map((c: any) => [c.staff.fullName, c.daysLeft, c.contractLabel])).toEqual([
+          ['Abena Eric', -5, 'Temporary'],
+          ['Mbu Paul', 20, 'Fixed term'],
+        ]);
+        expect((await s.a.get('/hr/contracts/ending?within=10').expect(200)).body.data.contracts).toHaveLength(1);
+        expect((await s.a.get('/hr/departments').expect(200)).body.data[0].members).toBe(2);
+        expect((await s.a.del(`/hr/departments/${sciId}`).expect(409)).body.error.code).toBe('DEPARTMENT_NOT_EMPTY');
+        const arts = (await s.a.post('/hr/departments', { name: 'Arts' }).expect(201)).body.data.find((d: any) => d.name === 'Arts');
+        await s.a.del(`/hr/departments/${arts.id}`).expect(200);
+        expect(fakeDb.actions()).toEqual(expect.arrayContaining(['staff.department.created', 'staff.contract.updated', 'staff.department.deleted']));
+      });
+
+      it('plans and student quotas (FR-PL-02): the Super Admin sets the plan; enrollment stops at the quota', async () => {
+        const s = await school(); // four students enrolled
+        const sa = { Authorization: `Bearer ${(await signIn('superadmin@yese.local', null)).token}` };
+        expect((await http().get('/api/platform/plans').set(sa).expect(200)).body.data.map((p: any) => [p.code, p.studentQuota])).toEqual([
+          ['trial', 50],
+          ['starter', 300],
+          ['standard', 1000],
+          ['premium', null],
+          ['custom', null],
+        ]);
+        await s.a.put(`/platform/schools/${NORTHFIELD.id}/plan`, { plan: 'premium' }).expect(403);
+        await http().put(`/api/platform/schools/${NORTHFIELD.id}/plan`).set(sa).send({ plan: 'gold' }).expect(400);
+        await http().put(`/api/platform/schools/${NORTHFIELD.id}/plan`).set(sa).send({ plan: 'custom', studentQuota: 0 }).expect(400);
+        const set = (await http().put(`/api/platform/schools/${NORTHFIELD.id}/plan`).set(sa).send({ plan: 'custom', studentQuota: 5 }).expect(200)).body.data;
+        expect(set).toMatchObject({ plan: 'custom', planName: 'Custom', studentQuota: 5, enrolled: 4, year: '2026-2027' });
+        expect((await s.a.get('/enrollment/quota').expect(200)).body.data).toMatchObject({ planName: 'Custom', studentQuota: 5, enrolled: 4 });
+
+        const fon = (await s.a.post('/students', { firstName: 'Zoe', lastName: 'Fon', gender: 'female' }).expect(201)).body.data;
+        const tabe = (await s.a.post('/students', { firstName: 'Paul', lastName: 'Tabe', gender: 'male' }).expect(201)).body.data;
+        const over = (await s.a.post('/enrollment', { sectionId: s.f1b.id, studentIds: [fon.id, tabe.id], enrolledOn: '2026-09-07' }).expect(409)).body.error;
+        expect(over).toMatchObject({ code: 'QUOTA_REACHED', quota: 5, enrolled: 4 });
+        expect(over.message).toContain('room for 1 more, not 2');
+        await s.a.post('/enrollment', { sectionId: s.f1b.id, studentIds: [fon.id], enrolledOn: '2026-09-07' }).expect(201);
+        expect((await s.a.post('/enrollment', { sectionId: s.f1b.id, studentIds: [tabe.id], enrolledOn: '2026-09-07' }).expect(409)).body.error.code).toBe('QUOTA_REACHED');
+
+        // A plan with no limit lets the school go on; the change is audited.
+        await http().put(`/api/platform/schools/${NORTHFIELD.id}/plan`).set(sa).send({ plan: 'premium' }).expect(200);
+        await s.a.post('/enrollment', { sectionId: s.f1b.id, studentIds: [tabe.id], enrolledOn: '2026-09-07' }).expect(201);
+        expect((await http().get('/api/platform/usage').set(sa).expect(200)).body.data.find((u: any) => u.school.slug === 'northfield')).toMatchObject({
+          plan: 'premium',
+          studentQuota: null,
+          enrolled: 6,
+        });
+        expect(fakeDb.actions()).toContain('tenant.plan.changed');
+      });
+
+      it('support sessions (FR-PL-03): reason, second factor, one-time ticket, read-only by default, audited, ended from either side', async () => {
+        const s = await school();
+        const sa = { Authorization: `Bearer ${(await signIn('superadmin@yese.local', null)).token}` };
+        const saId = fakeDb.users.find((u) => u.email === 'superadmin@yese.local')!.id;
+        const adminId = fakeDb.users.find((u) => u.email === 'admin@northfield.school')!.id;
+        const start = (body: object) => http().post(`/api/platform/schools/${NORTHFIELD.id}/support`).set(sa).send(body);
+        const body = { userId: adminId, reason: 'Bursar cannot see the December receipts', minutes: 30 };
+
+        const people = (await http().get(`/api/platform/schools/${NORTHFIELD.id}/users?search=admin`).set(sa).expect(200)).body.data;
+        expect(people).toEqual([expect.objectContaining({ id: adminId, email: 'admin@northfield.school' })]);
+        expect((await s.a.post(`/platform/schools/${NORTHFIELD.id}/support`, body).expect(403)).body.error.code).toBe('SUPER_ADMIN_ONLY');
+        expect((await start(body).expect(403)).body.error.code).toBe('MFA_REQUIRED');
+        fakeDb.users.find((u) => u.id === saId)!.mfaEnabledAt = new Date();
+        expect((await start({ ...body, reason: 'help' }).expect(400)).body.error.code).toBe('REASON_REQUIRED');
+        await start({ ...body, minutes: 120 }).expect(400);
+        const sunriseAdmin = fakeDb.users.find((u) => u.email === 'admin@sunrise.school')!.id;
+        expect((await start({ ...body, userId: sunriseAdmin }).expect(404)).body.error.code).toBe('USER_NOT_FOUND');
+        const ticket = (await start(body).expect(201)).body.data;
+        expect(ticket).toMatchObject({ school: { slug: 'northfield' }, as: { id: adminId, name: 'M. Ndzana' }, readOnly: true, ticketExpiresInSeconds: 120 });
+
+        // The ticket works once, and only at Northfield.
+        const redeem = (school: string, t: string) => http().post('/api/auth/support/redeem').set('X-Tenant', school).send({ ticket: t });
+        expect((await redeem('sunrise', ticket.ticket).expect(401)).body.error.code).toBe('SUPPORT_TICKET_INVALID');
+        const opened = (await redeem('northfield', ticket.ticket).expect(200)).body.data;
+        expect(opened.user).toMatchObject({ email: 'admin@northfield.school', support: { superAdminName: 'Platform Super Admin', readOnly: true } });
+        await redeem('northfield', ticket.ticket).expect(401);
+        const sup = api({ 'X-Tenant': 'northfield', Authorization: `Bearer ${opened.accessToken}` });
+
+        // Read-only: reading works, changing does not; never the person's password or second factor.
+        await sup.get('/enrollment').expect(200);
+        expect((await sup.get('/auth/me').expect(200)).body.data.support).toMatchObject({ reason: 'Bursar cannot see the December receipts', readOnly: true });
+        expect((await sup.post('/students', { firstName: 'Zoe', lastName: 'Fon', gender: 'female' }).expect(403)).body.error.code).toBe('SUPPORT_READ_ONLY');
+        expect((await sup.post('/auth/change-password', { currentPassword: PASSWORD, newPassword: 'Another-Pass-2026x' }).expect(403)).body.error.code).toBe('NOT_DURING_SUPPORT');
+        expect((await sup.get('/auth/mfa').expect(403)).body.error.code).toBe('NOT_DURING_SUPPORT');
+        expect(fakeDb.audit.find((x) => x.action === 'support.session.started')).toMatchObject({ tenantId: NORTHFIELD.id, actorUserId: saId, impersonatorId: saId });
+
+        // Ended from the school side: the sign-in stops at once.
+        await sup.post('/auth/support/end').expect(200);
+        await sup.get('/enrollment').expect(401);
+
+        // Allowed to change things: every change carries the Super Admin as the impersonator.
+        const rw = (await start({ ...body, allowChanges: true, minutes: 10 }).expect(201)).body.data;
+        const rwOpen = (await redeem('northfield', rw.ticket).expect(200)).body.data;
+        const rwApi = api({ 'X-Tenant': 'northfield', Authorization: `Bearer ${rwOpen.accessToken}` });
+        await rwApi.post('/students', { firstName: 'Zoe', lastName: 'Fon', gender: 'female' }).expect(201);
+        expect(fakeDb.audit.find((x) => x.action === 'student.created' && x.impersonatorId === saId)).toMatchObject({ actorUserId: adminId, tenantId: NORTHFIELD.id });
+        expect(fakeDb.audit.filter((x) => x.action === 'student.created' && !x.impersonatorId).length).toBeGreaterThan(0); // the school's own work stays unmarked
+
+        // Ended from the platform.
+        await http().post(`/api/platform/support/${rw.id}/end`).set(sa).expect(200);
+        expect((await rwApi.get('/enrollment').expect(401)).body.error.code).toBe('SUPPORT_ENDED');
+        const list = (await http().get('/api/platform/support').set(sa).expect(200)).body.data;
+        expect(list.map((x: any) => [x.as.name, x.state])).toEqual([
+          ['M. Ndzana', 'ended'],
+          ['M. Ndzana', 'ended'],
+        ]);
+        expect(fakeDb.actions()).toEqual(expect.arrayContaining(['support.session.requested', 'support.session.started', 'support.session.ended']));
+      });
+
+      it('scholarships, bursaries, the sibling discount and invoices (FR-FN-01): every balance reads the net fees', async () => {
+        fakeDb.modules.push({ code: 'finance', name: 'Finance', category: 'business', dependsOn: ['student'] });
+        fakeDb.activate(NORTHFIELD.id, ['finance']);
+        app.get(ModuleRegistryService).invalidateAll();
+        for (const role of fakeDb.roles) {
+          if (role.archetype === 'admin') {
+            role.permissions = [
+              ...role.permissions,
+              'finance.fees.manage',
+              'finance.payment.record',
+              'finance.payment.void',
+              'finance.report.view',
+              'finance.reduction.manage',
+              'finance.invoice.issue',
+            ];
+          }
+        }
+        const s = await school();
+        const a = s.a;
+        const teacher = api(await as('teacher@northfield.school'));
+        const form1 = fakeDb.classes.rows.find((c) => c.name === 'Form 1')!.id;
+        const t1 = (await a.post('/finance/fees', { classId: form1, name: 'Tuition, 1st instalment', amount: 50000, dueDate: '2026-09-07' }).expect(201)).body.data;
+        const t2 = (await a.post('/finance/fees', { classId: form1, name: 'Tuition, 2nd instalment', amount: 40000, dueDate: '2027-01-15' }).expect(201)).body.data;
+        const pta = (await a.post('/finance/fees', { name: 'PTA levy', amount: 10000 }).expect(201)).body.data;
+        const form2 = (await a.post('/academic/classes', { name: 'Form 2', level: 2 }).expect(201)).body.data;
+        const lab = (await a.post('/finance/fees', { classId: form2.id, name: 'Laboratory', amount: 15000 }).expect(201)).body.data;
+
+        // Ada (Form 1 A) and Eto (Form 1 B) share a guardian phone: one family. No rule yet: nobody gets anything.
+        fakeDb.students.rows.find((r) => r.id === s.ada.id)!.guardianPhone = '+237 6 77 12 34 56';
+        fakeDb.students.rows.find((r) => r.id === s.eto.id)!.guardianPhone = '677123456';
+        let sib = (await a.get('/finance/siblings').expect(200)).body.data;
+        expect(sib.policy).toBeNull();
+        expect(sib.families.map((f: any) => f.members.map((m: any) => [m.student.fullName, m.rank, m.percent]))).toEqual([
+          [
+            ['Abena Ada', 1, 0],
+            ['Eto Samuel', 2, 0],
+          ],
+        ]);
+        expect((await a.put('/finance/siblings', { secondPercent: 20, thirdPercent: 10, feeItemIds: [] }).expect(400)).body.error.code).toBe('SIBLING_POLICY_INVALID');
+        await teacher.put('/finance/siblings', { secondPercent: 10, thirdPercent: 20, feeItemIds: [] }).expect(403);
+        sib = (await a.put('/finance/siblings', { secondPercent: 10, thirdPercent: 20, feeItemIds: [t1.id, t2.id] }).expect(200)).body.data;
+        expect(sib.policy).toMatchObject({ secondPercent: 10, thirdPercent: 20, feeItemIds: [t1.id, t2.id] });
+        expect(sib.families[0].members[1]).toMatchObject({ rank: 2, percent: 10, gross: 100000, discount: 9000 });
+
+        // Eto pays 10 % less on tuition only: 100 000 - 9 000.
+        let eto = (await a.get(`/finance/statement?studentId=${s.eto.id}`).expect(200)).body.data;
+        expect(eto).toMatchObject({ gross: 100000, reduced: 9000, due: 91000, balance: 91000, sibling: { rank: 2, size: 2, percent: 10 } });
+        expect(eto.lines.map((l: any) => [l.name, l.net])).toEqual([
+          ['Tuition, 1st instalment', 45000],
+          ['Tuition, 2nd instalment', 36000],
+          ['PTA levy', 10000],
+        ]);
+
+        // Awards: a half scholarship for Bih; a 15 000 bursary on the PTA levy for Che, which only takes 10 000.
+        const grant = (body: object) => a.post('/finance/reductions', { kind: 'scholarship', label: 'Excellence scholarship', mode: 'percent', value: 50, ...body });
+        expect((await grant({ studentId: s.bih.id, value: 120 }).expect(400)).body.error.code).toBe('REDUCTION_INVALID');
+        expect((await grant({ studentId: s.bih.id, feeItemId: lab.id }).expect(400)).body.error.code).toBe('FEE_NOT_FOR_CLASS');
+        await grant({ studentId: s.bih.id, kind: 'lottery' }).expect(400);
+        await teacher.post('/finance/reductions', { studentId: s.bih.id, kind: 'scholarship', label: 'Mine', mode: 'percent', value: 100 }).expect(403);
+        const half = (await grant({ studentId: s.bih.id, reason: 'Top of the entrance examination' }).expect(201)).body.data;
+        expect(half).toMatchObject({ kindLabel: 'Scholarship', label: 'Excellence scholarship', amount: 50000, grantedBy: 'M. Ndzana', revoked: null });
+        const waiver = (await grant({ studentId: s.che.id, kind: 'bursary', label: 'PTA bursary', mode: 'fixed', value: 15000, feeItemId: pta.id }).expect(201)).body.data;
+        expect(waiver).toMatchObject({ amount: 10000, feeItem: { id: pta.id, name: 'PTA levy' } });
+        expect((await a.del(`/finance/fees/${pta.id}`).expect(409)).body.error.code).toBe('FEE_HAS_AWARDS');
+
+        const balances = (await a.get('/finance/balances').expect(200)).body.data;
+        expect(balances.totals).toMatchObject({ students: 4, due: 100000 + 50000 + 90000 + 91000, balance: 331000 });
+        expect(balances.students.find((l: any) => l.student.id === s.bih.id)).toMatchObject({ gross: 100000, reduced: 50000, due: 50000 });
+
+        // Payments stop at the net amount; revoking the award brings the rest back.
+        const paid = (await a.post('/finance/payments', { studentId: s.bih.id, amount: 50000, method: 'cash' }).expect(201)).body.data;
+        expect(paid.balance).toMatchObject({ due: 50000, balance: 0, status: 'paid', credit: 0 });
+        expect((await a.post('/finance/payments', { studentId: s.bih.id, amount: 1000, method: 'cash' }).expect(409)).body.error.code).toBe('NOTHING_OWED');
+        expect((await a.post(`/finance/reductions/${half.id}/revoke`, { reason: 'short' }).expect(400)).body.error.code).toBe('REASON_REQUIRED');
+        const revoked = (await a.post(`/finance/reductions/${half.id}/revoke`, { reason: 'Did not keep the required average' }).expect(200)).body.data;
+        expect(revoked).toMatchObject({ amount: 0, revoked: { by: 'M. Ndzana', reason: 'Did not keep the required average' } });
+        await a.post(`/finance/reductions/${half.id}/revoke`, { reason: 'Did not keep the required average' }).expect(409);
+        expect((await a.get(`/finance/statement?studentId=${s.bih.id}`).expect(200)).body.data).toMatchObject({ due: 100000, balance: 50000, reduced: 0 });
+        expect((await a.get('/finance/reductions').expect(200)).body.data.reductions).toHaveLength(1);
+        expect((await a.get('/finance/reductions?all=true').expect(200)).body.data.reductions).toHaveLength(2);
+
+        // An award after payment leaves a credit to refund.
+        await a.post('/finance/payments', { studentId: s.che.id, amount: 20000, method: 'mobile_money', reference: 'MOMO-1' }).expect(201);
+        await grant({ studentId: s.che.id, label: 'Full scholarship', value: 100 }).expect(201);
+        expect((await a.get(`/finance/statement?studentId=${s.che.id}`).expect(200)).body.data).toMatchObject({ due: 0, paid: 20000, balance: 0, credit: 20000 });
+
+        // Invoices: numbered, frozen, voided rather than deleted. The class run skips those who owe nothing.
+        const one = (await a.post('/finance/invoices', { studentId: s.eto.id }).expect(201)).body.data.issued;
+        expect(one).toHaveLength(1);
+        expect(one[0]).toMatchObject({ number: 'INV-2026-00001', section: 'Form 1 B', gross: 100000, reduced: 9000, net: 91000, balance: 91000, issuedBy: 'M. Ndzana' });
+        expect(one[0].lines[0]).toEqual({ name: 'Tuition, 1st instalment', dueDate: '2026-09-07', amount: 50000, reductions: [{ label: 'Sibling discount (10%)', amount: 5000 }], net: 45000 });
+        const run = (await a.post('/finance/invoices', { sectionId: s.f1a.id }).expect(201)).body.data.issued;
+        expect(run.map((i: any) => [i.number, i.student.fullName, i.balance])).toEqual([
+          ['INV-2026-00002', 'Abena Ada', 100000],
+          ['INV-2026-00003', 'Bih Clarisse', 50000],
+        ]);
+        await a.post('/finance/payments', { studentId: s.eto.id, amount: 40000, method: 'cash' }).expect(201);
+        const shown = (await a.get(`/finance/invoices/${one[0].id}`).expect(200)).body.data;
+        expect(shown).toMatchObject({ number: 'INV-2026-00001', balance: 91000, balanceNow: 51000, school: { name: expect.any(String) } });
+        expect((await a.post(`/finance/invoices/${one[0].id}/void`, { reason: 'no' }).expect(400)).body.error.code).toBe('REASON_REQUIRED');
+        expect((await a.post(`/finance/invoices/${one[0].id}/void`, { reason: 'Issued before the bursary decision' }).expect(200)).body.data.voided).toMatchObject({ by: 'M. Ndzana' });
+        await a.post(`/finance/invoices/${one[0].id}/void`, { reason: 'Issued before the bursary decision' }).expect(409);
+        expect((await a.get(`/finance/invoices?studentId=${s.eto.id}`).expect(200)).body.data.invoices).toEqual([expect.objectContaining({ number: 'INV-2026-00001', voided: true })]);
+        expect((await a.get(`/finance/invoices?sectionId=${s.f1a.id}`).expect(200)).body.data.invoices).toHaveLength(2);
+        await teacher.post('/finance/invoices', { studentId: s.ada.id }).expect(403);
+
+        expect(fakeDb.actions()).toEqual(
+          expect.arrayContaining(['finance.sibling_discount.set', 'finance.reduction.granted', 'finance.reduction.revoked', 'finance.invoice.issued', 'finance.invoice.voided']),
+        );
       });
 
       it('guardians and the parent portal: a parent sees only their own children, and only published results', async () => {
@@ -3582,6 +4063,15 @@ describe('YESE API (e2e)', () => {
         expect((await a.get('/payroll/runs').expect(200)).body.data.map((r: any) => r.status)).toEqual(['cancelled']);
         expect(fakeDb.actions()).toEqual(expect.arrayContaining(['payroll.run.computed', 'payroll.run.approved', 'payroll.run.cancelled', 'payroll.deductions.changed']));
 
+        // Four-eyes rule: once on, whoever computed a payroll last cannot approve it.
+        await a.put('/payroll/settings', { deductions: example, absencesUnpaid: true, fourEyes: true }).expect(200);
+        await a.put('/payroll/settings', { deductions: example, absencesUnpaid: true }).expect(200); // left out: unchanged
+        expect((await a.get('/payroll/setup').expect(200)).body.data.fourEyes).toBe(true);
+        const own = (await a.post('/payroll/runs', { month: '2026-10' }).expect(201)).body.data;
+        expect((await a.post(`/payroll/runs/${own.run.id}/approve`).expect(409)).body.error.code).toBe('FOUR_EYES');
+        await clerk.post(`/payroll/runs/${own.run.id}/recompute`).expect(200);
+        expect((await a.post(`/payroll/runs/${own.run.id}/approve`).expect(200)).body.data.run).toMatchObject({ status: 'approved', computedBy: 'Paul Mbu' });
+
         const sunrise = api(await as('admin@sunrise.school', 'sunrise'));
         expect((await sunrise.get('/payroll/runs').expect(403)).body.error.code).toBe('MODULE_INACTIVE');
       });
@@ -3774,6 +4264,185 @@ describe('YESE API (e2e)', () => {
         expect((await check(number, receipt.verification.code)).body.data).toMatchObject({ valid: true, status: 'voided' });
         // Another school cannot check it.
         expect((await http().get(`/api/public/receipts/check?number=${number}&code=${receipt.verification.code}`).set('X-Tenant', 'sunrise').expect(200)).body.data).toEqual({ valid: false });
+      });
+
+      it('student logins (FR-ID-02): created at enrollment, shown once; the student portal; own teachers only; disabled on withdrawal', async () => {
+        fakeDb.modules.push(
+          { code: 'messaging', name: 'Messaging', category: 'business', dependsOn: ['staff'] },
+          { code: 'calendar', name: 'Calendar', category: 'business', dependsOn: ['academic'] },
+        );
+        fakeDb.activate(NORTHFIELD.id, ['messaging', 'calendar']);
+        app.get(ModuleRegistryService).invalidateAll();
+        for (const role of fakeDb.roles) {
+          if (role.archetype === 'admin') role.permissions = [...role.permissions, 'calendar.event.manage', 'enrollment.enroll', 'enrollment.withdraw'];
+        }
+        const s = await school();
+        const a = s.a;
+        // The school's Student role (a base role of every school).
+        fakeDb.roles.push({ id: 'a0000000-0000-4000-8000-000000000079', tenantId: NORTHFIELD.id, name: 'Student', archetype: 'student', permissions: ['student.self.view'] });
+
+        // Students already enrolled get their logins in one go, each shown once.
+        const made = (await a.post('/students/logins', { sectionId: s.f1a.id }).expect(201)).body.data;
+        expect(made.created.map((c: any) => [c.fullName, c.email, c.section])).toEqual([
+          ['Abena Ada', 'stu-0001@northfield.yese.app', 'Form 1 A'],
+          ['Bih Clarisse', 'stu-0002@northfield.yese.app', 'Form 1 A'],
+          ['Che Daniel', 'stu-0003@northfield.yese.app', 'Form 1 A'],
+        ]);
+        expect(made.created[0].temporaryPassword).toEqual(expect.any(String));
+        expect((await a.post('/students/logins', { sectionId: s.f1a.id }).expect(201)).body.data.created).toEqual([]);
+        expect(fakeDb.students.rows.find((r) => r.id === s.ada.id)!.userId).toEqual(expect.any(String));
+
+        // A new student enrolled gets a login with the enrollment.
+        const fon = (await a.post('/students', { firstName: 'Fon', lastName: 'Kum', gender: 'male' }).expect(201)).body.data;
+        const [enrolled] = (await a.post('/enrollment', { sectionId: s.f1b.id, studentIds: [fon.id], enrolledOn: '2026-09-07' }).expect(201)).body.data;
+        expect(enrolled.login).toEqual({ email: 'stu-0005@northfield.yese.app', temporaryPassword: expect.any(String) });
+
+        // Ada signs in, must change her password, then sees her portal.
+        const ada = made.created[0];
+        const first = await signIn(ada.email, 'northfield', ada.temporaryPassword);
+        expect(first.res.body.data.user).toMatchObject({ mustChangePassword: true, permissions: ['student.self.view'] });
+        const h = (token: string) => ({ 'X-Tenant': 'northfield', Authorization: `Bearer ${token}` });
+        await http().post('/api/auth/change-password').set(h(first.token)).send({ currentPassword: ada.temporaryPassword, newPassword: 'AdaStudies2026' }).expect(200);
+        const token = (await signIn(ada.email, 'northfield', 'AdaStudies2026')).token;
+        const portal = (await http().get('/api/portal/me').set(h(token)).expect(200)).body.data;
+        expect(portal).toMatchObject({ student: { fullName: 'Abena Ada', matricule: 'STU-0001' }, section: { label: 'Form 1 A' } });
+        // Not the parent portal, nor anyone's records.
+        await http().get('/api/portal/children').set(h(token)).expect(403);
+        await http().get('/api/students').set(h(token)).expect(403);
+        // The admin is not a student.
+        expect((await a.get('/portal/me').expect(403)).body.error.code).toBe('PERMISSION_DENIED');
+
+        // Messaging: her own teacher, never the administration.
+        const teacherUser = fakeDb.users.find((u) => u.email === 'teacher@northfield.school')!;
+        const admin = fakeDb.users.find((u) => u.email === 'admin@northfield.school')!;
+        const contacts = (await http().get('/api/messaging/contacts').set(h(token)).expect(200)).body.data;
+        expect(contacts.map((c: any) => [c.name, c.kind])).toEqual([['R. Fon', 'staff']]);
+        const msg = (to: string) => http().post('/api/messaging/threads').set(h(token)).send({ recipientUserId: to, subject: 'Homework', body: 'Page 12?' });
+        expect((await msg(admin.id).expect(403)).body.error.code).toBe('MESSAGING_FIREWALL');
+        await msg(teacherUser.id).expect(201);
+
+        // Calendar: events for everyone and for students, never the staff ones.
+        const event = (title: string, audience: string) => a.post('/calendar/events', { title, category: 'other', audience, startDate: '2026-12-10', endDate: null }).expect(201);
+        await event('Sports day', 'students');
+        await event('Staff meeting', 'staff');
+        await event('Parents evening', 'parents');
+        const seen = (await http().get('/api/calendar?from=2026-12-01&to=2026-12-31').set(h(token)).expect(200)).body.data;
+        const titles = seen.items.map((e: any) => e.title);
+        expect(titles).toContain('Sports day');
+        expect(titles).not.toContain('Staff meeting');
+        expect(titles).not.toContain('Parents evening');
+
+        // She leaves: her login stops working.
+        const row = (await a.get(`/enrollment?sectionId=${s.f1a.id}`).expect(200)).body.data.find((e: any) => e.student.id === s.ada.id);
+        await a.post(`/enrollment/${row.id}/withdraw`, { reason: 'Moved away' }).expect(201);
+        const refused = await http().post('/api/auth/login').set('X-Tenant', 'northfield').send({ email: ada.email, password: 'AdaStudies2026' }).expect(403);
+        expect(refused.body.error.code).toBe('ACCOUNT_DISABLED');
+        expect(fakeDb.actions()).toContain('student.logins.created');
+      });
+
+      it('homework (FR-AC-04): the teacher sets work for her own class; students hand in online; late, on paper and grades; parents follow', async () => {
+        fakeDb.modules.push({ code: 'homework', name: 'Homework', category: 'business', dependsOn: ['academic', 'enrollment'] });
+        fakeDb.activate(NORTHFIELD.id, ['staff', 'enrollment', 'assessment', 'results', 'homework']);
+        app.get(ModuleRegistryService).invalidateAll();
+        for (const role of fakeDb.roles) {
+          if (role.archetype === 'admin') role.permissions = [...role.permissions, 'homework.assignment.manage', 'homework.oversee'];
+          if (role.id === ROLE_TEACHER) role.permissions = [...role.permissions, 'homework.assignment.manage'];
+        }
+        const ROLE_PARENT = 'a0000000-0000-4000-8000-000000000069';
+        fakeDb.roles.push({ id: ROLE_PARENT, tenantId: NORTHFIELD.id, name: 'Parent', archetype: 'parent', permissions: ['student.portal.view'] });
+        fakeDb.roles.push({ id: 'a0000000-0000-4000-8000-000000000089', tenantId: NORTHFIELD.id, name: 'Student', archetype: 'student', permissions: ['student.self.view'] });
+        const mother = fakeDb.addUser({ tenantId: NORTHFIELD.id, email: 'mother@northfield.school', firstName: 'Grace', lastName: 'Abena', passwordHash }, [ROLE_PARENT]);
+        const s = await school();
+        const a = s.a;
+        fakeDb.guardianLinks.rows.push({ id: '88888888-8888-4888-8888-888888888891', tenantId: NORTHFIELD.id, userId: mother.id, studentId: s.ada.id, relationship: 'Mother' });
+        const teacher = api(await as('teacher@northfield.school'));
+        const mum = api(await as('mother@northfield.school'));
+
+        // Student logins for Form 1 A; Ada and Bih sign in.
+        const made = (await a.post('/students/logins', { sectionId: s.f1a.id }).expect(201)).body.data.created;
+        const student = async (i: number) => {
+          const first = await signIn(made[i].email, 'northfield', made[i].temporaryPassword);
+          const h = { 'X-Tenant': 'northfield', Authorization: `Bearer ${first.token}` };
+          await http().post('/api/auth/change-password').set(h).send({ currentPassword: made[i].temporaryPassword, newPassword: 'Studies2026x' }).expect(200);
+          return api({ 'X-Tenant': 'northfield', Authorization: `Bearer ${(await signIn(made[i].email, 'northfield', 'Studies2026x')).token}` });
+        };
+        const ada = await student(0);
+        const bih = await student(1);
+
+        // The teacher sees only her own class and subject.
+        expect((await teacher.get('/homework/classes').expect(200)).body.data).toEqual([{ section: { id: s.f1a.id, label: 'Form 1 A' }, subject: { id: s.math.id, name: 'Mathematics' } }]);
+        const week = new Date(Date.now() + 7 * 24 * 3600 * 1000).toISOString();
+        const body = { title: 'Fractions', instructions: 'Exercises 1 to 10.', bookReference: 'New Maths Form 1, page 42', links: ['https://example.org/fractions'], dueAt: week, maxScore: 20, allowLate: false };
+        expect((await teacher.post('/homework', { ...body, sectionId: s.f1a.id, subjectId: s.eng.id }).expect(403)).body.error.code).toBe('NOT_YOUR_CLASS');
+        expect((await teacher.post('/homework', { ...body, sectionId: s.f1b.id, subjectId: s.math.id }).expect(403)).body.error.code).toBe('NOT_YOUR_CLASS');
+        await teacher.post('/homework', { ...body, links: ['javascript:alert(1)'], sectionId: s.f1a.id, subjectId: s.math.id }).expect(400);
+        const draft = (await teacher.post('/homework', { ...body, sectionId: s.f1a.id, subjectId: s.math.id }).expect(201)).body.data;
+        expect(draft.assignment).toMatchObject({ title: 'Fractions', status: 'draft', section: { label: 'Form 1 A' }, subject: { name: 'Mathematics' }, setBy: 'R. Fon' });
+        expect(draft.students.map((l: any) => [l.student.fullName, l.state])).toEqual([
+          ['Abena Ada', 'todo'],
+          ['Bih Clarisse', 'todo'],
+          ['Che Daniel', 'todo'],
+        ]);
+        const id = draft.assignment.id;
+
+        // A draft is invisible to students; no answer before publishing.
+        expect((await ada.get('/homework/mine').expect(200)).body.data).toEqual([]);
+        expect((await ada.put(`/homework/${id}/answer`, { text: 'Done' }).expect(404)).body.error.code).toBe('ASSIGNMENT_NOT_FOUND');
+        await teacher.post(`/homework/${id}/publish`).expect(200);
+        expect((await teacher.post(`/homework/${id}/publish`).expect(409)).body.error.code).toBe('NOT_DRAFT');
+
+        // Ada hands in online, then replaces her answer; the parent sees it.
+        expect((await ada.put(`/homework/${id}/answer`, {}).expect(400)).body.error).toBeDefined();
+        await ada.put(`/homework/${id}/answer`, { text: 'First try' }).expect(200);
+        const handed = (await ada.put(`/homework/${id}/answer`, { text: 'All ten exercises', link: 'https://drive.example.org/ada.pdf' }).expect(200)).body.data;
+        expect(handed).toMatchObject({ title: 'Fractions', state: 'submitted', submission: { text: 'All ten exercises', late: false, onPaper: false } });
+        const family = (await mum.get('/homework/children').expect(200)).body.data;
+        expect(family).toEqual([{ student: { id: s.ada.id, fullName: 'Abena Ada' }, work: [expect.objectContaining({ title: 'Fractions', state: 'submitted' })] }]);
+        // Eto (Form 1 B) never sees Form 1 A's work; a student is not a teacher.
+        await ada.get('/homework').expect(403);
+        await mum.get('/homework/mine').expect(403);
+
+        // Answered work cannot be deleted; the maximum cannot change once graded.
+        expect((await teacher.del(`/homework/${id}`).expect(409)).body.error.code).toBe('HAS_ANSWERS');
+        expect((await teacher.put(`/homework/${id}/grades/${s.ada.id}`, { score: 21 }).expect(400)).body.error).toBeDefined();
+        await teacher.put(`/homework/${id}/grades/${s.ada.id}`, { score: 16.5, feedback: 'Good work' }).expect(200);
+        expect((await teacher.put(`/homework/${id}/grades/${s.eto.id}`, { score: 10 }).expect(404)).body.error.code).toBe('STUDENT_NOT_IN_CLASS');
+        expect((await teacher.patch(`/homework/${id}`, { ...body, maxScore: 10 }).expect(409)).body.error.code).toBe('ALREADY_GRADED');
+        expect((await ada.put(`/homework/${id}/answer`, { text: 'Again' }).expect(409)).body.error).toBeDefined();
+        expect((await ada.get('/homework/mine').expect(200)).body.data[0]).toMatchObject({ state: 'graded', submission: { score: 16.5, feedback: 'Good work', gradedBy: 'R. Fon' } });
+
+        // The deadline passes: no late answers on this one; Che brings his on paper.
+        fakeDb.assignments.rows.find((r) => r.id === id)!.dueAt = new Date(Date.now() - 3600 * 1000);
+        expect((await bih.put(`/homework/${id}/answer`, { text: 'Sorry, late' }).expect(409)).body.error).toBeDefined();
+        await teacher.put(`/homework/${id}/grades/${s.che.id}`, { score: 12 }).expect(200);
+        const detail = (await teacher.get(`/homework/${id}`).expect(200)).body.data;
+        expect(detail.students.map((l: any) => [l.student.fullName, l.state, l.submission?.onPaper ?? null])).toEqual([
+          ['Abena Ada', 'graded', false],
+          ['Bih Clarisse', 'missed', null],
+          ['Che Daniel', 'graded', true],
+        ]);
+
+        // Late work when allowed, flagged as late.
+        fakeDb.assignments.rows.find((r) => r.id === id)!.allowLate = true;
+        expect((await bih.put(`/homework/${id}/answer`, { text: 'Sorry, late' }).expect(200)).body.data).toMatchObject({ state: 'late', submission: { late: true } });
+
+        // Closed: no more answers, grading goes on; the list carries the counts.
+        await teacher.post(`/homework/${id}/close`).expect(200);
+        expect((await bih.put(`/homework/${id}/answer`, { text: 'Again' }).expect(409)).body.error).toBeDefined();
+        await teacher.put(`/homework/${id}/grades/${s.bih.id}`, { score: 8 }).expect(200);
+        const [listed] = (await teacher.get('/homework').expect(200)).body.data;
+        expect(listed).toMatchObject({ id, status: 'closed', summary: expect.objectContaining({ graded: 3 }) });
+
+        // A fresh draft nobody answered can go; the supervisor sees every class; every step is audited.
+        const other = (await a.post('/homework', { ...body, sectionId: s.f1b.id, subjectId: s.eng.id }).expect(201)).body.data.assignment;
+        expect((await teacher.get('/homework').expect(200)).body.data.map((x: any) => x.id)).toEqual([id]);
+        expect((await a.get('/homework').expect(200)).body.data).toHaveLength(2);
+        expect((await teacher.del(`/homework/${other.id}`).expect(403)).body.error.code).toBe('NOT_YOUR_CLASS');
+        await a.del(`/homework/${other.id}`).expect(200);
+        expect(fakeDb.actions()).toEqual(expect.arrayContaining(['homework.created', 'homework.published', 'homework.closed', 'homework.deleted']));
+
+        const sunrise = api(await as('admin@sunrise.school', 'sunrise'));
+        expect((await sunrise.get('/homework').expect(403)).body.error.code).toBe('MODULE_INACTIVE');
       });
 
       it('deleting an open assessment deletes its marks', async () => {

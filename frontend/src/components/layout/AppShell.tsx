@@ -11,12 +11,13 @@ import { useActiveModules } from "@/lib/modules/useModules";
 import { useAppSelector } from "@/store/hooks";
 import GlobalSearch from "@/components/layout/GlobalSearch";
 import NotificationBell from "@/components/layout/NotificationBell";
+import SupportBanner from "@/components/support/SupportBanner";
 import { useTier } from "@/lib/tiers";
 
 type NavItem = {
   href: string;
   label: string;
-  /** null: any signed-in school user; "staff": school users other than parents; "superAdmin": the platform Super Admin only */
+  /** null: any signed-in school user; "staff": school users other than parents and students; "superAdmin": the platform Super Admin only */
   permission: string | null | "staff" | "superAdmin";
   /** shown only while this module is active for the school */
   module?: string;
@@ -32,6 +33,7 @@ const GROUPS: { label: string; items: NavItem[] }[] = [
       { href: "/messages", label: "Messages", permission: null, module: "messaging" },
       { href: "/security", label: "Security", permission: null },
       { href: "/my-children", label: "My children", permission: PERMISSIONS.portalView, module: "student" },
+      { href: "/my-studies", label: "My studies", permission: PERMISSIONS.studentSelf, module: "student" },
     ],
   },
   {
@@ -43,6 +45,7 @@ const GROUPS: { label: string; items: NavItem[] }[] = [
       { href: "/staff-attendance", label: "Staff attendance", permission: "staff", module: "staffattendance" },
       { href: "/payroll", label: "Payroll", permission: "staff", module: "payroll" },
       { href: "/enrollment", label: "Classes", permission: PERMISSIONS.studentView, module: "enrollment" },
+      { href: "/clubs", label: "Clubs & teams", permission: PERMISSIONS.clubsView, module: "clubs" },
     ],
   },
   {
@@ -51,6 +54,7 @@ const GROUPS: { label: string; items: NavItem[] }[] = [
       { href: "/academic", label: "Academic structure", permission: PERMISSIONS.academicView, module: "academic" },
       { href: "/timetable", label: "Timetable", permission: PERMISSIONS.academicView, module: "timetable" },
       { href: "/syllabus", label: "Syllabus progress", permission: PERMISSIONS.academicView, module: "syllabus" },
+      { href: "/homework", label: "Homework", permission: PERMISSIONS.homeworkManage, module: "homework" },
       { href: "/attendance", label: "Attendance", permission: PERMISSIONS.attendanceTake, module: "attendance" },
       { href: "/assessment", label: "Assessments & marks", permission: PERMISSIONS.academicView, module: "assessment" },
       { href: "/results", label: "Results", permission: PERMISSIONS.resultsCompute, module: "results" },
@@ -112,9 +116,12 @@ export default function AppShell({ children }: { children: ReactNode }) {
     label: g.label,
     items: g.items.map((item) => ({ ...item, label: labelOf(item) })).filter((item) => {
       if (item.module && !activeModules.has(item.module)) return false;
+      // A support session never touches the person's own second factor; the Super Admin sets up theirs from the platform.
+      if (item.href === "/security") return !user.support;
       if (item.permission === null) return !user.isSuperAdmin || Boolean(user.school);
       if (item.permission === "superAdmin") return user.isSuperAdmin;
-      if (item.permission === "staff") return Boolean(user.school) && user.permissions.some((p) => p !== PERMISSIONS.portalView);
+      // Staff: anyone holding a permission other than the family portals' (parents, students).
+      if (item.permission === "staff") return Boolean(user.school) && user.permissions.some((p) => p !== PERMISSIONS.portalView && p !== PERMISSIONS.studentSelf);
       return can(user, item.permission);
     }),
   })).filter((g) => g.items.length > 0);
@@ -230,7 +237,8 @@ export default function AppShell({ children }: { children: ReactNode }) {
             </div>
           </div>
         </header>
-        {user.mfa?.required && !user.mfa.enabled && pathname !== "/security" && (
+        <SupportBanner user={user} />
+        {user.mfa?.required && !user.mfa.enabled && !user.support && pathname !== "/security" && (
           <div role="status" className="border-b border-warn/30 bg-warn-bg px-4 py-2.5 text-sm text-warn sm:px-8 print:hidden">
             Your school requires two-step verification for people who handle money. Until you set it up, your finance permissions are paused.{" "}
             <Link href="/security" className="font-semibold underline">

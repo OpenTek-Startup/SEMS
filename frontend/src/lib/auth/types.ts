@@ -16,6 +16,8 @@ export interface AuthUser {
   permissions: string[];
   /** second factor: required where the school asks it of finance users; withheld = permissions given back once it is on */
   mfa?: { enabled: boolean; required: boolean; withheld: string[] };
+  /** set when the platform Super Admin is using this session to support the school */
+  support?: { superAdminName: string; reason: string; readOnly: boolean; endsAt: string } | null;
 }
 
 /** A correct password for someone with a second factor: the code is asked next. */

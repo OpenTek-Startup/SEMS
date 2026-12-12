@@ -16,6 +16,8 @@ import {
 import { PERMISSIONS, useCan } from "@/lib/auth/permissions";
 import { useActiveModules } from "@/lib/modules/useModules";
 import { useAppSelector } from "@/store/hooks";
+import { useGetDepartmentsQuery } from "@/lib/api/hrApi";
+import { ContractForm, DepartmentsPanel, EndingContracts, contractSummary } from "@/components/staff/HrPanels";
 import { fieldClass, labelClass, primaryButtonClass, secondaryButtonClass } from "@/components/ui/styles";
 
 const CATEGORY_LABEL: Record<StaffCategory, string> = {
@@ -38,7 +40,7 @@ function useDebounced<T>(value: T, ms = 300): T {
   return settled;
 }
 
-type Panel = { kind: "create" } | { kind: "edit"; member: StaffMember } | null;
+type Panel = { kind: "create" } | { kind: "edit"; member: StaffMember } | { kind: "contract"; member: StaffMember } | null;
 
 /** /staff — staff records of the school (module "staff", needs staff.record.view). */
 export default function StaffDirectory() {
@@ -58,6 +60,8 @@ export default function StaffDirectory() {
     { skip: !canView || !moduleOn },
   );
   const [panel, setPanel] = useState<Panel>(null);
+  const departments = useGetDepartmentsQuery(undefined, { skip: !canView || !moduleOn });
+  const departmentName = new Map((departments.data ?? []).map((d) => [d.id, d.name]));
   const [actionError, setActionError] = useState<string | null>(null);
   const [setStaffStatus] = useSetStaffStatusMutation();
 
@@ -124,7 +128,8 @@ export default function StaffDirectory() {
           )}
         </div>
 
-        {panel && (
+        {panel?.kind === "contract" && <ContractForm key={`c-${panel.member.id}`} member={panel.member} onDone={() => setPanel(null)} />}
+        {panel && panel.kind !== "contract" && (
           <StaffForm
             key={panel.kind === "edit" ? panel.member.id : "new"}
             member={panel.kind === "edit" ? panel.member : null}
@@ -204,6 +209,7 @@ export default function StaffDirectory() {
                   <th className="px-4 py-3 font-semibold">Name</th>
                   <th className="px-4 py-3 font-semibold">Position</th>
                   <th className="px-4 py-3 font-semibold">Hired</th>
+                  <th className="px-4 py-3 font-semibold">Department &amp; contract</th>
                   <th className="px-4 py-3 font-semibold">Account</th>
                   <th className="px-4 py-3 font-semibold">
                     <span className="sr-only">Actions</span>
@@ -227,6 +233,10 @@ export default function StaffDirectory() {
                     </td>
                     <td className="px-4 py-3 text-xs text-muted">{formatDay(m.hireDate)}</td>
                     <td className="px-4 py-3 text-xs">
+                      <p>{(m.departmentId && departmentName.get(m.departmentId)) || <span className="text-muted">No department</span>}</p>
+                      <p className="text-muted">{contractSummary(m) ?? "No contract recorded"}</p>
+                    </td>
+                    <td className="px-4 py-3 text-xs">
                       {m.account ? (
                         <span title="Signs in with this account">{m.account.email}</span>
                       ) : (
@@ -242,6 +252,9 @@ export default function StaffDirectory() {
                             className={secondaryButtonClass}
                           >
                             Edit
+                          </button>
+                          <button type="button" onClick={() => setPanel({ kind: "contract", member: m })} className={secondaryButtonClass}>
+                            Contract
                           </button>
                           <button type="button" onClick={() => void toggleStatus(m)} className={secondaryButtonClass}>
                             {m.status === "active" ? "Has left" : "Reactivate"}
@@ -260,6 +273,8 @@ export default function StaffDirectory() {
             {rows.length} staff member{rows.length === 1 ? "" : "s"}
           </p>
         )}
+        <EndingContracts />
+        <DepartmentsPanel />
       </main>
     </div>
   );

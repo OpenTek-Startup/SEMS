@@ -12,6 +12,7 @@ import { currentTenantId } from '../../core/tenancy/tenant-context';
 import { TenantPrismaService } from '../../core/tenancy/tenant-prisma.service';
 import {
   assembleClasses,
+  checkPrerequisites,
   checkRange,
   checkYearLength,
   cleanName,
@@ -473,6 +474,43 @@ export class AcademicService {
     await this.db.subject.delete({ where: { id } });
     await this.log(actor, 'academic.subject.deleted', 'subject', id, { name: subject.name, code: subject.code }, ip);
     return { id, deleted: true };
+  }
+
+  // ======================================================= prerequisites
+
+  /** Every subject that requires others (FR-AC-01), with the subjects it requires. */
+  async prerequisites(): Promise<{ subject: { id: string; code: string; name: string }; requires: { id: string; code: string; name: string }[] }[]> {
+    this.requireSchool();
+    const [subjects, rows] = await Promise.all([
+      this.db.subject.findMany({ select: SUBJECT_SELECT }) as Promise<{ id: string; code: string; name: string }[]>,
+      this.db.subjectPrerequisite.findMany({ select: { subjectId: true, requiresId: true } }) as Promise<{ subjectId: string; requiresId: string }[]>,
+    ]);
+    const byId = new Map(subjects.map((s) => [s.id, { id: s.id, code: s.code, name: s.name }]));
+    const out = new Map<string, { id: string; code: string; name: string }[]>();
+    for (const r of rows) if (byId.has(r.subjectId) && byId.has(r.requiresId)) out.set(r.subjectId, [...(out.get(r.subjectId) ?? []), byId.get(r.requiresId)!]);
+    return [...out.entries()]
+      .map(([id, requires]) => ({ subject: byId.get(id)!, requires: requires.sort((a, b) => a.name.localeCompare(b.name)) }))
+      .sort((a, b) => a.subject.name.localeCompare(b.subject.name));
+  }
+
+  /** Replaces the subjects a subject requires; [] clears them. */
+  async setPrerequisites(actor: AuthContext, subjectId: string, requiresIds: string[], ip: string | null) {
+    const tenantId = this.requireSchool();
+    const subject = await this.findSubject(subjectId);
+    const requires = [...new Set(requiresIds)];
+    const [subjects, rows] = await Promise.all([
+      this.db.subject.findMany({ select: SUBJECT_SELECT }) as Promise<{ id: string; code: string; name: string }[]>,
+      this.db.subjectPrerequisite.findMany({ select: { subjectId: true, requiresId: true } }) as Promise<{ subjectId: string; requiresId: string }[]>,
+    ]);
+    const edges = new Map<string, string[]>();
+    for (const r of rows) if (r.subjectId !== subjectId) edges.set(r.subjectId, [...(edges.get(r.subjectId) ?? []), r.requiresId]);
+    const problem = checkPrerequisites(subjectId, requires, new Set(subjects.map((s) => s.id)), edges);
+    if (problem) throw fail(problem.code === 'SUBJECT_NOT_FOUND' ? 404 : 400, problem);
+    await this.db.subjectPrerequisite.deleteMany({ where: { subjectId } });
+    if (requires.length) await this.db.subjectPrerequisite.createMany({ data: requires.map((requiresId) => ({ tenantId, subjectId, requiresId })) });
+    const names = subjects.filter((s) => requires.includes(s.id)).map((s) => s.name);
+    await this.log(actor, 'academic.subject.prerequisites', 'subject', subjectId, { subject: subject.name, requires: names }, ip);
+    return { subject: { id: subject.id, code: subject.code, name: subject.name }, requires: subjects.filter((s) => requires.includes(s.id)).map((s) => ({ id: s.id, code: s.code, name: s.name })) };
   }
 
   // ============================================================= helpers

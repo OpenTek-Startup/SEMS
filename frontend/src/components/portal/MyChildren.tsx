@@ -3,7 +3,10 @@
 import Link from "next/link";
 import { apiErrorMessage } from "@/lib/api/baseApi";
 import { francs } from "@/lib/api/financeApi";
+import { useGetChildrenHomeworkQuery } from "@/lib/api/homeworkApi";
 import { useGetChildrenQuery, type Child } from "@/lib/api/portalApi";
+import { useModuleActive } from "@/lib/modules/useModules";
+import { WorkCards } from "@/components/homework/WorkCards";
 import { PERMISSIONS, useCan } from "@/lib/auth/permissions";
 import { formatGpa, vocabulary } from "@/lib/tiers";
 
@@ -43,6 +46,7 @@ export default function MyChildren() {
             {children.data!.map((c) => (
               <ChildCard key={c.student.id} child={c} />
             ))}
+            <ChildrenHomework />
           </div>
         )}
       </main>
@@ -50,7 +54,25 @@ export default function MyChildren() {
   );
 }
 
-function ChildCard({ child: c }: { child: Child }) {
+/** Each child's homework (module "homework"), read only. */
+function ChildrenHomework() {
+  const active = useModuleActive("homework");
+  const work = useGetChildrenHomeworkQuery(undefined, { skip: !active });
+  if (!active || !work.data || work.data.length === 0) return null;
+  return (
+    <>
+      {work.data.map((c) => (
+        <section key={c.student.id} aria-label={`Homework of ${c.student.fullName}`} className="rounded-xl border border-line bg-white p-5">
+          <h2 className="text-lg font-semibold">Homework · {c.student.fullName}</h2>
+          <WorkCards work={c.work} canAnswer={false} />
+        </section>
+      ))}
+    </>
+  );
+}
+
+/** One child (or, in the student portal, the student): results, attendance, fees. */
+export function ChildCard({ child: c, reportHref }: { child: Child; reportHref?: (termId: string) => string }) {
   const tier = c.results?.find((t) => t.grading)?.grading?.tier ?? "secondary";
   const words = vocabulary(tier);
   const gpa = c.results?.some((t) => t.grading?.gpa) ?? false;
@@ -103,7 +125,7 @@ function ChildCard({ child: c }: { child: Child }) {
                         <td className="px-3 py-1.5 text-xs">{t.appreciation ?? "Not classified"}</td>
                         <td className="px-3 py-1.5 text-right">
                           <Link
-                            href={`/my-children/${c.student.id}/report-card/${t.termId}`}
+                            href={reportHref ? reportHref(t.termId) : `/my-children/${c.student.id}/report-card/${t.termId}`}
                             className="text-xs font-semibold text-brand hover:underline"
                           >
                             {words.card}
@@ -138,6 +160,19 @@ function ChildCard({ child: c }: { child: Child }) {
           {c.fees && (
             <section>
               <h3 className="text-xs font-semibold uppercase tracking-wider text-muted">School fees</h3>
+              {(c.fees.reductions ?? []).length > 0 && (
+                <ul className="mt-2 space-y-0.5 text-xs text-ok">
+                  {c.fees.reductions!.map((r) => (
+                    <li key={r.label} className="flex justify-between gap-2">
+                      <span>{r.label}</span>
+                      <span className="font-mono">− {francs(r.amount)}</span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {(c.fees.credit ?? 0) > 0 && (
+                <p className="mt-2 text-xs text-warn">{francs(c.fees.credit)} paid beyond what is now due: ask the finance office about a refund.</p>
+              )}
               {c.fees.due === 0 ? (
                 <p className="mt-2 text-sm text-muted">Nothing due this year.</p>
               ) : (

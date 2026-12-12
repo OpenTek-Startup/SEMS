@@ -7,6 +7,8 @@ export const ALLOW_PENDING_PASSWORD_CHANGE = 'auth:allow-pending-password-change
 export const REQUIRED_PERMISSIONS = 'auth:required-permissions';
 export const REQUIRED_MODULES = 'auth:required-modules';
 export const SUPER_ADMIN_ONLY = 'auth:super-admin-only';
+export const ALLOW_IN_READ_ONLY_SUPPORT = 'auth:allow-in-read-only-support';
+export const NOT_IN_SUPPORT = 'auth:not-in-support';
 
 /**
  * Every route requires a signed-in user by default (global AuthGuard).
@@ -39,6 +41,12 @@ export const RequireModule = (...codes: [string, ...string[]]) => SetMetadata(RE
 
 /** Platform routes: only the Super Admin, signed in with no school. */
 export const SuperAdminOnly = () => SetMetadata(SUPER_ADMIN_ONLY, true);
+
+/** A change a read-only support session may still make (ending it). */
+export const AllowInReadOnlySupport = () => SetMetadata(ALLOW_IN_READ_ONLY_SUPPORT, true);
+
+/** Never through a support session, even one allowed to change things: the person's own password and second factor. */
+export const NotInSupport = () => SetMetadata(NOT_IN_SUPPORT, true);
 
 /** Injects the caller's AuthContext into a controller method. */
 export const CurrentAuth = createParamDecorator(

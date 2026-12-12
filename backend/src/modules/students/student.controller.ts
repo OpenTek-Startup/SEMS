@@ -3,7 +3,16 @@ import type { Request } from 'express';
 import type { AuthContext } from '../../core/auth/auth.types';
 import { CurrentAuth, RequireModule, RequirePermission } from '../../core/auth/decorators';
 import { CreateStudentDto, ListStudentsQueryDto, SetStudentStatusDto, UpdateStudentDto } from './dto/student.dto';
+import { IsOptional, IsUUID } from 'class-validator';
+import { StudentAccountsService } from './student-accounts.service';
 import { StudentService } from './student.service';
+
+export class StudentLoginsDto {
+  /** only this section; leave out for every enrolled student */
+  @IsOptional()
+  @IsUUID('all', { message: 'sectionId must be an id.' })
+  sectionId?: string;
+}
 
 const ip = (req: Request) => req.ip ?? null;
 const VIEW = 'student.record.view';
@@ -15,7 +24,8 @@ const EDIT = 'student.record.edit';
  *   GET   /students/:id                                       one record, with its enrollment history
  *   POST  /students                                           create
  *   PATCH /students/:id                                       edit
- *   PATCH /students/:id/status                                { status } active / inactive (has left)
+ *   PATCH /students/:id/status                                { status } active / inactive (has left); inactive disables the student's login
+ *   POST  /students/logins    { sectionId? }                   logins for enrolled students who have none (secondary, university; FR-ID-02)
  *
  * Reading needs student.record.view; every change needs student.record.edit.
  */
@@ -23,7 +33,10 @@ const EDIT = 'student.record.edit';
 @RequirePermission(VIEW)
 @Controller('students')
 export class StudentController {
-  constructor(private readonly students: StudentService) {}
+  constructor(
+    private readonly students: StudentService,
+    private readonly accounts: StudentAccountsService,
+  ) {}
 
   @Get()
   list(@Query() query: ListStudentsQueryDto) {
@@ -54,12 +67,20 @@ export class StudentController {
 
   @Patch(':id/status')
   @RequirePermission(EDIT)
-  setStatus(
+  async setStatus(
     @CurrentAuth() auth: AuthContext,
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: SetStudentStatusDto,
     @Req() req: Request,
   ) {
-    return this.students.setStatus(auth, id, dto.status, ip(req));
+    const result = await this.students.setStatus(auth, id, dto.status, ip(req));
+    if (dto.status === 'inactive') await this.accounts.disableFor(id);
+    return result;
+  }
+
+  @Post('logins')
+  @RequirePermission(EDIT)
+  logins(@CurrentAuth() auth: AuthContext, @Body() dto: StudentLoginsDto, @Req() req: Request) {
+    return this.accounts.createMissing(auth, dto.sectionId, ip(req));
   }
 }

@@ -12,6 +12,10 @@ import {
   computeAnnual,
   percent,
   studentYear,
+  passedSubjects,
+  transcriptNumber,
+  transcriptTotals,
+  transcriptYear,
   termSummary,
   type ResultAssessment,
   type ResultMark,
@@ -379,5 +383,47 @@ describe("one student's year", () => {
     expect(nobody.terms[0].result).toBeNull();
     expect(nobody.annual).toBeNull();
     expect(studentYear([], 'eto')).toEqual({ terms: [], annual: null, classified: 0 });
+  });
+});
+
+describe('transcripts', () => {
+  const t1 = { termId: 't1', name: 'First Term', published: true, results: computeTerm(input) };
+  const better = computeTerm({ ...input, marks: input.marks.map((m) => (m.studentId === 'eto' && m.assessmentId.startsWith('m') ? { ...m, score: m.assessmentId === 'm1' ? 18 : 36 } : m)) });
+  const t2 = { termId: 't2', name: 'Second Term', published: true, results: better };
+  const draft = { termId: 't3', name: 'Third Term', published: false, results: better };
+  const year = { id: 'y1', name: '2026-2027' };
+
+  it('uses published terms only: term averages, each subject over the year, year average, rank and decision', () => {
+    const y = transcriptYear(year, 'Form 1 A', [t1, t2, draft], 'eto')!;
+    expect(y.terms).toEqual([
+      { name: 'First Term', average: 6.86, rank: 4 },
+      { name: 'Second Term', average: 13.71, rank: 3 },
+    ]);
+    // MATH 6 then 18 -> 12; ENG 8 twice; CIV never marked.
+    expect(y.subjects.map((s) => [s.code, s.average, s.passed])).toEqual([
+      ['CIV', null, null],
+      ['ENG', 8, false],
+      ['MATH', 12, true],
+    ]);
+    expect(y).toMatchObject({ section: 'Form 1 A', average: 10.29, rank: 4, classSize: 5, decision: 'promoted', gpa: null, credits: null });
+    expect(transcriptYear(year, 'Form 1 A', [draft], 'eto')).toBeNull();
+    expect(transcriptYear(year, 'Form 1 A', [t1], 'nobody')).toBeNull();
+  });
+
+  it('adds the years up; numbers transcripts; knows the subjects passed before a year', () => {
+    const y1 = transcriptYear(year, 'Form 1 A', [t1], 'eto')!;
+    const y2 = transcriptYear({ id: 'y2', name: '2027-2028' }, 'Form 2 A', [t2], 'eto')!;
+    expect(transcriptTotals([y1, y2])).toEqual({ average: round2((6.86 + 13.71) / 2), cgpa: null, credits: null });
+    expect(transcriptNumber(2026, 4)).toBe('TR-2026-00004');
+    const mathId = y2.subjects.find((s) => s.code === 'MATH')!.subjectId;
+    const passed = passedSubjects(
+      [
+        { ...y1, startDate: '2026-09-07' },
+        { ...y2, startDate: '2027-09-06' },
+      ],
+      '2027-09-06',
+    );
+    expect(passed.has(mathId)).toBe(false); // MATH 6 in the first year
+    expect(passedSubjects([{ ...y2, startDate: '2027-09-06' }], '2028-09-04').has(mathId)).toBe(true);
   });
 });
