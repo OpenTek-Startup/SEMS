@@ -12,6 +12,7 @@ type Row = Record<string, any>;
 
 function matches(row: Row, where: Row = {}): boolean {
   return Object.entries(where).every(([key, expected]) => {
+    if (key === 'OR') return (expected as Row[]).some((w) => matches(row, w));
     const actual = row[key];
     if (expected === null) return actual === null || actual === undefined;
     if (expected instanceof Date) return actual?.getTime() === expected.getTime();
@@ -22,9 +23,11 @@ function matches(row: Row, where: Row = {}): boolean {
       if ('in' in expected) checks.push((expected.in as unknown[]).includes(actual));
       if ('notIn' in expected) checks.push(!(expected.notIn as unknown[]).includes(actual));
       if ('not' in expected) checks.push(actual !== expected.not);
-      if ('gte' in expected) checks.push(actual >= expected.gte);
-      if ('lt' in expected) checks.push(actual < expected.lt);
-      if ('lte' in expected) checks.push(actual <= expected.lte);
+      // Like SQL: null is never greater or smaller than anything.
+      const some = actual !== null && actual !== undefined;
+      if ('gte' in expected) checks.push(some && actual >= expected.gte);
+      if ('lt' in expected) checks.push(some && actual < expected.lt);
+      if ('lte' in expected) checks.push(some && actual <= expected.lte);
       if ('has' in expected) checks.push(Array.isArray(actual) && actual.includes(expected.has));
       if ('startsWith' in expected) checks.push(typeof actual === 'string' && actual.startsWith(expected.startsWith));
       return checks.length > 0 && checks.every(Boolean);
@@ -196,6 +199,10 @@ export class FakeAuthDb {
   readonly clubs = new FakeTable(true, { description: null, meets: null, capacity: null, patronId: null, active: true }, true);
   readonly clubMemberships = new FakeTable(true, { role: 'member', leftOn: null, leftReason: null }, true);
   readonly departments = new FakeTable(true, { headStaffId: null }, true);
+  readonly mobileMoneyAccounts = new FakeTable(true, { environment: 'sandbox', enabled: false, portal: true, sealedKeys: null, keyHint: null }, true);
+  readonly mobileMoneyRequests = new FakeTable(true, {
+    status: 'pending', transactionId: null, failureReason: null, paymentId: null, settlingAt: null, checkedAt: null, completedAt: null,
+  }, true);
   /** Finance */
   readonly feeItems = new FakeTable(true, { classId: null, dueDate: null }, true);
   readonly payments = new FakeTable(true, { reference: null, voidedAt: null, voidedByName: null, voidReason: null }, true);
@@ -314,6 +321,8 @@ export class FakeAuthDb {
       this.clubs,
       this.clubMemberships,
       this.departments,
+      this.mobileMoneyAccounts,
+      this.mobileMoneyRequests,
       this.supportSessions,
       this.siblingDiscounts,
       this.invoices,
@@ -628,6 +637,8 @@ export class FakeAuthDb {
       club: this.clubs.ops,
       clubMembership: this.clubMemberships.ops,
       department: this.departments.ops,
+      mobileMoneyAccount: this.mobileMoneyAccounts.ops,
+      mobileMoneyRequest: this.mobileMoneyRequests.ops,
       siblingDiscount: this.siblingDiscounts.ops,
       invoice: this.invoices.ops,
       timetablePeriod: this.timetablePeriods.ops,

@@ -26,6 +26,12 @@ export default () => ({
   security: {
     dataKey: process.env.DATA_KEY || undefined,
   },
+  // Mobile Money (SRS FR-FN-03). The simulator moves no money: for demos and
+  // tests only. PUBLIC_API_URL is where providers call back (https://…/api).
+  mobileMoney: {
+    simulator: process.env.MOBILE_MONEY_SIMULATOR === 'true' || (process.env.NODE_ENV ?? 'development') !== 'production',
+    publicApiUrl: process.env.PUBLIC_API_URL || undefined,
+  },
   // Outside channels of notifications (SRS FR-CM-03). Each is used only when
   // its variables are set; NOTIFY_SANDBOX=true pretends every one works.
   notify: {

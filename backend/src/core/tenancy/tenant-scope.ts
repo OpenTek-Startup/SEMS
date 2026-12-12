@@ -51,6 +51,8 @@ export const TENANT_OWNED_MODELS = new Set<string>([
   'Club',
   'ClubMembership',
   'Department',
+  'MobileMoneyAccount',
+  'MobileMoneyRequest',
   'SubjectPrerequisite',
   // Finance
   'FeeItem',

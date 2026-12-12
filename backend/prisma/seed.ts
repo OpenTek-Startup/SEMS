@@ -171,6 +171,7 @@ const PERMISSIONS: Record<string, string> = {
   'results.transcript.issue': 'Issue and void official transcripts',
   'finance.fees.manage': 'Manage fee structures',
   'finance.payment.record': 'Record payments',
+  'finance.mobile_money.manage': "Set up the school's Mobile Money account (provider and keys)",
   'finance.payment.void': 'Void or reverse payments',
   'finance.report.view': 'View finance reports',
   'finance.reduction.manage': 'Grant and revoke scholarships and bursaries; set the sibling discount',
@@ -201,6 +202,7 @@ const BURSAR_PERMISSIONS = [
   'finance.report.view',
   'finance.reduction.manage',
   'finance.invoice.issue',
+  'finance.mobile_money.manage',
   'budget.expense.record',
   'budget.report.view',
   'inventory.sale.record',
@@ -1497,6 +1499,18 @@ async function seedClubs(tenantId: string) {
 }
 
 /**
+ * Mobile Money at the demo schools (FR-FN-03): the simulator, switched on for
+ * the portal, so parents can try paying fees (no money moves; numbers ending
+ * in 00 are declined, in 99 never answered). Never overwrites a real setup.
+ */
+async function seedMobileMoney(tenantId: string, adminName: string) {
+  if (await prisma.mobileMoneyAccount.findFirst({ where: { tenantId }, select: { id: true } })) return;
+  await prisma.mobileMoneyAccount.create({
+    data: { tenantId, provider: 'simulator', environment: 'sandbox', enabled: true, portal: true, updatedByName: adminName },
+  });
+}
+
+/**
  * Messaging at the demo schools (module "messaging"): switched on, with one
  * conversation between a parent and a teacher of their child this year, so
  * both see how it works. Skipped when the school already has conversations.
@@ -1987,6 +2001,7 @@ async function main() {
     if (TIMETABLE_DEMO.includes(s.slug)) await seedHomework(tenant.id);
     if (TIMETABLE_DEMO.includes(s.slug)) await seedHr(tenant.id);
     if (TIMETABLE_DEMO.includes(s.slug)) await seedClubs(tenant.id);
+    if (TIMETABLE_DEMO.includes(s.slug)) await seedMobileMoney(tenant.id, `${s.adminFirst} ${s.adminLast}`);
     if (TIMETABLE_DEMO.includes(s.slug)) await seedStudentLogins(tenant.id, s.slug, s.type, passwordHash, createdAccounts);
     await seedAnalytics(tenant.id);
   }

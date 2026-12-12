@@ -70,6 +70,7 @@ export const PERMISSIONS = {
   feesManage: "finance.fees.manage",
   paymentRecord: "finance.payment.record",
   paymentVoid: "finance.payment.void",
+  mobileMoneyManage: "finance.mobile_money.manage",
   reductionManage: "finance.reduction.manage",
   invoiceIssue: "finance.invoice.issue",
   guardianManage: "student.guardian.manage",

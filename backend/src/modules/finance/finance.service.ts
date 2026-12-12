@@ -1,4 +1,5 @@
 import { BadRequestException, ConflictException, HttpException, Injectable, NotFoundException } from '@nestjs/common';
+import type { Prisma } from '../../generated/prisma/client';
 import { AuditService } from '../../core/audit/audit.service';
 import { ModuleRegistryService } from '../../core/modules/module-registry.service';
 import { DataKeys } from '../../core/security/data-keys.service';
@@ -30,7 +31,7 @@ function fail(status: 400 | 404 | 409, problem: Problem): HttpException {
   return new BadRequestException(problem);
 }
 
-type Year = { id: string; name: string; startDate: Date };
+export type Year = { id: string; name: string; startDate: Date };
 
 /** Fee lines after reductions, as balanceOf reads them. */
 const netFees = (lines: readonly FeeLine[]) => lines.map((l) => ({ amount: l.net, dueDate: l.dueDate }));
@@ -360,36 +361,71 @@ export class FinanceService {
     if (problem) throw fail(problem.code === 'PAYMENT_INVALID' ? 400 : 409, problem);
 
     const user = await this.db.user.findFirst({ where: { id: actor.userId }, select: { firstName: true, lastName: true } });
-    const recordedByName = user ? `${user.firstName} ${user.lastName}` : 'Unknown';
-    const receiptYear = new Date(year.startDate).getUTCFullYear();
+    const id = await this.recordReceived({
+      tenantId,
+      year,
+      studentId: dto.studentId,
+      studentName: statement.student.fullName,
+      amount: dto.amount,
+      method: dto.method,
+      reference: dto.reference?.trim() || null,
+      paidOn,
+      recordedByUserId: actor.userId,
+      recordedByName: user ? `${user.firstName} ${user.lastName}` : 'Unknown',
+      ip,
+    });
+    return this.receipt(id);
+  }
+
+  /**
+   * Writes a payment with the next receipt number and audits it. Used by the
+   * desk (after its checks) and by Mobile Money once the operator confirms:
+   * money received is recorded even if it is now more than the balance (the
+   * statement then shows a credit).
+   */
+  async recordReceived(p: {
+    tenantId: string;
+    year: { id: string; startDate: Date | string };
+    studentId: string;
+    studentName: string;
+    amount: number;
+    method: PaymentMethod;
+    reference: string | null;
+    paidOn: string;
+    recordedByUserId: string;
+    recordedByName: string;
+    ip: string | null;
+    detail?: Prisma.InputJsonObject;
+  }): Promise<string> {
+    const receiptYear = new Date(p.year.startDate).getUTCFullYear();
     // Every receipt of the school: nextSequence keeps those of this year's series.
     const issued = await this.db.payment.findMany({ select: { receiptNumber: true } });
-    const number = receiptNumber(receiptYear, nextSequence(issued.map((p) => p.receiptNumber), receiptYear));
+    const number = receiptNumber(receiptYear, nextSequence(issued.map((x) => x.receiptNumber), receiptYear));
     const row = await this.db.payment.create({
       data: {
-        tenantId,
-        academicYearId: year.id,
-        studentId: dto.studentId,
-        amount: dto.amount,
-        method: dto.method,
-        reference: dto.reference?.trim() || null,
+        tenantId: p.tenantId,
+        academicYearId: p.year.id,
+        studentId: p.studentId,
+        amount: p.amount,
+        method: p.method,
+        reference: p.reference,
         receiptNumber: number,
-        paidOn: parseDay(paidOn)!,
-        recordedByUserId: actor.userId,
-        recordedByName,
+        paidOn: parseDay(p.paidOn)!,
+        recordedByUserId: p.recordedByUserId,
+        recordedByName: p.recordedByName,
       },
       select: { id: true },
     });
     await this.audit.record({
       action: 'finance.payment.recorded',
-      tenantId: actor.tenantId,
-      actorUserId: actor.userId,
+      tenantId: p.tenantId,
+      actorUserId: p.recordedByUserId,
       entity: 'payment',
       entityId: row.id,
-      detail: { receipt: number, student: statement.student.fullName, amount: dto.amount, method: dto.method },
-      ipAddress: ip,
+      detail: { receipt: number, student: p.studentName, amount: p.amount, method: p.method, ...(p.detail ?? {}) },
+      ipAddress: p.ip,
     });
-    return this.receipt(row.id);
+    return row.id;
   }
 
   async receipt(paymentId: string): Promise<ReceiptView> {
@@ -571,7 +607,8 @@ export class FinanceService {
   }
 
   /** The given academic year, or the current one. */
-  private async findYear(yearId?: string): Promise<Year> {
+  /** The year asked for, or the current one; 404 when missing. */
+  async findYear(yearId?: string): Promise<Year> {
     const row = yearId
       ? await this.db.academicYear.findFirst({ where: { id: yearId }, select: { id: true, name: true, startDate: true } })
       : await this.db.academicYear.findFirst({ where: { isCurrent: true }, select: { id: true, name: true, startDate: true } });

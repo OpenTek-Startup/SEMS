@@ -79,6 +79,14 @@ class EnvironmentVariables {
   @IsIn(['allow', 'deny'])
   TENANT_HEADER?: string;
 
+  @IsOptional()
+  @IsIn(['true', 'false'])
+  MOBILE_MONEY_SIMULATOR?: string;
+
+  @IsOptional()
+  @IsUrl({ require_tld: false, protocols: ['https', 'http'] }, { message: 'PUBLIC_API_URL must be the API address, such as https://yese-api.onrender.com/api' })
+  PUBLIC_API_URL?: string;
+
   // Behind a hosting proxy: how many proxies to trust for the client
   // address (sign-in limit, audit log). Leave out when not behind one.
   @IsOptional()

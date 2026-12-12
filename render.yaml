@@ -28,6 +28,11 @@ services:
       # Render's proxy, then the web app's /api forwarding, sit in front of the API.
       - key: TRUST_PROXY
         value: "2"
+      # Demo: Mobile Money by the simulator (no money moves), and where providers call back.
+      - key: MOBILE_MONEY_SIMULATOR
+        value: "true"
+      - key: PUBLIC_API_URL
+        sync: false
       - key: JWT_SECRET
         generateValue: true
       - key: JWT_EXPIRES_IN

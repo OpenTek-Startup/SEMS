@@ -2687,6 +2687,87 @@ describe('YESE API (e2e)', () => {
         expect(r.students[0].subjects.map((l: any) => l.coefficient)).toEqual([1, 1]);
       });
 
+      it('mobile money (FR-FN-03): a parent pays fees from the portal; one receipt per approval; the callback only says "look again"', async () => {
+        fakeDb.modules.push({ code: 'finance', name: 'Finance', category: 'business', dependsOn: ['student'] });
+        fakeDb.activate(NORTHFIELD.id, ['finance']);
+        app.get(ModuleRegistryService).invalidateAll();
+        for (const role of fakeDb.roles) {
+          if (role.archetype === 'admin') {
+            role.permissions = [...role.permissions, 'finance.fees.manage', 'finance.payment.record', 'finance.report.view', 'finance.mobile_money.manage'];
+          }
+        }
+        const ROLE_PARENT = 'a0000000-0000-4000-8000-000000000071';
+        fakeDb.roles.push({ id: ROLE_PARENT, tenantId: NORTHFIELD.id, name: 'Parent', archetype: 'parent', permissions: ['student.portal.view'] });
+        const mother = fakeDb.addUser({ tenantId: NORTHFIELD.id, email: 'mother@northfield.school', firstName: 'Grace', lastName: 'Abena', passwordHash }, [ROLE_PARENT]);
+        const s = await school();
+        const a = s.a;
+        fakeDb.guardianLinks.rows.push({ id: '88888888-8888-4888-8888-888888888871', tenantId: NORTHFIELD.id, userId: mother.id, studentId: s.ada.id, relationship: 'Mother' });
+        const mum = api(await as('mother@northfield.school'));
+        const teacher = api(await as('teacher@northfield.school'));
+        await a.post('/finance/fees', { name: 'Tuition', amount: 50000 }).expect(201);
+        const ask = (body: object) => mum.post('/mobile-money/requests', { studentId: s.ada.id, operator: 'mtn', ...body });
+        // Approved by the simulated payer: as if time had passed.
+        const later = (id: string, seconds: number) => {
+          const row = fakeDb.mobileMoneyRequests.rows.find((r) => r.id === id)!;
+          row.createdAt = new Date(row.createdAt.getTime() - seconds * 1000);
+          row.checkedAt = null;
+        };
+
+        // Off until the school sets it up; keys never come back.
+        expect((await ask({ amount: 20000, phone: '677123456' }).expect(409)).body.error.code).toBe('MOMO_OFF');
+        await teacher.put('/mobile-money/account', { provider: 'simulator', environment: 'sandbox', enabled: true, portal: true }).expect(403);
+        expect((await a.put('/mobile-money/account', { provider: 'mtn_momo', environment: 'sandbox', enabled: true, portal: true }).expect(400)).body.error.code).toBe('KEYS_REQUIRED');
+        const keys = { apiUser: 'c72025f5-5cd1-4630-99e4-8ba4722fad56', apiKey: 'b0b8f9a3c2e74b5d9e01', subscriptionKey: 'f1e2d3c4b5a69788' };
+        const saved = (await a.put('/mobile-money/account', { provider: 'mtn_momo', environment: 'sandbox', enabled: false, portal: true, ...keys }).expect(200)).body.data;
+        expect(saved).toMatchObject({ provider: 'mtn_momo', keysSet: true, keyHint: '…ad56', enabled: false });
+        expect(JSON.stringify(saved)).not.toContain(keys.apiKey);
+        expect(JSON.stringify(fakeDb.mobileMoneyAccounts.rows)).not.toContain(keys.apiKey);
+        expect(JSON.stringify(fakeDb.audit)).not.toContain(keys.apiKey);
+        await a.put('/mobile-money/account', { provider: 'simulator', environment: 'sandbox', enabled: true, portal: true }).expect(200);
+
+        // The mother sees what she owes and pays part of it.
+        const options = (await mum.get(`/mobile-money/options?studentId=${s.ada.id}`).expect(200)).body.data;
+        expect(options).toMatchObject({ open: true, balance: 50000, max: 50000, simulated: true, pending: null });
+        expect((await teacher.get(`/mobile-money/options?studentId=${s.ada.id}`).expect(403)).body.error.code).toBe('NOT_YOUR_STUDENT');
+        expect((await ask({ amount: 60000, phone: '677123456' }).expect(409)).body.error.code).toBe('OVERPAYMENT');
+        expect((await ask({ amount: 20000, phone: '222 23 45 67' }).expect(400)).body.error.code).toBe('MOMO_NUMBER');
+        const started = (await ask({ amount: 20000, phone: '+237 677 12 34 56' }).expect(201)).body.data;
+        expect(started).toMatchObject({ status: 'pending', amount: 20000, payer: '677 •• •• 56', requestedVia: 'portal', operatorLabel: 'MTN Mobile Money', receipt: null });
+        expect((await ask({ amount: 5000, phone: '677123456' }).expect(409)).body.error.code).toBe('MOMO_PENDING');
+        await teacher.get(`/mobile-money/requests/${started.id}`).expect(403);
+
+        later(started.id, 10);
+        const paid = (await mum.get(`/mobile-money/requests/${started.id}`).expect(200)).body.data;
+        expect(paid).toMatchObject({ status: 'successful', receipt: { receiptNumber: 'RC-2026-00001' } });
+        expect((await a.get(`/finance/statement?studentId=${s.ada.id}`).expect(200)).body.data.balance).toBe(30000);
+        const payment = fakeDb.payments.rows[0];
+        expect(payment).toMatchObject({ method: 'mobile_money', amount: 20000, recordedByName: 'MTN Mobile Money (677 •• •• 56)' });
+
+        // The provider calls back (no sign-in, no school header): nothing is paid twice.
+        expect((await http().post(`/api/public/mobile-money/callback/northfield/${started.id}`).send({ status: 'SUCCESSFUL', amount: '999999' }).expect(200)).body.data).toEqual({ received: true });
+        await http().put(`/api/public/mobile-money/callback/nowhere/${started.id}`).expect(200);
+        await mum.get(`/mobile-money/requests/${started.id}`).expect(200);
+        expect(fakeDb.payments.rows).toHaveLength(1);
+
+        // Declined on the phone: no receipt; the bursar starts one at the desk.
+        const declined = (await ask({ amount: 5000, phone: '677123400' }).expect(201)).body.data;
+        later(declined.id, 1);
+        expect((await mum.get(`/mobile-money/requests/${declined.id}`).expect(200)).body.data).toMatchObject({ status: 'failed', failureReason: 'The payer declined.', receipt: null });
+        const desk = (await a.post('/mobile-money/requests', { studentId: s.ada.id, amount: 30000, phone: '699112233', operator: 'orange' }).expect(201)).body.data;
+        expect(desk).toMatchObject({ requestedVia: 'desk', operatorLabel: 'Orange Money' });
+        later(desk.id, 10);
+        expect((await a.post('/mobile-money/requests/check').expect(200)).body.data).toEqual({ checked: 1, changed: 1 });
+        const list = (await a.get('/mobile-money/requests').expect(200)).body.data;
+        expect(list.totals).toEqual({ received: 50000, pending: 0, count: { successful: 2, pending: 0, failed: 1, expired: 0 } });
+        expect((await a.get(`/finance/statement?studentId=${s.ada.id}`).expect(200)).body.data.balance).toBe(0);
+        await mum.get('/mobile-money/requests').expect(403);
+
+        // The portal can be closed: then only the bursar starts requests.
+        await a.put('/mobile-money/account', { provider: 'simulator', environment: 'sandbox', enabled: true, portal: false }).expect(200);
+        expect((await mum.get(`/mobile-money/options?studentId=${s.ada.id}`).expect(200)).body.data.open).toBe(false);
+        expect(fakeDb.actions()).toEqual(expect.arrayContaining(['finance.momo.account', 'finance.momo.requested', 'finance.momo.successful', 'finance.momo.failed', 'finance.payment.recorded']));
+      });
+
       it('finance: fee items per class, payments with numbered receipts, voids (never deletes), balances, collections', async () => {
         fakeDb.modules.push({ code: 'finance', name: 'Finance', category: 'business', dependsOn: ['student'] });
         fakeDb.activate(NORTHFIELD.id, ['finance']);
