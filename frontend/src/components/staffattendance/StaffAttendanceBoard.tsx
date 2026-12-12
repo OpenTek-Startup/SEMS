@@ -8,9 +8,9 @@ import {
   useGetAttendancePolicyQuery,
   useGetAttendanceReportQuery,
   useGetMyAttendanceQuery,
-  useGetRegisterQuery,
+  useGetStaffRegisterQuery,
   useSaveAttendancePolicyMutation,
-  useSaveRegisterMutation,
+  useSaveStaffRegisterMutation,
   type AttendancePolicy,
   type RegisterDay,
   type RegisterLine,
@@ -230,7 +230,7 @@ function MeTab() {
 
 function RegisterTab() {
   const [date, setDate] = useState<string | undefined>(undefined);
-  const day = useGetRegisterQuery(date);
+  const day = useGetStaffRegisterQuery(date);
   return (
     <div>
       <label className="block w-48 text-xs font-medium text-muted">
@@ -273,7 +273,7 @@ function RegisterForm({ day }: { day: RegisterDay }) {
     ),
   );
   const [message, setMessage] = useState<Message>(null);
-  const [save, { isLoading }] = useSaveRegisterMutation();
+  const [save, { isLoading }] = useSaveStaffRegisterMutation();
   const change = (id: string, patch: Partial<Draft>) => setDrafts((d) => ({ ...d, [id]: { ...d[id], ...patch } }));
   const working = (s: Draft["status"]) => s === "present" || s === "late";
 
