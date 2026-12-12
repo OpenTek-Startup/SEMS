@@ -97,6 +97,11 @@ export class SettingsDto {
 
   @IsBoolean()
   absencesUnpaid: boolean;
+
+  /** four-eyes rule: the person who computed a payroll cannot approve it; left out = unchanged */
+  @IsOptional()
+  @IsBoolean()
+  fourEyes?: boolean;
 }
 
 export class RunDto {

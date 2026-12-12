@@ -6,12 +6,11 @@ import type { Problem } from '../academic/academic-rules';
  * Who may START a conversation with whom (anyone in a conversation may reply):
  *  - a parent writes only to a teacher of one of their children, never to a
  *    school administrator (the communication firewall);
- *  - a student account follows the same rule, and only at secondary and
- *    university schools; until students are linked to their own record they
- *    cannot start one;
- *  - a staff member writes to any colleague, and to the parents of the
- *    students they teach; with messaging.family.contact (the school office),
- *    to any parent.
+ *  - a student (their own login, secondary and university only) writes only
+ *    to their own teachers, never to an administrator;
+ *  - a staff member writes to any colleague, to the parents of the students
+ *    they teach, and to those students themselves (not at a primary school);
+ *    with messaging.family.contact (the school office), to any parent.
  */
 
 export const FAMILY_CONTACT = 'messaging.family.contact';
@@ -24,6 +23,8 @@ export interface Party {
   isStaff: boolean;
   /** holds a role of the student kind */
   isStudent: boolean;
+  /** the student record of this login, for a student's own account */
+  ownStudent?: string | null;
   /** students this person is a guardian of */
   children: ReadonlySet<string>;
   /** students this person teaches this year (staff only) */
@@ -36,6 +37,7 @@ export type Kind = 'staff' | 'parent' | 'student' | 'other';
 
 export function kindOf(p: Party): Kind {
   if (p.isStaff) return 'staff';
+  if (p.ownStudent) return 'student';
   if (p.children.size > 0) return 'parent';
   if (p.isStudent) return 'student';
   return 'other';
@@ -55,6 +57,10 @@ export function canStart(from: Party, to: Party, tier: string): Problem | null {
     if (to.isAdmin) return firewall('Parents and students cannot write to school administrators directly. Contact your child’s teacher, or the school office by its usual channels.');
     if (fromKind === 'student' && tier === 'primary') return firewall('Pupils at a primary school do not use messaging.');
     if (toKind !== 'staff') return firewall('You can write to teachers only.');
+    if (fromKind === 'student') {
+      if (!from.ownStudent || !to.teaches.has(from.ownStudent)) return firewall('You can write only to your own teachers.');
+      return null;
+    }
     if (shared(from.children, to.teaches).length === 0) return firewall('You can write only to a teacher of your child.');
     return null;
   }
@@ -65,6 +71,11 @@ export function canStart(from: Party, to: Party, tier: string): Problem | null {
       if (from.familyContact || shared(to.children, from.teaches).length > 0) return null;
       return firewall('You can write only to the parents of the students you teach.');
     }
+    if (toKind === 'student') {
+      if (tier === 'primary') return firewall('Pupils at a primary school do not use messaging.');
+      if (to.ownStudent && from.teaches.has(to.ownStudent)) return null;
+      return firewall('You can write only to the students you teach.');
+    }
     return firewall('This person cannot receive messages.');
   }
 
@@ -73,6 +84,11 @@ export function canStart(from: Party, to: Party, tier: string): Problem | null {
 
 /** The students a conversation between these two can be about. */
 export function studentsInCommon(a: Party, b: Party): string[] {
+  const learner = kindOf(a) === 'student' ? a : kindOf(b) === 'student' ? b : null;
+  if (learner?.ownStudent) {
+    const other = learner === a ? b : a;
+    return other.teaches.has(learner.ownStudent) ? [learner.ownStudent] : [];
+  }
   const parent = kindOf(a) === 'parent' ? a : kindOf(b) === 'parent' ? b : null;
   if (!parent) return [];
   const staff = parent === a ? b : a;

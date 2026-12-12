@@ -11,6 +11,7 @@ const ip = (req: Request) => req.ip ?? null;
  * /api/enrollment — students in sections, per academic year.
  *   GET  /enrollment?yearId=&sectionId=&status=   enrollments (default: current year)
  *   GET  /enrollment/sections?yearId=             every section with its number of students
+ *   GET  /enrollment/quota?yearId=                the plan's student quota and how much is used
  *   POST /enrollment                              { yearId?, sectionId, studentIds[], enrolledOn? }   (enrollment.enroll)
  *   POST /enrollment/:id/transfer                 { sectionId, on? }                                  (enrollment.enroll)
  *   POST /enrollment/:id/withdraw                 { on?, reason? }                                    (enrollment.withdraw)
@@ -31,6 +32,12 @@ export class EnrollmentController {
   @Get('sections')
   sections(@Query() query: YearQueryDto) {
     return this.enrollment.sections(query.yearId);
+  }
+
+  /** The school's plan and how many students it may still enroll this year. */
+  @Get('quota')
+  quota(@Query() query: YearQueryDto) {
+    return this.enrollment.quota(query.yearId);
   }
 
   @Post()

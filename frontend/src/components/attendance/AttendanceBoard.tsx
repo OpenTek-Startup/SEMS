@@ -16,7 +16,7 @@ import { useActiveModules } from "@/lib/modules/useModules";
 import { Notice, type Message } from "@/components/academic/academicUi";
 import { useTier } from "@/lib/tiers";
 
-const STATUSES: { value: AttendanceStatus; label: string; short: string; on: string }[] = [
+export const STATUSES: { value: AttendanceStatus; label: string; short: string; on: string }[] = [
   { value: "present", label: "Present", short: "P", on: "bg-ok text-white border-ok" },
   { value: "absent", label: "Absent", short: "A", on: "bg-err text-white border-err" },
   { value: "late", label: "Late", short: "L", on: "bg-warn text-white border-warn" },
@@ -24,7 +24,7 @@ const STATUSES: { value: AttendanceStatus; label: string; short: string; on: str
 ];
 
 /** Today as "YYYY-MM-DD" in the user's time zone. */
-function localToday(): string {
+export function localToday(): string {
   const d = new Date();
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
@@ -69,6 +69,14 @@ export default function AttendanceBoard() {
             <p className="mt-1 text-sm text-muted">
               {longDay(day)}
               {overview.data?.weekend && " · weekend"}
+              {canTake && (
+                <>
+                  {" · "}
+                  <Link href="/attendance/lessons" className="font-medium text-brand hover:underline">
+                    Lesson registers
+                  </Link>
+                </>
+              )}
             </p>
           </div>
           <label className="block text-xs font-medium text-muted">

@@ -11,6 +11,8 @@ export interface TenantInfo {
 
 export interface TenantContext {
   tenant: TenantInfo;
+  /** set by AuthGuard when the request comes through a Super Admin support session (FR-PL-03) */
+  support?: { supportSessionId: string; superAdminId: string };
 }
 
 /**
@@ -33,4 +35,15 @@ export function currentTenant(): TenantInfo | undefined {
 /** Current school id, or undefined. */
 export function currentTenantId(): string | undefined {
   return storage.getStore()?.tenant.id;
+}
+
+/** AuthGuard: this request is made by the platform Super Admin through a support session. */
+export function markSupport(info: { supportSessionId: string; superAdminId: string }): void {
+  const store = storage.getStore();
+  if (store) store.support = info;
+}
+
+/** The support session behind the current request, if any (read by AuditService). */
+export function currentSupport(): { supportSessionId: string; superAdminId: string } | undefined {
+  return storage.getStore()?.support;
 }

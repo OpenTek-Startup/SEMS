@@ -18,6 +18,9 @@ export interface StaffMember {
   /** "2019-09-02" or null */
   hireDate: string | null;
   account: { id: string; email: string; status: string } | null;
+  /** HR (FR-HR-01): department and employment contract */
+  departmentId?: string | null;
+  contract?: { type: string; start: string | null; end: string | null } | null;
 }
 
 /** A user account not yet linked to a staff record. */

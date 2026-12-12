@@ -25,6 +25,7 @@
  *  - budgets at the same schools: four departments with expenses already paid; the Bursar records expenses
  *  - a school shop at the same schools: nine items, two to reorder, a few sales; the Bursar sells
  *  - financial reports wherever Finance is active; the Bursar sees them
+ *  - student logins at the secondary school and the university (none at the primary school)
  *  - notifications at the same schools, with a welcome notice in everyone's bell
  *  - messaging at the same schools, with one parent-teacher conversation to show
  *  - payroll at the same schools: salary scales, every staff member's pay, example deductions,
@@ -51,7 +52,8 @@ import type {
   ModuleCategory,
   RoleArchetype,
 } from '../src/generated/prisma/enums';
-import { BASE_ROLES, PARENT_PERMISSIONS, TEACHER_PERMISSIONS } from '../src/core/tenancy/school-template';
+import { BASE_ROLES, PARENT_PERMISSIONS, STUDENT_PERMISSIONS, TEACHER_PERMISSIONS } from '../src/core/tenancy/school-template';
+import { needsLogin, studentLogin } from '../src/modules/students/student-accounts-rules';
 import { computePayslip, EXAMPLE_DEDUCTIONS, unpaidDaysOf, workingDaysOf } from '../src/modules/payroll/payroll-rules';
 import { DEFAULT_PERIODS, type PeriodInput } from '../src/modules/timetable/timetable-rules';
 
@@ -85,6 +87,8 @@ const MODULES: {
   { code: 'inventory', name: 'Inventory & shop', category: 'business', description: 'Uniforms, textbooks, meal vouchers and stationery: stock, reorder alerts, sales', dependsOn: [] },
   { code: 'payroll', name: 'Payroll', category: 'business', description: 'Salary scales, allowances, deductions, monthly payroll and payslips', dependsOn: ['staff'] },
   { code: 'messaging', name: 'Messaging', category: 'business', description: 'Conversations between teachers, parents and staff, behind the communication firewall', dependsOn: ['staff'] },
+  { code: 'clubs', name: 'Clubs & teams', category: 'business', description: 'Clubs, teams and societies with a staff patron; members, roles and history', dependsOn: ['student'] },
+  { code: 'homework', name: 'Homework & assignments', category: 'business', description: 'Teachers set work with deadlines and textbook pages; students hand in online; parents follow', dependsOn: ['academic', 'enrollment'] },
   { code: 'notifications', name: 'Notifications', category: 'business', description: 'The bell, notices, absence alerts and fee reminders by WhatsApp, SMS or email', dependsOn: [] },
   { code: 'analytics', name: 'Financial reports', category: 'business', description: 'Cashier day, fee aging, revenue against expenditure', dependsOn: ['finance'] },
   { code: 'finance', name: 'Finance', category: 'business', description: 'Fees, invoices, payments, receipts', dependsOn: ['student'] },
@@ -143,6 +147,12 @@ const PERMISSIONS: Record<string, string> = {
   'notifications.broadcast.send': 'Send notices to everyone, the staff or the parents (emergency notices also by WhatsApp, SMS or email)',
   'notifications.alerts.send': 'Send absence alerts and fee reminders to guardians',
   'notifications.log.view': 'See what was sent, to whom and through which channel',
+  'clubs.view': 'See clubs and teams and their members; patrons run their own club',
+  'clubs.manage': 'Create, change and close clubs; run every club',
+  'student.health.view': "Read students' health records (every reading is audited)",
+  'student.health.edit': "Change students' health records",
+  'homework.assignment.manage': 'Set, publish and grade homework for the classes one teaches',
+  'homework.oversee': 'See and manage the homework of every class',
   'messaging.family.contact': 'Write to any parent (the school office), not only the parents of students one teaches',
   'analytics.finance.view': 'View the financial reports (cashier day, fee aging, revenue and expenditure)',
   'enrollment.enroll': 'Enroll students',
@@ -158,11 +168,15 @@ const PERMISSIONS: Record<string, string> = {
   'results.compute': 'Compute results',
   'results.reportcard.generate': 'Generate report cards',
   'results.publish': 'Publish results',
+  'results.transcript.issue': 'Issue and void official transcripts',
   'finance.fees.manage': 'Manage fee structures',
   'finance.payment.record': 'Record payments',
   'finance.payment.void': 'Void or reverse payments',
   'finance.report.view': 'View finance reports',
+  'finance.reduction.manage': 'Grant and revoke scholarships and bursaries; set the sibling discount',
+  'finance.invoice.issue': 'Issue and void invoices',
   'student.portal.view': 'See own linked children: published results, attendance, fees (parent portal)',
+  'student.self.view': 'A student: see own class, timetable, published results, attendance and fees (student portal)',
 };
 
 const EXAM_OFFICER_PERMISSIONS = [
@@ -175,6 +189,7 @@ const EXAM_OFFICER_PERMISSIONS = [
   'results.compute',
   'results.reportcard.generate',
   'results.publish',
+  'results.transcript.issue',
 ];
 
 const BURSAR_PERMISSIONS = [
@@ -184,6 +199,8 @@ const BURSAR_PERMISSIONS = [
   'finance.payment.record',
   'finance.payment.void',
   'finance.report.view',
+  'finance.reduction.manage',
+  'finance.invoice.issue',
   'budget.expense.record',
   'budget.report.view',
   'inventory.sale.record',
@@ -880,6 +897,39 @@ async function seedFinance(tenantId: string, recordedBy: { id: string; name: str
   }
 }
 
+/**
+ * Awards and the sibling discount at Northfield (FR-FN-01): 10 % off for the
+ * second child of a family and 15 % for every further child, on every fee;
+ * an excellence scholarship (50 %) for one Form 1 A student who has not paid
+ * yet, and a PTA waiver for another. Skipped once the year has a sibling rule.
+ */
+async function seedReductions(tenantId: string, by: { id: string; name: string }) {
+  const year = await prisma.academicYear.findFirst({ where: { tenantId, name: DEMO_YEAR.name }, select: { id: true } });
+  if (!year) return;
+  if (await prisma.siblingDiscount.findFirst({ where: { academicYearId: year.id }, select: { id: true } })) return;
+  await prisma.siblingDiscount.create({ data: { tenantId, academicYearId: year.id, secondPercent: 10, thirdPercent: 15, feeItemIds: [], updatedByName: by.name } });
+  const schoolClass = await prisma.schoolClass.findFirst({ where: { tenantId, name: 'Form 1' }, select: { id: true } });
+  const section = schoolClass ? await prisma.section.findFirst({ where: { classId: schoolClass.id, name: 'A' }, select: { id: true } }) : null;
+  if (!section) return;
+  const enrolled = await prisma.enrollment.findMany({
+    where: { academicYearId: year.id, sectionId: section.id, status: 'active' },
+    select: { studentId: true },
+    orderBy: { studentId: 'asc' },
+  });
+  const pta = await prisma.feeItem.findFirst({ where: { tenantId, academicYearId: year.id, classId: null, name: { startsWith: 'PTA' } }, select: { id: true } });
+  const awards = [
+    { at: 2, kind: 'scholarship', label: 'Excellence scholarship', mode: 'percent', value: 50, feeItemId: null, reason: 'First in Form 1 at the end of the 2025-2026 entrance examination' },
+    { at: 4, kind: 'bursary', label: 'PTA levy waiver', mode: 'percent', value: 100, feeItemId: pta?.id ?? null, reason: 'Family hardship, approved by the principal' },
+  ];
+  for (const a of awards) {
+    const e = enrolled[a.at];
+    if (!e || (a.kind === 'bursary' && !pta)) continue;
+    await prisma.feeReduction.create({
+      data: { tenantId, academicYearId: year.id, studentId: e.studentId, kind: a.kind, label: a.label, mode: a.mode, value: a.value, feeItemId: a.feeItemId, reason: a.reason, grantedById: by.id, grantedByName: by.name },
+    });
+  }
+}
+
 // ------------------------------------------------------------------ main
 
 /**
@@ -1274,6 +1324,36 @@ async function seedBudget(tenantId: string) {
 }
 
 /**
+ * Student logins (FR-ID-02) at the demo secondary school and university: every
+ * student enrolled this year gets one, with the seed password, to be changed
+ * at first sign-in. None at the primary school. Students who have one keep it.
+ */
+async function seedStudentLogins(tenantId: string, slug: string, type: string, passwordHash: string, createdAccounts: string[]) {
+  if (!needsLogin(type)) return;
+  const role = await prisma.role.findFirst({ where: { tenantId, archetype: 'student' }, select: { id: true } });
+  const year = await prisma.academicYear.findFirst({ where: { tenantId, isCurrent: true }, select: { id: true } });
+  if (!role || !year) return;
+  const enrolled = await prisma.enrollment.findMany({
+    where: { tenantId, academicYearId: year.id, status: 'active', student: { userId: null, status: 'active' } },
+    select: { student: { select: { id: true, firstName: true, lastName: true, matricule: true } } },
+  });
+  const taken = new Set((await prisma.user.findMany({ where: { tenantId }, select: { email: true } })).map((u) => u.email));
+  let first: string | null = null;
+  for (const { student } of enrolled) {
+    const email = studentLogin(student.matricule, slug, taken);
+    taken.add(email);
+    const user = await prisma.user.create({
+      data: { tenantId, email, firstName: student.firstName, lastName: student.lastName, passwordHash, mustChangePassword: true },
+      select: { id: true },
+    });
+    await prisma.userRole.create({ data: { userId: user.id, roleId: role.id, tenantId } });
+    await prisma.student.update({ where: { id: student.id }, data: { userId: user.id } });
+    first ??= `${email}  (Student ${student.lastName} ${student.firstName}, ${slug}; ${enrolled.length} student logins in all)`;
+  }
+  if (first) createdAccounts.push(first);
+}
+
+/**
  * Notifications at the demo schools (module "notifications"): switched on,
  * with one announcement in the bell of every staff member and parent. Nothing
  * is sent outside the app. Skipped when the school already has notifications.
@@ -1297,6 +1377,123 @@ async function seedNotifications(tenantId: string) {
     select: { id: true },
   });
   await prisma.notification.createMany({ data: users.map((u) => ({ tenantId, userId: u.id, broadcastId: broadcast.id, category: 'general', title, body })) });
+}
+
+/**
+ * Homework at the demo schools (module "homework"): switched on, with one
+ * published piece of work per section that has a teacher with a login, due
+ * in a week, so teachers, students and parents all see it. Skipped when the
+ * school already has homework.
+ */
+async function seedHomework(tenantId: string) {
+  await prisma.tenantModule.upsert({
+    where: { tenantId_moduleCode: { tenantId, moduleCode: 'homework' } },
+    update: {},
+    create: { tenantId, moduleCode: 'homework', active: true },
+  });
+  if (await prisma.assignment.findFirst({ where: { tenantId }, select: { id: true } })) return;
+  const year = await prisma.academicYear.findFirst({ where: { tenantId, isCurrent: true }, select: { id: true } });
+  if (!year) return;
+  const cells = await prisma.teacherAssignment.findMany({
+    where: { tenantId, academicYearId: year.id, staffMember: { userId: { not: null } } },
+    select: { sectionId: true, subjectId: true, subject: { select: { name: true } }, staffMember: { select: { userId: true, user: { select: { firstName: true, lastName: true } } } } },
+  });
+  const done = new Set<string>();
+  const due = new Date(Date.now() + 7 * 24 * 3600 * 1000);
+  due.setUTCHours(7, 0, 0, 0);
+  for (const c of cells) {
+    if (done.has(c.sectionId) || !c.staffMember.userId) continue;
+    done.add(c.sectionId);
+    await prisma.assignment.create({
+      data: {
+        tenantId,
+        academicYearId: year.id,
+        sectionId: c.sectionId,
+        subjectId: c.subjectId,
+        title: `${c.subject.name}: revision exercises`,
+        instructions: 'Answer the exercises at the end of the chapter we finished this week. Show your working. Hand in your answers here, or bring them on paper.',
+        bookReference: 'Course textbook, end-of-chapter exercises',
+        links: [],
+        dueAt: due,
+        maxScore: 20,
+        allowLate: true,
+        status: 'published',
+        publishedAt: new Date(),
+        createdById: c.staffMember.userId,
+        createdByName: c.staffMember.user ? `${c.staffMember.user.firstName} ${c.staffMember.user.lastName}` : 'Teacher',
+      },
+    });
+  }
+}
+
+/**
+ * Departments and contracts at the demo schools (FR-HR-01): teachers in
+ * Sciences or Languages & humanities by what they teach, other staff in
+ * Administration; teachers on permanent contracts except the newest, on a
+ * one-year contract ending within six weeks so "Contracts to renew" shows
+ * something. Skipped when the school already has departments.
+ */
+async function seedHr(tenantId: string) {
+  if (await prisma.department.findFirst({ where: { tenantId }, select: { id: true } })) return;
+  const staff = await prisma.staffMember.findMany({
+    where: { tenantId, status: 'active' },
+    select: { id: true, category: true, hireDate: true, teacherAssignments: { select: { subject: { select: { code: true } } }, take: 1 } },
+    orderBy: { staffNumber: 'asc' },
+  });
+  if (staff.length === 0) return;
+  const SCIENCE = new Set(['MATH', 'PHY', 'CHEM', 'BIO', 'ICT', 'SCI', 'CS', 'COMP']);
+  const make = async (name: string) => (await prisma.department.create({ data: { tenantId, name }, select: { id: true } })).id;
+  const sciences = await make('Sciences');
+  const languages = await make('Languages & humanities');
+  const administration = await make('Administration');
+  const today = new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth(), new Date().getUTCDate()));
+  const teachers = staff.filter((s) => s.category === 'teaching');
+  const newest = [...teachers].sort((a, b) => (b.hireDate?.getTime() ?? 0) - (a.hireDate?.getTime() ?? 0))[0];
+  const heads = new Map<string, string>();
+  for (const s of staff) {
+    const code = s.teacherAssignments[0]?.subject.code ?? '';
+    const departmentId = s.category !== 'teaching' ? administration : SCIENCE.has(code) ? sciences : languages;
+    if (!heads.has(departmentId)) heads.set(departmentId, s.id);
+    const start = s.hireDate ?? new Date(today.getTime() - 365 * 86_400_000);
+    const fixed = s.id === newest?.id;
+    await prisma.staffMember.update({
+      where: { id: s.id },
+      data: {
+        departmentId,
+        contractType: fixed ? 'fixed_term' : 'permanent',
+        contractStart: fixed ? new Date(today.getTime() - 320 * 86_400_000) : start,
+        contractEnd: fixed ? new Date(today.getTime() + 40 * 86_400_000) : null,
+      },
+    });
+  }
+  for (const [departmentId, headStaffId] of heads) await prisma.department.update({ where: { id: departmentId }, data: { headStaffId } });
+}
+
+/**
+ * Clubs at the demo schools (module "clubs", FR-ST-04): switched on, with a
+ * football team (patron: the first teacher with an account) and a debate
+ * society, each with a few members and a captain or president. Skipped when
+ * the school already has clubs.
+ */
+async function seedClubs(tenantId: string) {
+  await prisma.tenantModule.upsert({
+    where: { tenantId_moduleCode: { tenantId, moduleCode: 'clubs' } },
+    update: {},
+    create: { tenantId, moduleCode: 'clubs', active: true },
+  });
+  if (await prisma.club.findFirst({ where: { tenantId }, select: { id: true } })) return;
+  const patron = await prisma.staffMember.findFirst({ where: { tenantId, status: 'active', category: 'teaching', userId: { not: null } }, select: { id: true }, orderBy: { staffNumber: 'asc' } });
+  const students = await prisma.student.findMany({ where: { tenantId, status: 'active' }, select: { id: true }, orderBy: { matricule: 'asc' }, take: 10 });
+  if (students.length < 4) return;
+  const joinedOn = new Date(Date.now() - 60 * 86_400_000);
+  const club = async (name: string, kind: string, meets: string, capacity: number | null, patronId: string | null, members: string[], lead: string) => {
+    const row = await prisma.club.create({ data: { tenantId, name, kind, meets, capacity, patronId }, select: { id: true } });
+    await prisma.clubMembership.createMany({
+      data: members.map((studentId, i) => ({ tenantId, clubId: row.id, studentId, role: i === 0 ? lead : 'member', joinedOn })),
+    });
+  };
+  await club('Football team', 'team', 'Wednesdays 15:00, school field', 22, patron?.id ?? null, students.slice(0, 5).map((s) => s.id), 'captain');
+  await club('Debate society', 'society', 'Fridays 14:30, Hall B', null, null, students.slice(4, 8).map((s) => s.id), 'president');
 }
 
 /**
@@ -1599,11 +1796,12 @@ async function main() {
     await grant(
       tenant.id,
       roleIds.get('admin')!,
-      Object.keys(PERMISSIONS).filter((code) => !PARENT_PERMISSIONS.includes(code)),
+      Object.keys(PERMISSIONS).filter((code) => !PARENT_PERMISSIONS.includes(code) && !STUDENT_PERMISSIONS.includes(code)),
       permissionIds,
     );
     await grant(tenant.id, roleIds.get('staff')!, TEACHER_PERMISSIONS, permissionIds);
     await grant(tenant.id, roleIds.get('parent')!, PARENT_PERMISSIONS, permissionIds);
+    await grant(tenant.id, roleIds.get('student')!, STUDENT_PERMISSIONS, permissionIds);
 
     if (s.slug === 'northfield') {
       const examOfficer = await prisma.role.upsert({
@@ -1651,6 +1849,7 @@ async function main() {
       await seedMarks(tenant.id);
       await seedReadyClass(tenant.id);
       await seedFinance(tenant.id, { id: admin.user.id, name: `${s.adminFirst} ${s.adminLast}` });
+      await seedReductions(tenant.id, { id: admin.user.id, name: `${s.adminFirst} ${s.adminLast}` });
 
       // A teacher account for Ngwa Brenda, linked to her staff record if that record has no account yet.
       const t = DEMO_TEACHER_ACCOUNT;
@@ -1785,6 +1984,10 @@ async function main() {
     if (TIMETABLE_DEMO.includes(s.slug)) await seedPayroll(tenant.id);
     if (TIMETABLE_DEMO.includes(s.slug)) await seedMessaging(tenant.id);
     if (TIMETABLE_DEMO.includes(s.slug)) await seedNotifications(tenant.id);
+    if (TIMETABLE_DEMO.includes(s.slug)) await seedHomework(tenant.id);
+    if (TIMETABLE_DEMO.includes(s.slug)) await seedHr(tenant.id);
+    if (TIMETABLE_DEMO.includes(s.slug)) await seedClubs(tenant.id);
+    if (TIMETABLE_DEMO.includes(s.slug)) await seedStudentLogins(tenant.id, s.slug, s.type, passwordHash, createdAccounts);
     await seedAnalytics(tenant.id);
   }
 

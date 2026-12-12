@@ -31,3 +31,11 @@ export class MfaPolicyDto {
   @IsBoolean()
   required: boolean;
 }
+
+/** The one-time ticket of a Super Admin support session (FR-PL-03). */
+export class SupportTicketDto {
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(200)
+  ticket: string;
+}

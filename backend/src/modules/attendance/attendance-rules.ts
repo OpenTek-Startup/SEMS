@@ -127,3 +127,53 @@ export function absenceAlerts(totals: ReadonlyMap<string, Counts & { days: numbe
   }
   return out.sort((a, b) => b.absent - a.absent || b.absenceRate - a.absenceRate || a.studentId.localeCompare(b.studentId));
 }
+
+// ------------------------------------------- lesson registers (FR-AC-07, period level)
+
+/** The timetable day of a date: 1 = Monday … 6 = Saturday, 7 = Sunday. */
+export function weekday(day: string): number {
+  const d = new Date(`${day}T00:00:00Z`).getUTCDay();
+  return d === 0 ? 7 : d;
+}
+
+export interface LessonRecord {
+  subjectId: string;
+  day: string;
+  period: number;
+  status: AttendanceStatus;
+}
+
+export interface SubjectAttendance extends Counts {
+  subjectId: string;
+  /** lessons with a register */
+  lessons: number;
+  /** unexcused absences out of the lessons, in %, 1 decimal */
+  absenceRate: number;
+}
+
+/** A student's lessons, subject by subject: how many were recorded and how they went. Most absences first. */
+export function lessonsBySubject(records: readonly LessonRecord[]): SubjectAttendance[] {
+  const out = new Map<string, SubjectAttendance>();
+  for (const r of records) {
+    const s = out.get(r.subjectId) ?? { subjectId: r.subjectId, lessons: 0, present: 0, absent: 0, late: 0, excused: 0, absenceRate: 0 };
+    s.lessons++;
+    s[r.status]++;
+    out.set(r.subjectId, s);
+  }
+  for (const s of out.values()) s.absenceRate = Math.round((s.absent / s.lessons) * 1000) / 10;
+  return [...out.values()].sort((a, b) => b.absent - a.absent || b.absenceRate - a.absenceRate || a.subjectId.localeCompare(b.subjectId));
+}
+
+/**
+ * Lessons skipped: marked absent (unexcused) from a lesson on a day the
+ * daily register has the student present or late, so they were at school.
+ * In day then period order.
+ */
+export function skippedLessons(
+  daily: ReadonlyMap<string, AttendanceStatus>,
+  lessons: readonly LessonRecord[],
+): LessonRecord[] {
+  return lessons
+    .filter((l) => l.status === 'absent' && (daily.get(l.day) === 'present' || daily.get(l.day) === 'late'))
+    .sort((a, b) => a.day.localeCompare(b.day) || a.period - b.period);
+}

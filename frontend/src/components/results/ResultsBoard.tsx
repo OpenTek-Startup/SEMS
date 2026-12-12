@@ -20,6 +20,7 @@ import { PERMISSIONS, useCan } from "@/lib/auth/permissions";
 import { useActiveModules } from "@/lib/modules/useModules";
 import { useAppSelector } from "@/store/hooks";
 import { Badge, Notice, smallButton, smallPrimaryButton, type Message } from "@/components/academic/academicUi";
+import { useGetPrerequisiteGapsQuery } from "@/lib/api/transcriptsApi";
 
 const selectClass =
   "mt-1 h-10 w-full rounded-lg border border-line bg-white px-2 text-sm text-ink outline-none focus:border-brand focus:ring-2 focus:ring-brand/20";
@@ -226,6 +227,7 @@ export default function ResultsBoard() {
             </div>
 
             {view === "year" && section && <AnnualView sectionId={section} />}
+            {view === "year" && section && <PrerequisiteGapsPanel sectionId={section} />}
             {view === "summary" && <SummaryView termId={term} />}
 
             {view === "term" && overview.data && overview.data.sections.length > 0 && (
@@ -784,3 +786,28 @@ function SummaryView({ termId }: { termId: string }) {
     </>
   );
 }
+
+/** Students of the class who have not passed a subject that one of the class's subjects requires (FR-AC-01). Hidden when no subject requires another. */
+function PrerequisiteGapsPanel({ sectionId }: { sectionId: string }) {
+  const gaps = useGetPrerequisiteGapsQuery(sectionId);
+  const d = gaps.data;
+  if (!d || d.rules === 0) return null;
+  return (
+    <section className="mt-6 rounded-xl border border-line bg-white p-5">
+      <h2 className="font-semibold">Prerequisites · {d.year.name}</h2>
+      {d.students.length === 0 ? (
+        <p className="mt-2 text-sm text-ok">Every student has passed the subjects their class requires.</p>
+      ) : (
+        <ul className="mt-2 divide-y divide-line text-sm">
+          {d.students.map((x) => (
+            <li key={x.student.id} className="py-2">
+              <span className="font-medium">{x.student.fullName}</span> <span className="font-mono text-xs text-muted">{x.student.matricule}</span>
+              <span className="block text-xs text-err">{x.missing.map((m) => `${m.subject} needs ${m.requires}`).join(" · ")}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+

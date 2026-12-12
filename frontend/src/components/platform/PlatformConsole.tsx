@@ -15,6 +15,7 @@ import {
 import { useAppSelector } from "@/store/hooks";
 import OneTimePasswordNotice, { type OneTimePassword } from "@/components/ui/OneTimePasswordNotice";
 import { fieldClass, labelClass, primaryButtonClass, secondaryButtonClass } from "@/components/ui/styles";
+import PlansAndSupport from "./PlansAndSupport";
 
 /**
  * /platform — Super Admin console: create schools (FR-PL-01), suspend or
@@ -216,6 +217,8 @@ export default function PlatformConsole() {
             </table>
           </section>
         )}
+
+        {schools.data && <PlansAndSupport />}
 
         {catalogue.data && (
           <section className="mt-6 rounded-xl border border-line bg-white p-5">

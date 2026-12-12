@@ -59,6 +59,8 @@ const EXPLAINED = new Set([
   "ACCOUNT_DISABLED",
   "WRONG_SCHOOL",
   "SCHOOL_SUSPENDED",
+  "SUPPORT_ENDED",
+  "SUPPORT_TICKET_INVALID",
 ]);
 
 let refreshInFlight: Promise<boolean> | null = null;

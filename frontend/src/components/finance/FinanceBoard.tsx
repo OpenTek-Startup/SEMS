@@ -25,11 +25,14 @@ import { PERMISSIONS, useCan } from "@/lib/auth/permissions";
 import { useActiveModules } from "@/lib/modules/useModules";
 import { useTier } from "@/lib/tiers";
 import { Notice, smallButton, smallPrimaryButton, dangerButton, type Message } from "@/components/academic/academicUi";
+import { AwardsTab } from "./AwardsTab";
+import { InvoicesTab } from "./InvoicesTab";
+import { FeeLines, StudentAwards } from "./StudentAwards";
 
 const inputClass =
   "mt-1 h-10 w-full rounded-lg border border-line bg-white px-3 text-sm text-ink outline-none focus:border-brand focus:ring-2 focus:ring-brand/20";
 
-type Tab = "balances" | "fees" | "collections";
+type Tab = "balances" | "fees" | "awards" | "invoices" | "collections";
 
 /** Today as "YYYY-MM-DD" in the user's time zone. */
 function localToday(): string {
@@ -74,6 +77,8 @@ export default function FinanceBoard() {
   const canManageFees = useCan(PERMISSIONS.feesManage);
   const canRecord = useCan(PERMISSIONS.paymentRecord);
   const canVoid = useCan(PERMISSIONS.paymentVoid);
+  const canReduce = useCan(PERMISSIONS.reductionManage);
+  const canInvoice = useCan(PERMISSIONS.invoiceIssue);
   const modules = useActiveModules();
   const active = modules.codes.has("finance");
   const [tab, setTab] = useState<Tab>("balances");
@@ -86,6 +91,8 @@ export default function FinanceBoard() {
   const tabs: { id: Tab; label: string }[] = [
     { id: "balances", label: "Balances & payments" },
     { id: "fees", label: "Fees of the year" },
+    { id: "awards", label: "Scholarships & siblings" },
+    { id: "invoices", label: "Invoices" },
     { id: "collections", label: "Collections" },
   ];
 
@@ -125,6 +132,8 @@ export default function FinanceBoard() {
             <div role="tabpanel" className="mt-2">
               {tab === "balances" && <BalancesTab canRecord={canRecord} canVoid={canVoid} noFees={(fees.data?.fees.length ?? 0) === 0} />}
               {tab === "fees" && <FeesTab fees={fees.data?.fees ?? []} canManage={canManageFees} />}
+              {tab === "awards" && <AwardsTab canManage={canReduce} />}
+              {tab === "invoices" && <InvoicesTab canIssue={canInvoice} />}
               {tab === "collections" && <CollectionsTab />}
             </div>
           </>
@@ -161,6 +170,7 @@ function BalancesTab({ canRecord, canVoid, noFees }: { canRecord: boolean; canVo
       (!q || x.student.fullName.toLowerCase().includes(q) || x.student.matricule.toLowerCase().includes(q)),
   );
   const t = b.totals;
+  const reduced = b.students.reduce((sum, x) => sum + (x.reduced ?? 0), 0);
   const rate = t.due > 0 ? Math.round((t.paid / t.due) * 1000) / 10 : null;
 
   return (
@@ -172,7 +182,11 @@ function BalancesTab({ canRecord, canVoid, noFees }: { canRecord: boolean; canVo
       )}
       <Figures
         cards={[
-          { label: "Expected", value: francs(t.due), note: `${t.students} ${words.learners.toLowerCase()}` },
+          {
+            label: "Expected",
+            value: francs(t.due),
+            note: `${t.students} ${words.learners.toLowerCase()}${reduced > 0 ? ` · after ${francs(reduced)} of awards and discounts` : ""}`,
+          },
           { label: "Collected", value: francs(t.paid), note: rate !== null ? `${rate}% of what is expected` : "—" },
           { label: "Still owed", value: francs(t.balance), note: `${t.paidUp} paid up · ${t.partial} part paid · ${t.unpaid} nothing paid` },
           { label: "Overdue", value: francs(t.overdue), note: "owed on fees already due", alert: t.overdue > 0 },
@@ -260,6 +274,8 @@ function BalancesTab({ canRecord, canVoid, noFees }: { canRecord: boolean; canVo
 /** One student's statement: fees, payments, and the payment form. */
 function StudentPanel(props: { studentId: string; canRecord: boolean; canVoid: boolean; onClose: () => void }) {
   const statement = useGetStatementQuery(props.studentId);
+  const canReduce = useCan(PERMISSIONS.reductionManage);
+  const canInvoice = useCan(PERMISSIONS.invoiceIssue);
   const [message, setMessage] = useState<Message>(null);
   const [lastReceipt, setLastReceipt] = useState<string | null>(null);
   const s = statement.data;
@@ -296,22 +312,15 @@ function StudentPanel(props: { studentId: string; canRecord: boolean; canVoid: b
             {s.overdue > 0 && ` · ${francs(s.overdue)} overdue`}
           </p>
 
+          {s.credit > 0 && (
+            <p className="mt-2 rounded-lg bg-warn-bg px-3 py-2 text-xs text-warn">
+              {francs(s.credit)} paid beyond what is now due (an award came after payment): refund it or carry it over.
+            </p>
+          )}
+
           <h3 className="mt-4 text-xs font-semibold uppercase tracking-wider text-muted">Fees</h3>
-          <ul className="mt-1 space-y-0.5 text-sm">
-            {s.fees.length === 0 ? (
-              <li className="text-muted">No fee for this class.</li>
-            ) : (
-              s.fees.map((f) => (
-                <li key={f.id} className="flex justify-between gap-3">
-                  <span>
-                    {f.name}
-                    {f.dueDate && <span className="ml-1 text-xs text-muted">due {f.dueDate}</span>}
-                  </span>
-                  <span className="font-mono">{francs(f.amount)}</span>
-                </li>
-              ))
-            )}
-          </ul>
+          <FeeLines s={s} />
+          <StudentAwards s={s} canManage={canReduce} canInvoice={canInvoice} />
 
           <h3 className="mt-4 text-xs font-semibold uppercase tracking-wider text-muted">Payments</h3>
           <ul className="mt-1 space-y-1 text-sm">

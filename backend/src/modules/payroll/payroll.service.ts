@@ -64,6 +64,8 @@ interface RunRow {
   id: string;
   month: string;
   status: string;
+  computedById?: string | null;
+  computedByName?: string | null;
   workingDays: number;
   deductions: unknown;
   gross: number;
@@ -112,6 +114,8 @@ const RUN_SELECT = {
   totalDeductions: true,
   net: true,
   createdByName: true,
+  computedById: true,
+  computedByName: true,
   computedAt: true,
   approvedByName: true,
   approvedAt: true,
@@ -229,6 +233,7 @@ export class PayrollService {
       }),
       deductions: settings.deductions,
       absencesUnpaid: settings.absencesUnpaid,
+      fourEyes: settings.fourEyes,
       configured: settings.configured,
       example: EXAMPLE_DEDUCTIONS,
     };
@@ -321,11 +326,13 @@ export class PayrollService {
     }));
     const problem = checkDeductions(rules);
     if (problem) throw fail(400, problem);
-    const existing = (await this.db.payrollSetting.findFirst({ select: { id: true } })) as { id: string } | null;
+    const existing = (await this.db.payrollSetting.findFirst({ select: { id: true, fourEyes: true } })) as { id: string; fourEyes?: boolean } | null;
+    // Left out: the four-eyes rule stays as it was.
+    const fourEyes = dto.fourEyes ?? existing?.fourEyes === true;
     if (existing) {
-      await this.db.payrollSetting.update({ where: { id: existing.id }, data: { deductions: json(rules), absencesUnpaid: dto.absencesUnpaid } });
+      await this.db.payrollSetting.update({ where: { id: existing.id }, data: { deductions: json(rules), absencesUnpaid: dto.absencesUnpaid, fourEyes } });
     } else {
-      await this.db.payrollSetting.create({ data: { tenantId, deductions: json(rules), absencesUnpaid: dto.absencesUnpaid } });
+      await this.db.payrollSetting.create({ data: { tenantId, deductions: json(rules), absencesUnpaid: dto.absencesUnpaid, fourEyes } });
     }
     await this.audit.record({
       action: 'payroll.deductions.changed',
@@ -333,10 +340,10 @@ export class PayrollService {
       actorUserId: actor.userId,
       entity: 'payroll_setting',
       entityId: existing?.id ?? null,
-      detail: { deductions: rules.map((r) => r.code).join(', '), absencesUnpaid: dto.absencesUnpaid },
+      detail: { deductions: rules.map((r) => r.code).join(', '), absencesUnpaid: dto.absencesUnpaid, fourEyes, fourEyesBefore: existing?.fourEyes === true },
       ipAddress: ip,
     });
-    return { deductions: rules, absencesUnpaid: dto.absencesUnpaid, configured: true };
+    return { deductions: rules, absencesUnpaid: dto.absencesUnpaid, fourEyes, configured: true };
   }
 
   // --------------------------------------------------------------- runs
@@ -378,6 +385,8 @@ export class PayrollService {
         totalDeductions: 0,
         net: 0,
         createdByName: name,
+        computedById: actor.userId,
+        computedByName: name,
         computedAt: new Date(),
       },
       select: RUN_SELECT,
@@ -402,6 +411,7 @@ export class PayrollService {
     if (run.status !== 'draft') throw fail(409, { code: 'RUN_LOCKED', message: `The payroll of ${monthName(run.month)} is ${run.status}; it can no longer change.` });
     const settings = await this.settings();
     await this.db.payslip.deleteMany({ where: { payrollRunId: run.id } });
+    await this.db.payrollRun.update({ where: { id: run.id }, data: { computedById: actor.userId, computedByName: (await this.userName(actor.userId)) ?? 'Unknown' } });
     const computed = await this.compute(tenantId, run, settings.deductions, settings.absencesUnpaid);
     await this.audit.record({
       action: 'payroll.run.recomputed',
@@ -441,6 +451,14 @@ export class PayrollService {
     if (run.status !== 'draft') throw fail(409, { code: 'RUN_LOCKED', message: `The payroll of ${monthName(run.month)} is already ${run.status}.` });
     const slips = await this.slipsOf(run.id);
     if (slips.length === 0) throw fail(409, { code: 'RUN_EMPTY', message: 'This payroll has no payslip: set up the pay of your staff, then compute it again.' });
+    // Four-eyes rule (when the school turns it on): the person who computed it cannot approve it.
+    const settings = await this.settings();
+    if (settings.fourEyes && run.computedById === actor.userId) {
+      throw fail(409, {
+        code: 'FOUR_EYES',
+        message: `You computed the payroll of ${monthName(run.month)}: someone else with the right to approve payrolls must approve it.`,
+      });
+    }
     const name = await this.userName(actor.userId);
     await this.db.payrollRun.update({ where: { id: run.id }, data: { status: 'approved', approvedByName: name, approvedAt: new Date() } });
     await this.audit.record({
@@ -627,10 +645,14 @@ export class PayrollService {
     };
   }
 
-  private async settings(): Promise<{ deductions: DeductionRule[]; absencesUnpaid: boolean; configured: boolean }> {
-    const row = (await this.db.payrollSetting.findFirst({ select: { deductions: true, absencesUnpaid: true } })) as { deductions: unknown; absencesUnpaid: boolean } | null;
-    if (!row) return { deductions: [], absencesUnpaid: false, configured: false };
-    return { deductions: Array.isArray(row.deductions) ? (row.deductions as DeductionRule[]) : [], absencesUnpaid: row.absencesUnpaid, configured: true };
+  private async settings(): Promise<{ deductions: DeductionRule[]; absencesUnpaid: boolean; fourEyes: boolean; configured: boolean }> {
+    const row = (await this.db.payrollSetting.findFirst({ select: { deductions: true, absencesUnpaid: true, fourEyes: true } })) as {
+      deductions: unknown;
+      absencesUnpaid: boolean;
+      fourEyes?: boolean;
+    } | null;
+    if (!row) return { deductions: [], absencesUnpaid: false, fourEyes: false, configured: false };
+    return { deductions: Array.isArray(row.deductions) ? (row.deductions as DeductionRule[]) : [], absencesUnpaid: row.absencesUnpaid, fourEyes: row.fourEyes === true, configured: true };
   }
 
   private async scales(): Promise<ScaleRow[]> {
@@ -704,7 +726,7 @@ function runView(r: RunRow, staff: number): RunView {
     gross: r.gross,
     totalDeductions: r.totalDeductions,
     net: r.net,
-    computedBy: r.createdByName,
+    computedBy: r.computedByName ?? r.createdByName,
     computedAt: r.computedAt.toISOString(),
     approved: r.approvedAt ? { by: r.approvedByName, at: r.approvedAt.toISOString() } : null,
     cancelled: r.cancelledAt ? { by: r.cancelledByName, at: r.cancelledAt.toISOString(), reason: r.cancelReason } : null,

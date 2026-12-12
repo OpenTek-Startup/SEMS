@@ -74,6 +74,10 @@ export interface StaffRow {
   status: string;
   hireDate: Date | null;
   userId: string | null;
+  departmentId?: string | null;
+  contractType?: string | null;
+  contractStart?: Date | null;
+  contractEnd?: Date | null;
 }
 
 export interface LinkedAccount {
@@ -98,6 +102,9 @@ export interface StaffView {
   hireDate: string | null;
   /** the user account this person signs in with, if any */
   account: LinkedAccount | null;
+  departmentId: string | null;
+  /** FR-HR-01; null when not recorded */
+  contract: { type: string; start: string | null; end: string | null } | null;
 }
 
 export function toStaffView(row: StaffRow, accounts: ReadonlyMap<string, LinkedAccount>): StaffView {
@@ -114,6 +121,10 @@ export function toStaffView(row: StaffRow, accounts: ReadonlyMap<string, LinkedA
     status: row.status as StaffStatus,
     hireDate: row.hireDate ? formatDay(row.hireDate) : null,
     account: row.userId ? (accounts.get(row.userId) ?? null) : null,
+    departmentId: row.departmentId ?? null,
+    contract: row.contractType
+      ? { type: row.contractType, start: row.contractStart ? formatDay(row.contractStart) : null, end: row.contractEnd ? formatDay(row.contractEnd) : null }
+      : null,
   };
 }
 

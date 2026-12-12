@@ -19,8 +19,6 @@ import {
 } from './calendar-rules';
 
 export const CALENDAR_MANAGE = 'calendar.event.manage';
-/** The permission parents hold; a user with nothing else is a parent. */
-const PARENT_ONLY = 'student.portal.view';
 
 function fail(status: 400 | 404, problem: Problem): HttpException {
   return status === 404 ? new NotFoundException(problem) : new BadRequestException(problem);
@@ -113,7 +111,7 @@ export class CalendarService {
     if (problem) throw fail(400, problem);
     const perms = await this.auth.permissionsOf(actor.userId);
     const manager = perms.has(CALENDAR_MANAGE);
-    const audiences = visibleAudiences({ manager, parentOnly: ![...perms].some((p) => p !== PARENT_ONLY) });
+    const audiences = visibleAudiences({ manager, permissions: perms });
 
     const rows = (await this.db.calendarEvent.findMany({ select: EVENT_SELECT })) as EventRow[];
     const events = rows

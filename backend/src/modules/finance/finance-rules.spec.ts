@@ -19,12 +19,13 @@ describe('finance rules', () => {
       { amount: 40000, dueDate: '2027-01-15' },
       { amount: 10000, dueDate: null },
     ];
-    expect(balanceOf(fees, [], '2026-11-30')).toEqual({ due: 100000, paid: 0, balance: 100000, overdue: 50000, status: 'unpaid' });
+    expect(balanceOf(fees, [], '2026-11-30')).toEqual({ due: 100000, paid: 0, balance: 100000, overdue: 50000, credit: 0, status: 'unpaid' });
     expect(balanceOf(fees, [{ amount: 30000, voided: false }, { amount: 60000, voided: true }], '2026-11-30')).toEqual({
       due: 100000,
       paid: 30000,
       balance: 70000,
       overdue: 20000,
+      credit: 0,
       status: 'partial',
     });
     expect(balanceOf(fees, [{ amount: 100000, voided: false }], '2027-02-01')).toMatchObject({ balance: 0, overdue: 0, status: 'paid' });

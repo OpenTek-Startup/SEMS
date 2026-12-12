@@ -33,7 +33,12 @@ export type AuthErrorCode =
   | 'MODULE_INACTIVE'
   | 'MFA_CODE_INVALID'
   | 'MFA_NOT_SET_UP'
-  | 'MFA_ALREADY_ON';
+  | 'MFA_ALREADY_ON'
+  | 'SUPPORT_TICKET_INVALID'
+  | 'SUPPORT_ENDED'
+  | 'SUPPORT_READ_ONLY'
+  | 'NOT_DURING_SUPPORT'
+  | 'NOT_A_SUPPORT_SESSION';
 
 export function unauthorized(code: AuthErrorCode, message: string) {
   return new UnauthorizedException({ statusCode: 401, error: 'Unauthorized', code, message });

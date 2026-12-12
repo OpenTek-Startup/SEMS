@@ -70,3 +70,77 @@ export function permissionIdsFor(
   const byCode = new Map(catalogue.map((p) => [p.code, p.id]));
   return [...new Set(codes)].map((code) => byCode.get(code)).filter((id): id is string => !!id);
 }
+
+// ------------------------------------------------------------ plans (FR-PL-02)
+
+export const PLAN_CODES = ['trial', 'starter', 'standard', 'premium', 'custom'] as const;
+export type PlanCode = (typeof PLAN_CODES)[number];
+
+export interface Plan {
+  code: PlanCode;
+  name: string;
+  /** most students with an active enrollment in one academic year; null = no limit; custom: set per school */
+  studentQuota: number | null;
+}
+
+export const PLANS: readonly Plan[] = [
+  { code: 'trial', name: 'Trial', studentQuota: 50 },
+  { code: 'starter', name: 'Starter', studentQuota: 300 },
+  { code: 'standard', name: 'Standard', studentQuota: 1000 },
+  { code: 'premium', name: 'Premium', studentQuota: null },
+  { code: 'custom', name: 'Custom', studentQuota: null },
+];
+
+export const MAX_QUOTA = 100_000;
+
+export const planName = (code: string) => PLANS.find((p) => p.code === code)?.name ?? code;
+
+/**
+ * The quota a school gets on a plan: the plan's own, except a custom plan,
+ * whose quota is given (null = no limit). A quota is a whole number from 1
+ * to 100 000.
+ */
+export function resolvePlan(code: string, quota: number | null | undefined): { ok: true; plan: PlanCode; studentQuota: number | null } | { ok: false; problem: Problem } {
+  const plan = PLANS.find((p) => p.code === code);
+  if (!plan) return { ok: false, problem: { code: 'PLAN_INVALID', message: `Choose a plan: ${PLANS.map((p) => p.name).join(', ')}.` } };
+  if (plan.code !== 'custom') return { ok: true, plan: plan.code, studentQuota: plan.studentQuota };
+  const q = quota ?? null;
+  if (q !== null && (!Number.isInteger(q) || q < 1 || q > MAX_QUOTA)) {
+    return { ok: false, problem: { code: 'QUOTA_INVALID', message: `A student quota is a whole number from 1 to ${MAX_QUOTA.toLocaleString('en-GB')}, or no limit.` } };
+  }
+  return { ok: true, plan: 'custom', studentQuota: q };
+}
+
+/** Refuses enrollments that would take the school past its plan's quota. */
+export function checkQuota(quota: number | null | undefined, enrolled: number, adding: number, plan: string): Problem | null {
+  if (quota === null || quota === undefined || enrolled + adding <= quota) return null;
+  const room = Math.max(0, quota - enrolled);
+  return {
+    code: 'QUOTA_REACHED',
+    message:
+      room === 0
+        ? `Your ${planName(plan)} plan allows ${quota} enrolled students and the school has reached it. Ask YESE support to change your plan.`
+        : `Your ${planName(plan)} plan allows ${quota} enrolled students: there is room for ${room} more, not ${adding}. Ask YESE support to change your plan.`,
+    quota,
+    enrolled,
+  };
+}
+
+// ------------------------------------------------- support sessions (FR-PL-03)
+
+export const SUPPORT_MIN_MINUTES = 5;
+export const SUPPORT_MAX_MINUTES = 60;
+/** the one-time ticket that opens the session must be used within this */
+export const SUPPORT_TICKET_SECONDS = 120;
+
+/** A reason the school can read in its audit log, and a length of 5 to 60 minutes. */
+export function checkSupportRequest(input: { reason: string; minutes: number }): Problem | null {
+  const reason = input.reason.trim().replace(/\s+/g, ' ');
+  if (reason.length < 15 || reason.length > 300) {
+    return { code: 'REASON_REQUIRED', message: 'Say why you need to enter the school (15 to 300 characters): the school will read it in its audit log.' };
+  }
+  if (!Number.isInteger(input.minutes) || input.minutes < SUPPORT_MIN_MINUTES || input.minutes > SUPPORT_MAX_MINUTES) {
+    return { code: 'DURATION_INVALID', message: `A support session lasts ${SUPPORT_MIN_MINUTES} to ${SUPPORT_MAX_MINUTES} minutes.` };
+  }
+  return null;
+}

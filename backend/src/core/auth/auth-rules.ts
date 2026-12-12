@@ -103,6 +103,11 @@ export function missingPermissions(required: readonly string[], granted: Readonl
 // ------------------------------------------------------------ user view
 
 /** The signed-in user as returned by /auth/login, /auth/refresh and /auth/me. */
+/** Methods that only read: the only ones a read-only support session may use (FR-PL-03). */
+export function isReadMethod(method: string): boolean {
+  return ['GET', 'HEAD', 'OPTIONS'].includes(method.toUpperCase());
+}
+
 export interface AuthUserView {
   id: string;
   email: string;
@@ -119,6 +124,8 @@ export interface AuthUserView {
    * once it is set up.
    */
   mfa: { enabled: boolean; required: boolean; withheld: string[] };
+  /** set when the platform Super Admin is using this session to support the school (FR-PL-03) */
+  support?: { superAdminName: string; reason: string; readOnly: boolean; endsAt: string } | null;
 }
 
 /** Shape of the database row loaded by AuthService (see USER_VIEW_SELECT). */

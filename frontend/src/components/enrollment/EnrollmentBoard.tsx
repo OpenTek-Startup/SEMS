@@ -11,11 +11,13 @@ import {
   type Enrollment,
   type SectionCount,
 } from "@/lib/api/enrollmentApi";
-import { useGetStudentsQuery } from "@/lib/api/studentsApi";
+import { useCreateStudentLoginsMutation, useGetStudentsQuery, type StudentLoginSlip } from "@/lib/api/studentsApi";
+import LoginSlips from "@/components/student/LoginSlips";
 import { useTier } from "@/lib/tiers";
 import { PERMISSIONS, useCan } from "@/lib/auth/permissions";
 import { useActiveModules } from "@/lib/modules/useModules";
 import { Badge, Notice, smallButton, smallPrimaryButton, dangerButton, type Message } from "@/components/academic/academicUi";
+import { useGetQuotaQuery } from "@/lib/api/supportApi";
 
 const selectClass =
   "h-9 rounded-lg border border-line bg-white px-2 text-sm text-ink outline-none focus:border-brand focus:ring-2 focus:ring-brand/20";
@@ -49,6 +51,7 @@ export default function EnrollmentBoard() {
       <main className="mx-auto w-full max-w-6xl flex-1 px-6 py-8">
         <p className="text-sm text-muted">People</p>
         <h1 className="mt-1 text-[28px] leading-tight font-semibold">{words.groups} &amp; enrollment</h1>
+        {!skip && <QuotaNote />}
         {blocked ? (
           <p role="alert" className="mt-4 rounded-lg bg-warn-bg p-4 text-sm text-warn">
             {blocked}
@@ -140,6 +143,21 @@ function SectionPanel(props: {
   const [transfer, transferring] = useTransferMutation();
   const [withdraw, withdrawing] = useWithdrawMutation();
   const [moveTo, setMoveTo] = useState<Record<string, string>>({});
+  // Student logins just created (secondary and university): shown once, to print.
+  const [slips, setSlips] = useState<StudentLoginSlip[]>([]);
+  const [createLogins, creatingLogins] = useCreateStudentLoginsMutation();
+  const { tier } = useTier();
+
+  async function missingLogins() {
+    props.onMessage(null);
+    try {
+      const r = await createLogins({ sectionId: section.sectionId }).unwrap();
+      if (r.created.length === 0) props.onMessage({ kind: "ok", text: `Every student of ${section.label} already has a login.` });
+      setSlips(r.created);
+    } catch (err) {
+      props.onMessage({ kind: "error", text: apiErrorMessage(err) });
+    }
+  }
 
   const current = (list.data ?? []).filter((e) => e.status === "active");
   const closed = (list.data ?? []).filter((e) => e.status !== "active");
@@ -180,14 +198,31 @@ function SectionPanel(props: {
             {section.capacity !== null && ` · ${Math.max(0, section.capacity - section.enrolled)} free places`}
           </p>
         </div>
-        {props.canEnroll && (
-          <button type="button" className={adding ? smallButton : smallPrimaryButton} onClick={() => setAdding(!adding)}>
-            {adding ? "Close" : "Add students"}
-          </button>
-        )}
+        <div className="flex flex-wrap gap-2">
+          {props.canEnroll && tier !== "primary" && (
+            <button type="button" className={smallButton} disabled={creatingLogins.isLoading} onClick={() => void missingLogins()}>
+              Create missing student logins
+            </button>
+          )}
+          {props.canEnroll && (
+            <button type="button" className={adding ? smallButton : smallPrimaryButton} onClick={() => setAdding(!adding)}>
+              {adding ? "Close" : "Add students"}
+            </button>
+          )}
+        </div>
       </div>
 
-      {adding && <AddStudents section={section} onMessage={props.onMessage} onDone={() => setAdding(false)} />}
+      {slips.length > 0 && <LoginSlips slips={slips} onClose={() => setSlips([])} />}
+      {adding && (
+        <AddStudents
+          section={section}
+          onMessage={props.onMessage}
+          onDone={(created) => {
+            setAdding(false);
+            if (created.length > 0) setSlips(created);
+          }}
+        />
+      )}
 
       {list.isLoading && <p className="p-4 text-sm text-muted">Loading the class list…</p>}
       {list.error && (
@@ -274,7 +309,7 @@ function SectionPanel(props: {
 }
 
 /** Students with no class this year, ticked and added to the section in one go. */
-function AddStudents(props: { section: SectionCount; onMessage: (m: Message) => void; onDone: () => void }) {
+function AddStudents(props: { section: SectionCount; onMessage: (m: Message) => void; onDone: (logins: StudentLoginSlip[]) => void }) {
   const unplaced = useGetStudentsQuery({ unplaced: true });
   const [enroll, enrolling] = useEnrollMutation();
   const [chosen, setChosen] = useState<Set<string>>(new Set());
@@ -297,7 +332,19 @@ function AddStudents(props: { section: SectionCount; onMessage: (m: Message) => 
       const added = await enroll({ sectionId: props.section.sectionId, studentIds: [...chosen] }).unwrap();
       props.onMessage({ kind: "ok", text: `${added.length} student${added.length === 1 ? "" : "s"} added to ${props.section.label}.` });
       setChosen(new Set());
-      props.onDone();
+      // Secondary and university students get a login with their enrollment (FR-ID-02).
+      props.onDone(
+        added
+          .filter((a) => a.login)
+          .map((a) => ({
+            studentId: a.student.id,
+            fullName: a.student.fullName,
+            matricule: a.student.matricule,
+            section: a.section.label,
+            email: a.login!.email,
+            temporaryPassword: a.login!.temporaryPassword,
+          })),
+      );
     } catch (err) {
       props.onMessage({ kind: "error", text: apiErrorMessage(err) });
     }
@@ -341,3 +388,18 @@ function AddStudents(props: { section: SectionCount; onMessage: (m: Message) => 
     </div>
   );
 }
+
+/** The school's plan quota (FR-PL-02): shown once 80 % of it is used, in red when it is reached. */
+function QuotaNote() {
+  const quota = useGetQuotaQuery();
+  const q = quota.data;
+  if (!q || q.studentQuota === null || q.enrolled < q.studentQuota * 0.8) return null;
+  const full = q.enrolled >= q.studentQuota;
+  return (
+    <p role="status" className={`mt-3 rounded-lg p-3 text-sm ${full ? "bg-err-bg text-err" : "bg-warn-bg text-warn"}`}>
+      {q.enrolled} of the {q.studentQuota} students your {q.planName} plan allows are enrolled{q.year ? ` in ${q.year.name}` : ""}.{" "}
+      {full ? "No more students can be enrolled: ask YESE support to change your plan." : `Room for ${q.studentQuota - q.enrolled} more.`}
+    </p>
+  );
+}
+

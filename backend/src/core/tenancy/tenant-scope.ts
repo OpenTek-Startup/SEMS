@@ -43,9 +43,21 @@ export const TENANT_OWNED_MODELS = new Set<string>([
   // Attendance (Phase 3)
   'AttendanceRegister',
   'AttendanceRecord',
+  'LessonRegister',
+  'LessonAttendance',
+  'TranscriptIssue',
+  'StudentHealth',
+  'EmergencyContact',
+  'Club',
+  'ClubMembership',
+  'Department',
+  'SubjectPrerequisite',
   // Finance
   'FeeItem',
   'Payment',
+  'FeeReduction',
+  'SiblingDiscount',
+  'Invoice',
   // Timetable
   'TimetablePeriod',
   'TimetableSlot',
@@ -83,6 +95,9 @@ export const TENANT_OWNED_MODELS = new Set<string>([
   'Notification',
   'NotificationBroadcast',
   'NotificationDelivery',
+  // Homework
+  'Assignment',
+  'AssignmentSubmission',
   // Guardians
   'GuardianLink',
 ]);

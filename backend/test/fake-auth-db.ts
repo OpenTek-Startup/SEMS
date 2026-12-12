@@ -25,6 +25,7 @@ function matches(row: Row, where: Row = {}): boolean {
       if ('gte' in expected) checks.push(actual >= expected.gte);
       if ('lt' in expected) checks.push(actual < expected.lt);
       if ('lte' in expected) checks.push(actual <= expected.lte);
+      if ('has' in expected) checks.push(Array.isArray(actual) && actual.includes(expected.has));
       if ('startsWith' in expected) checks.push(typeof actual === 'string' && actual.startsWith(expected.startsWith));
       return checks.length > 0 && checks.every(Boolean);
     }
@@ -90,6 +91,10 @@ export class FakeTable {
       const row = this.rows.find((r) => matches(r, where));
       return row ? { ...row } : null;
     },
+    findUnique: async ({ where }: Row = {}) => {
+      const row = this.rows.find((r) => matches(r, where));
+      return row ? { ...row } : null;
+    },
     count: async ({ where }: Row = {}) => this.rows.filter((r) => matches(r, where)).length,
     create: async ({ data }: Row) => {
       const row: Row = this.fresh(data);
@@ -145,7 +150,7 @@ export class FakeAuthDb {
   readonly subjects = new FakeTable();
   readonly classSubjects = new FakeTable(false);
   /** Staff (Phase 2) */
-  readonly staffMembers = new FakeTable(true, { status: 'active', email: null, phone: null, hireDate: null, userId: null });
+  readonly staffMembers = new FakeTable(true, { status: 'active', email: null, phone: null, hireDate: null, userId: null, departmentId: null, contractType: null, contractStart: null, contractEnd: null });
   /** Teaching (Phase 2) */
   readonly teacherAssignments = new FakeTable();
   /** Assessment (Phase 3) */
@@ -167,8 +172,14 @@ export class FakeAuthDb {
     guardianPhone: null,
     guardianRelationship: null,
     admittedOn: null,
+    userId: null,
+    nationality: null,
+    homeAddress: null,
+    previousSchool: null,
   });
   readonly enrollments = new FakeTable(true, { status: 'active', leftOn: null, reason: null });
+  /** Platform table (unscoped): Super Admin support sessions. */
+  readonly supportSessions = new FakeTable(true, { readOnly: true, startedAt: null, endedAt: null, endedReason: null }, true);
   /** Marks (Phase 3) */
   readonly marks = new FakeTable(true, { score: null, absent: false });
   /** Results (Phase 3) */
@@ -176,9 +187,21 @@ export class FakeAuthDb {
   /** Attendance (Phase 3) */
   readonly attendanceRegisters = new FakeTable(true, {}, true);
   readonly attendanceRecords = new FakeTable(true, { note: null }, true);
+  readonly lessonRegisters = new FakeTable(true, {}, true);
+  readonly lessonAttendances = new FakeTable(true, { note: null }, true);
+  readonly transcriptIssues = new FakeTable(true, { voidedAt: null, voidedByName: null, voidReason: null }, true);
+  readonly subjectPrerequisites = new FakeTable(true, {}, true);
+  readonly studentHealth = new FakeTable(true, { bloodGroup: null, allergies: null, conditions: null, medications: null, doctorName: null, doctorPhone: null, notes: null }, true);
+  readonly emergencyContacts = new FakeTable(true, { relationship: null }, true);
+  readonly clubs = new FakeTable(true, { description: null, meets: null, capacity: null, patronId: null, active: true }, true);
+  readonly clubMemberships = new FakeTable(true, { role: 'member', leftOn: null, leftReason: null }, true);
+  readonly departments = new FakeTable(true, { headStaffId: null }, true);
   /** Finance */
   readonly feeItems = new FakeTable(true, { classId: null, dueDate: null }, true);
   readonly payments = new FakeTable(true, { reference: null, voidedAt: null, voidedByName: null, voidReason: null }, true);
+  readonly feeReductions = new FakeTable(true, { feeItemId: null, reason: null, revokedAt: null, revokedByName: null, revokeReason: null }, true);
+  readonly siblingDiscounts = new FakeTable(true, { feeItemIds: [] }, true);
+  readonly invoices = new FakeTable(true, { voidedAt: null, voidedByName: null, voidReason: null }, true);
   /** Timetable */
   readonly timetablePeriods = new FakeTable(true, { label: null }, true);
   readonly timetableSlots = new FakeTable(true, { staffMemberId: null, room: null }, true);
@@ -220,12 +243,12 @@ export class FakeAuthDb {
   readonly sales = new FakeTable(true, { buyer: null, studentId: null, voidedAt: null, voidedByName: null, voidReason: null }, true);
   readonly saleLines = new FakeTable(true, {}, false);
   /** Payroll */
-  readonly payrollSettings = new FakeTable(true, { absencesUnpaid: false }, true);
+  readonly payrollSettings = new FakeTable(true, { absencesUnpaid: false, fourEyes: false }, true);
   readonly salaryScales = new FakeTable(true, {}, true);
   readonly staffPays = new FakeTable(true, {}, true);
   readonly payrollRuns = new FakeTable(
     true,
-    { status: 'draft', approvedByName: null, approvedAt: null, cancelledByName: null, cancelledAt: null, cancelReason: null },
+    { status: 'draft', computedById: null, computedByName: null, approvedByName: null, approvedAt: null, cancelledByName: null, cancelledAt: null, cancelReason: null },
     true,
   );
   readonly payslips = new FakeTable(true, {}, true);
@@ -236,6 +259,13 @@ export class FakeAuthDb {
   /** Notifications */
   readonly notifications = new FakeTable(true, { broadcastId: null, readAt: null }, true);
   readonly notificationBroadcasts = new FakeTable(true, {}, true);
+  /** Homework */
+  readonly assignments = new FakeTable(true, { bookReference: null, links: [], maxScore: null, allowLate: false, status: 'draft', publishedAt: null }, true);
+  readonly assignmentSubmissions = new FakeTable(
+    true,
+    { text: null, link: null, onPaper: false, submittedAt: null, late: false, score: null, feedback: null, gradedAt: null, gradedByName: null },
+    true,
+  );
   readonly notificationDeliveries = new FakeTable(true, { userId: null, studentId: null, dedupeKey: null, channel: null, address: null }, true);
   /** Calendar */
   readonly calendarEvents = new FakeTable(
@@ -274,6 +304,19 @@ export class FakeAuthDb {
       this.attendanceRecords,
       this.feeItems,
       this.payments,
+      this.feeReductions,
+      this.lessonRegisters,
+      this.lessonAttendances,
+      this.transcriptIssues,
+      this.subjectPrerequisites,
+      this.studentHealth,
+      this.emergencyContacts,
+      this.clubs,
+      this.clubMemberships,
+      this.departments,
+      this.supportSessions,
+      this.siblingDiscounts,
+      this.invoices,
       this.timetablePeriods,
       this.timetableSlots,
       this.leavePolicies,
@@ -301,6 +344,8 @@ export class FakeAuthDb {
       this.notifications,
       this.notificationBroadcasts,
       this.notificationDeliveries,
+      this.assignments,
+      this.assignmentSubmissions,
       this.guardianLinks,
     ];
     for (const t of tables) {
@@ -365,7 +410,8 @@ export class FakeAuthDb {
 
   private sessionView(session: Row) {
     const user = this.users.find((u) => u.id === session.userId);
-    return { ...session, user: { ...user } };
+    const support = session.supportSessionId ? this.supportSessions.rows.find((r) => r.id === session.supportSessionId) : null;
+    return { ...session, user: { ...user }, supportSession: support ? { ...support } : null };
   }
 
   readonly user = {
@@ -385,6 +431,11 @@ export class FakeAuthDb {
       if (!user) throw new Error('user not found');
       Object.assign(user, data);
       return this.userView(user);
+    },
+    updateMany: async ({ where, data }: Row) => {
+      const hits = this.users.filter((u) => matches(u, where));
+      for (const u of hits) Object.assign(u, data);
+      return { count: hits.length };
     },
   };
 
@@ -447,6 +498,7 @@ export class FakeAuthDb {
         revokedAt: null,
         revokedReason: null,
         createdAt: new Date(),
+        supportSessionId: null,
         ...data,
       };
       this.sessions.push(row);
@@ -542,6 +594,8 @@ export class FakeAuthDb {
     const models: Record<string, Row> = {
       // Not school-owned (tenant-scope leaves it alone): the school's own settings, e.g. grading.
       tenant: this.tenant,
+      // Platform table, read with an explicit tenantId (the school's audit log names its supporters).
+      supportSession: this.supportSessions.ops,
       user: this.user,
       role: this.role,
       userRole: this.userRole,
@@ -564,6 +618,18 @@ export class FakeAuthDb {
       attendanceRecord: this.attendanceRecords.ops,
       feeItem: this.feeItems.ops,
       payment: this.payments.ops,
+      feeReduction: this.feeReductions.ops,
+      lessonRegister: this.lessonRegisters.ops,
+      lessonAttendance: this.lessonAttendances.ops,
+      transcriptIssue: this.transcriptIssues.ops,
+      subjectPrerequisite: this.subjectPrerequisites.ops,
+      studentHealth: this.studentHealth.ops,
+      emergencyContact: this.emergencyContacts.ops,
+      club: this.clubs.ops,
+      clubMembership: this.clubMemberships.ops,
+      department: this.departments.ops,
+      siblingDiscount: this.siblingDiscounts.ops,
+      invoice: this.invoices.ops,
       timetablePeriod: this.timetablePeriods.ops,
       timetableSlot: this.timetableSlots.ops,
       leavePolicy: this.leavePolicies.ops,
@@ -591,6 +657,8 @@ export class FakeAuthDb {
       notification: this.notifications.ops,
       notificationBroadcast: this.notificationBroadcasts.ops,
       notificationDelivery: this.notificationDeliveries.ops,
+      assignment: this.assignments.ops,
+      assignmentSubmission: this.assignmentSubmissions.ops,
       guardianLink: this.guardianLinks.ops,
     };
     const client: Row = {};

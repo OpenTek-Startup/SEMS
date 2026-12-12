@@ -21,7 +21,7 @@ export class DataKeys {
     }
   }
 
-  key(purpose: 'mfa' | 'receipt'): Buffer {
+  key(purpose: 'mfa' | 'receipt' | 'transcript'): Buffer {
     let k = this.cache.get(purpose);
     if (!k) {
       k = deriveKey(this.base, purpose);

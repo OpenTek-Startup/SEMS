@@ -91,6 +91,8 @@ interface World {
   /** userId -> "Mathematics" per student taught */
   subjectsFor: Map<string, Map<string, Set<string>>>;
   students: Map<string, { name: string; section: string | null }>;
+  /** userId -> studentId, for students' own logins */
+  ownStudent: Map<string, string>;
 }
 
 const nameOf = (u: { firstName: string; lastName: string }) => `${u.firstName} ${u.lastName}`;
@@ -270,6 +272,7 @@ export class MessagingService {
       isAdmin,
       isStaff: world.staffPosition.has(userId) || isAdmin || archetypes.has('staff'),
       isStudent: archetypes.has('student'),
+      ownStudent: world.ownStudent.get(userId) ?? null,
       children: world.children.get(userId) ?? EMPTY,
       teaches: world.teaches.get(userId) ?? EMPTY,
       familyContact: self ? (await this.auth.permissionsOf(userId)).has(FAMILY_CONTACT) : false,
@@ -290,6 +293,8 @@ export class MessagingService {
       detail = shared.map((id) => `${[...(subjects.get(id) ?? [])].sort().join(', ')} teacher of ${label(id)}`).join('; ');
     } else if (kind === 'staff') {
       detail = world.staffPosition.get(them.userId) ?? (them.isAdmin ? 'Administration' : 'Staff');
+    } else if (kind === 'student') {
+      detail = `Student${them.ownStudent && world.students.get(them.ownStudent)?.section ? `, ${world.students.get(them.ownStudent)!.section}` : ''}`;
     } else {
       const theirs = shared.length > 0 ? shared : [...them.children];
       detail = `Parent of ${theirs.map(label).join(', ')}`;
@@ -346,7 +351,9 @@ export class MessagingService {
         }
       }
     }
-    const wanted = new Set<string>([...links.map((l) => l.studentId)]);
+    const logins = (await this.db.student.findMany({ where: { userId: { not: null } }, select: { id: true, userId: true } })) as { id: string; userId: string }[];
+    const ownStudent = new Map(logins.map((l) => [l.userId, l.id]));
+    const wanted = new Set<string>([...links.map((l) => l.studentId), ...logins.map((l) => l.id)]);
     const students = new Map<string, { name: string; section: string | null }>();
     if (wanted.size > 0) {
       const rows = (await this.db.student.findMany({ where: { id: { in: [...wanted] } }, select: { id: true, firstName: true, lastName: true } })) as { id: string; firstName: string; lastName: string }[];
@@ -363,7 +370,7 @@ export class MessagingService {
         students.set(r.id, { name: nameOf(r), section: sec ? (sectionLabel.get(sec) ?? null) : null });
       }
     }
-    return { users: new Map(users.map((u) => [u.id, u])), staffPosition, children, teaches, subjectsFor, students };
+    return { users: new Map(users.map((u) => [u.id, u])), staffPosition, children, teaches, subjectsFor, students, ownStudent };
   }
 
   private requireSchool(): string {

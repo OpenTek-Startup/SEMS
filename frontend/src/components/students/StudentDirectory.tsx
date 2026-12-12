@@ -16,9 +16,11 @@ import {
 import { useGetGradingQuery, useGetStudentResultsQuery } from "@/lib/api/resultsApi";
 import { formatGpa, SECONDARY_GRADING, useTier } from "@/lib/tiers";
 import GuardianAccounts from "@/components/students/GuardianAccounts";
+import StudentFilePanel from "@/components/students/StudentFilePanel";
+import { useGetStudentClubsQuery } from "@/lib/api/clubsApi";
 import StudentImport from "@/components/students/StudentImport";
 import { francs, useGetStatementQuery } from "@/lib/api/financeApi";
-import { useGetStudentAttendanceQuery } from "@/lib/api/attendanceApi";
+import { useGetStudentAttendanceQuery, useGetStudentLessonsQuery } from "@/lib/api/attendanceApi";
 import { PERMISSIONS, useCan } from "@/lib/auth/permissions";
 import { useActiveModules } from "@/lib/modules/useModules";
 import { useAppSelector } from "@/store/hooks";
@@ -325,6 +327,9 @@ export function StudentCard({ id, onClose }: { id: string; onClose: () => void }
               }
             />
             <AttendanceLine studentId={s.id} />
+            <LessonsLine studentId={s.id} />
+            <TranscriptLine studentId={s.id} />
+            <ClubsLine studentId={s.id} />
             <FeesLine studentId={s.id} />
             <div>
               <dt className="text-[13px] text-muted">Classes</dt>
@@ -352,6 +357,7 @@ export function StudentCard({ id, onClose }: { id: string; onClose: () => void }
       </div>
       <div className="min-w-0 space-y-4">
         {s && <StudentResults studentId={s.id} />}
+        {s && <StudentFilePanel studentId={s.id} />}
         {s && <GuardianAccounts studentId={s.id} defaults={{ name: s.guardian?.name ?? null, relationship: s.guardian?.relationship ?? null }} />}
       </div>
     </section>
@@ -378,6 +384,82 @@ function AttendanceLine({ studentId }: { studentId: string }) {
             <span className="block text-xs text-muted">
               {data.rate}% present over {t.days} registers
             </span>
+          </span>
+        )
+      }
+    />
+  );
+}
+
+/** Lessons missed by subject and lessons skipped while at school (lesson registers, FR-AC-07); hidden without any. */
+function LessonsLine({ studentId }: { studentId: string }) {
+  const canSee = useCan(PERMISSIONS.attendanceView);
+  const modules = useActiveModules();
+  const on = canSee && modules.codes.has("attendance");
+  const data = useGetStudentLessonsQuery(studentId, { skip: !on }).data;
+  if (!on || !data || data.subjects.length === 0) return null;
+  const missed = data.subjects.filter((x) => x.absent > 0);
+  return (
+    <RecordLine
+      label="Lessons"
+      value={
+        <span>
+          {missed.length === 0 ? "No lesson missed" : missed.map((x) => `${x.name}: ${x.absent} of ${x.lessons}`).join(" · ")}
+          {data.skipped.length > 0 && (
+            <span className="block text-xs font-semibold text-err">
+              {data.skipped.length} lesson{data.skipped.length === 1 ? "" : "s"} skipped while at school (last: {data.skipped[data.skipped.length - 1].subject}, {data.skipped[data.skipped.length - 1].day})
+            </span>
+          )}
+        </span>
+      }
+    />
+  );
+}
+
+/** A link to the student's transcript (published results of every year), when Results is on. */
+function TranscriptLine({ studentId }: { studentId: string }) {
+  const canSee = useCan(PERMISSIONS.resultsCompute);
+  const modules = useActiveModules();
+  if (!canSee || !modules.codes.has("results")) return null;
+  return (
+    <RecordLine
+      label="Transcript"
+      value={
+        <Link href={`/transcripts/${studentId}`} className="text-brand hover:underline">
+          Every year&apos;s published results
+        </Link>
+      }
+    />
+  );
+}
+
+/** Clubs and teams the student belongs to, when the school runs Clubs. */
+function ClubsLine({ studentId }: { studentId: string }) {
+  const canSee = useCan(PERMISSIONS.clubsView);
+  const modules = useActiveModules();
+  const on = canSee && modules.codes.has("clubs");
+  const data = useGetStudentClubsQuery(studentId, { skip: !on }).data;
+  if (!on || !data) return null;
+  const current = data.filter((c) => !c.leftOn);
+  const former = data.length - current.length;
+  return (
+    <RecordLine
+      label="Clubs & teams"
+      value={
+        current.length === 0 ? (
+          <span className="text-muted">None{former > 0 ? ` (${former} before)` : ""}</span>
+        ) : (
+          <span>
+            {current.map((c, i) => (
+              <span key={c.club.id}>
+                {i > 0 && ", "}
+                <Link href={`/clubs?club=${c.club.id}`} className="text-brand hover:underline">
+                  {c.club.name}
+                </Link>
+                {c.role !== "member" && <span className="text-muted"> ({c.roleLabel})</span>}
+              </span>
+            ))}
+            {former > 0 && <span className="block text-xs text-muted">{former} left before</span>}
           </span>
         )
       }

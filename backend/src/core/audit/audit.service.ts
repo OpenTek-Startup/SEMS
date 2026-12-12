@@ -1,6 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import type { Prisma } from '../../generated/prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
+import { currentSupport } from '../tenancy/tenant-context';
 
 export interface AuditEntry {
   /** e.g. "auth.login.success", "auth.login.failed", "auth.password.changed" */
@@ -12,6 +13,8 @@ export interface AuditEntry {
   entityId?: string | null;
   detail?: Prisma.InputJsonObject;
   ipAddress?: string | null;
+  /** the Super Admin acting through a support session; filled in from the request when left out */
+  impersonatorId?: string | null;
 }
 
 /**
@@ -20,6 +23,8 @@ export interface AuditEntry {
  * Writes through the unscoped client because some events have no school
  * (Super Admin) or happen before a user is known (failed sign-in).
  * A failed audit write is logged but never breaks the user's request.
+ * Whatever is done through a Super Admin support session carries the Super
+ * Admin as the impersonator (FR-PL-03).
  */
 @Injectable()
 export class AuditService {
@@ -38,6 +43,7 @@ export class AuditService {
           entityId: entry.entityId ?? null,
           detail: entry.detail,
           ipAddress: entry.ipAddress ?? null,
+          impersonatorId: entry.impersonatorId ?? currentSupport()?.superAdminId ?? null,
         },
       });
     } catch (err) {

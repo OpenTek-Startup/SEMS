@@ -31,7 +31,19 @@ export interface Balance {
   paid: number;
   balance: number;
   overdue: number;
+  /** paid beyond what is due (an award granted after payment) */
+  credit: number;
   status: BalanceStatus;
+}
+
+/** One fee after awards and the sibling discount. */
+export interface FeeLine {
+  feeItemId: string;
+  name: string;
+  dueDate: string | null;
+  amount: number;
+  reductions: { source: string; label: string; amount: number }[];
+  net: number;
 }
 
 export interface Payment {
@@ -48,7 +60,7 @@ export interface Payment {
 export interface Balances {
   year: { id: string; name: string };
   totals: { students: number; due: number; paid: number; balance: number; overdue: number; paidUp: number; partial: number; unpaid: number };
-  students: (Balance & { student: { id: string; fullName: string; matricule: string }; section: { id: string; label: string } })[];
+  students: (Balance & { student: { id: string; fullName: string; matricule: string }; section: { id: string; label: string }; gross: number; reduced: number })[];
 }
 
 export interface Statement extends Balance {
@@ -56,6 +68,11 @@ export interface Statement extends Balance {
   student: { id: string; fullName: string; matricule: string };
   section: { id: string; label: string } | null;
   fees: Fee[];
+  /** each fee after awards and the sibling discount; `due` is their total */
+  lines: FeeLine[];
+  gross: number;
+  reduced: number;
+  sibling: { rank: number; size: number; percent: number } | null;
   payments: Payment[];
 }
 

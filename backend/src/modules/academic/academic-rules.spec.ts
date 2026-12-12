@@ -1,5 +1,6 @@
 import {
   assembleClasses,
+  checkPrerequisites,
   checkRange,
   checkYearLength,
   cleanName,
@@ -110,5 +111,23 @@ describe('academic rules', () => {
       { id: 'e', code: 'ENG', name: 'English', classCount: 1 },
       { id: 'm', code: 'MATH', name: 'Mathematics', classCount: 1 },
     ]);
+  });
+});
+
+describe('prerequisites', () => {
+  const known = new Set(['m1', 'm2', 'm3', 'phy']);
+  const edges = new Map([
+    ['m2', ['m1']],
+    ['m3', ['m2']],
+  ]);
+  it('accepts subjects of the school without loops', () => {
+    expect(checkPrerequisites('phy', ['m2'], known, edges)).toBeNull();
+    expect(checkPrerequisites('m3', ['m2', 'm1'], known, edges)).toBeNull();
+  });
+  it('refuses itself, unknown subjects and loops, even through other subjects', () => {
+    expect(checkPrerequisites('m1', ['m1'], known, edges)?.code).toBe('PREREQUISITES_INVALID');
+    expect(checkPrerequisites('m1', ['zzz'], known, edges)?.code).toBe('SUBJECT_NOT_FOUND');
+    expect(checkPrerequisites('m1', ['m3'], known, edges)?.code).toBe('PREREQUISITE_LOOP');
+    expect(checkPrerequisites('m1', ['m2'], known, edges)?.code).toBe('PREREQUISITE_LOOP');
   });
 });

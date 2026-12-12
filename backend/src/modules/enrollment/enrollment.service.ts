@@ -7,10 +7,12 @@ import {
 } from '@nestjs/common';
 import type { Prisma } from '../../generated/prisma/client';
 import { AuditService } from '../../core/audit/audit.service';
+import { StudentAccountsService } from '../students/student-accounts.service';
 import type { AuthContext } from '../../core/auth/auth.types';
 import { currentTenantId } from '../../core/tenancy/tenant-context';
 import { TenantPrismaService } from '../../core/tenancy/tenant-prisma.service';
 import { cleanName, parseDay, toSectionList, today } from '../academic/academic-rules';
+import { checkQuota, planName } from '../platform/platform-rules';
 import type { EnrollDto, EnrollmentQueryDto, TransferDto, WithdrawDto } from './dto/enrollment.dto';
 import {
   checkCapacity,
@@ -83,6 +85,7 @@ export class EnrollmentService {
   constructor(
     private readonly tdb: TenantPrismaService,
     private readonly audit: AuditService,
+    private readonly accounts: StudentAccountsService,
   ) {}
 
   private get db() {
@@ -175,6 +178,13 @@ export class EnrollmentService {
       const current = await tx.enrollment.count({ where: { academicYearId: year.id, sectionId: section.id, status: 'active' } });
       const full = checkCapacity(section.label, section.capacity, current, students.length);
       if (full) throw fail(409, full);
+      // The school's plan caps the students enrolled in one year (FR-PL-02).
+      const plan = await this.planOf(tenantId);
+      if (plan.studentQuota !== null) {
+        const enrolled = await tx.enrollment.count({ where: { academicYearId: year.id, status: 'active' } });
+        const over = checkQuota(plan.studentQuota, enrolled, students.length, plan.plan);
+        if (over) throw fail(409, over);
+      }
       for (const s of students) {
         created.push(
           await tx.enrollment.create({
@@ -190,7 +200,28 @@ export class EnrollmentService {
       const s = byId.get(e.studentId)!;
       await this.log(actor, 'enrollment.created', e.id, { student: nameOf(s), matricule: s.matricule, section: section.label, year: year.name }, ip);
     }
-    return this.views(created);
+    const views = await this.views(created);
+    // Secondary and university students get their own login (FR-ID-02); its first password is shown once.
+    const slips = await this.accounts.ensureFor(actor, students.map((s) => s.id), new Map(students.map((s) => [s.id, section.label])), ip);
+    const slipOf = new Map(slips.map((x) => [x.studentId, x]));
+    return views.map((v) => {
+      const slip = slipOf.get(v.student.id);
+      return slip ? { ...v, login: { email: slip.email, temporaryPassword: slip.temporaryPassword } } : v;
+    });
+  }
+
+  /** The school's plan and how much of its student quota this year uses (FR-PL-02). */
+  async quota(yearId?: string): Promise<{ plan: string; planName: string; studentQuota: number | null; enrolled: number; year: { id: string; name: string } | null }> {
+    const tenantId = this.requireSchool();
+    const plan = await this.planOf(tenantId);
+    const year = await this.resolveYear(yearId, false);
+    const enrolled = year ? await this.db.enrollment.count({ where: { academicYearId: year.id, status: 'active' } }) : 0;
+    return { plan: plan.plan, planName: planName(plan.plan), studentQuota: plan.studentQuota, enrolled, year: year ? { id: year.id, name: year.name } : null };
+  }
+
+  private async planOf(tenantId: string): Promise<{ plan: string; studentQuota: number | null }> {
+    const t = (await this.db.tenant.findUnique({ where: { id: tenantId }, select: { plan: true, studentQuota: true } })) as { plan?: string; studentQuota?: number | null } | null;
+    return { plan: t?.plan ?? 'standard', studentQuota: t?.studentQuota ?? null };
   }
 
   /** Moves a student to another section of the same year: the old row is kept as "transferred". */
@@ -247,6 +278,8 @@ export class EnrollmentService {
       data: { status: 'withdrawn', leftOn: day, reason },
     });
     if (closed.count === 0) throw this.changed();
+    // The student's own login stops working when they leave (enrolled again: it works again).
+    await this.accounts.disableFor(row.studentId);
     const [student, section] = await Promise.all([this.studentsById([row.studentId]), this.findSection(row.sectionId)]);
     await this.log(actor, 'enrollment.withdrawn', id, {
       student: nameOf(student.get(row.studentId)!),

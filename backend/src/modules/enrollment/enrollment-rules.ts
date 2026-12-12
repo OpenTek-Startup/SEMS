@@ -102,6 +102,8 @@ export interface EnrollmentView {
   reason: string | null;
   section: { id: string; label: string };
   student: { id: string; matricule: string; fullName: string; gender: string };
+  /** a login just created for the student (FR-ID-02): shown once, on enrollment */
+  login?: { email: string; temporaryPassword: string };
 }
 
 export function toEnrollmentView(

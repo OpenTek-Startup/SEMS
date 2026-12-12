@@ -22,6 +22,7 @@ import {
   CreateSubjectDto,
   CreateTermDto,
   CreateYearDto,
+  PrerequisitesDto,
   SetClassSubjectsDto,
   UpdateClassDto,
   UpdateSectionDto,
@@ -219,5 +220,17 @@ export class AcademicController {
   @RequirePermission(MANAGE)
   deleteSubject(@CurrentAuth() auth: AuthContext, @Param('id', ParseUUIDPipe) id: string, @Req() req: Request) {
     return this.academic.deleteSubject(auth, id, ip(req));
+  }
+
+  /** Every subject that requires others to be passed first (FR-AC-01). */
+  @Get('prerequisites')
+  prerequisites() {
+    return this.academic.prerequisites();
+  }
+
+  @Put('subjects/:id/prerequisites')
+  @RequirePermission(MANAGE)
+  setPrerequisites(@CurrentAuth() auth: AuthContext, @Param('id', ParseUUIDPipe) id: string, @Body() dto: PrerequisitesDto, @Req() req: Request) {
+    return this.academic.setPrerequisites(auth, id, dto.requires, ip(req));
   }
 }

@@ -62,4 +62,19 @@ describe('messaging rules', () => {
     expect(checkSubject('x')).toMatchObject({ ok: false });
     expect(preview('a '.repeat(100), 10)).toBe('a a a a a…');
   });
+
+  it('lets a student write to their own teachers, and their teachers write back first too', () => {
+    const pupil = party({ userId: 'k2', isStudent: true, ownStudent: 's2' });
+    const other = party({ userId: 'k9', isStudent: true, ownStudent: 's7' });
+    expect(kindOf(pupil)).toBe('student');
+    expect(canStart(pupil, teacher, 'secondary')).toBeNull();
+    expect(canStart(pupil, otherTeacher, 'secondary')?.message).toContain('own teachers');
+    expect(canStart(pupil, principal, 'university')?.message).toContain('administrators');
+    expect(canStart(pupil, parent, 'secondary')?.code).toBe('MESSAGING_FIREWALL');
+    expect(canStart(teacher, pupil, 'secondary')).toBeNull();
+    expect(canStart(teacher, other, 'secondary')?.message).toContain('students you teach');
+    expect(canStart(teacher, pupil, 'primary')?.message).toContain('primary');
+    expect(studentsInCommon(pupil, teacher)).toEqual(['s2']);
+    expect(studentsInCommon(teacher, other)).toEqual([]);
+  });
 });

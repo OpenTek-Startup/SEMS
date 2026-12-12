@@ -185,3 +185,11 @@ export class SetClassSubjectsDto {
   @Type(() => ClassSubjectItemDto)
   subjects: ClassSubjectItemDto[];
 }
+
+export class PrerequisitesDto {
+  /** the subjects that must be passed in an earlier year; [] clears them */
+  @IsArray()
+  @ArrayMaxSize(10)
+  @IsUUID('all', { each: true, message: 'requires must be subject ids.' })
+  requires: string[];
+}

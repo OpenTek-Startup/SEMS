@@ -455,6 +455,21 @@ export class ResultsService {
     return counted;
   }
 
+  /**
+   * The PUBLISHED terms of a year for a section, in order (transcripts and
+   * prerequisites read only what the school made official).
+   */
+  async publishedTerms(yearId: string, sectionId: string): Promise<TermOfYear[]> {
+    const terms = await this.db.term.findMany({ where: { academicYearId: yearId }, select: { id: true, name: true, startDate: true } });
+    terms.sort((a, b) => new Date(a.startDate).getTime() - new Date(b.startDate).getTime());
+    const out: TermOfYear[] = [];
+    for (const term of terms) {
+      const published = await this.findPublication(term.id, sectionId);
+      if (published) out.push({ termId: term.id, name: term.name, published: true, results: (published.snapshot as unknown as SectionResults).results });
+    }
+    return out;
+  }
+
   /** The given academic year, or the current one. */
   private async findYear(yearId?: string): Promise<{ id: string; name: string }> {
     const yearRow = yearId

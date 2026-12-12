@@ -62,6 +62,14 @@ export function describeAudit(item: AuditItem): string {
       return `Activated the ${detailText(item, "module")} module`;
     case "module.deactivated":
       return `Deactivated the ${detailText(item, "module")} module`;
+    case "support.session.requested":
+      return `YESE support asked to enter as ${detailText(item, "as") || "a user"}: ${detailText(item, "reason")}`;
+    case "support.session.started":
+      return `YESE support session started (${item.detail?.readOnly === false ? "changes allowed" : "read-only"}): ${detailText(item, "reason")}`;
+    case "support.session.ended":
+      return "YESE support session ended";
+    case "tenant.plan.changed":
+      return "The school's plan changed";
     default:
       return describeAcademic(item) ?? item.action;
   }

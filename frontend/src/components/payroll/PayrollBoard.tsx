@@ -671,6 +671,7 @@ function DeductionsSection({ data }: { data: PayrollSetup }) {
   const [save, saving] = useSavePayrollSettingsMutation();
   const [rules, setRules] = useState<DeductionRule[]>(data.deductions);
   const [absencesUnpaid, setAbsencesUnpaid] = useState(data.absencesUnpaid);
+  const [fourEyes, setFourEyes] = useState(data.fourEyes ?? false);
   const [message, setMessage] = useState<Message>(null);
   const change = (i: number, patch: Partial<DeductionRule>) => setRules(rules.map((r, j) => (j === i ? { ...r, ...patch } : r)));
   const num = (v: string) => (v.trim() === "" ? null : Number(v));
@@ -679,7 +680,7 @@ function DeductionsSection({ data }: { data: PayrollSetup }) {
     e.preventDefault();
     setMessage(null);
     try {
-      await save({ deductions: rules, absencesUnpaid }).unwrap();
+      await save({ deductions: rules, absencesUnpaid, fourEyes }).unwrap();
       setMessage({ kind: "ok", text: "Deductions saved. They apply to the next payroll computed." });
     } catch (err) {
       setMessage({ kind: "error", text: apiErrorMessage(err) });
@@ -815,6 +816,10 @@ function DeductionsSection({ data }: { data: PayrollSetup }) {
           <label className="flex items-center gap-2 text-sm">
             <input type="checkbox" checked={absencesUnpaid} onChange={(e) => setAbsencesUnpaid(e.target.checked)} />
             Days marked absent in staff attendance are not paid
+          </label>
+          <label className="flex items-center gap-2 text-sm">
+            <input type="checkbox" checked={fourEyes} onChange={(e) => setFourEyes(e.target.checked)} />
+            Four-eyes rule: the person who computed a payroll cannot approve it
           </label>
         </div>
         <p className="text-xs text-muted">Approved unpaid leave is always deducted.</p>

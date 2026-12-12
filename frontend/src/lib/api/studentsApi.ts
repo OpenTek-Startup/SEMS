@@ -68,6 +68,16 @@ function listUrl(filter: StudentFilter): string {
 }
 
 /** Student records (module "student"). Enrollment changes refresh the lists too (the "current class" column). */
+/** A student login just created: shown once, to print and hand over. */
+export interface StudentLoginSlip {
+  studentId: string;
+  fullName: string;
+  matricule: string;
+  section: string | null;
+  email: string;
+  temporaryPassword: string;
+}
+
 export const studentsApi = studentsBase.injectEndpoints({
   endpoints: (build) => ({
     getStudents: build.query<Student[], StudentFilter>({
@@ -95,10 +105,16 @@ export const studentsApi = studentsBase.injectEndpoints({
       transformResponse: unwrap<StudentDetail>,
       invalidatesTags: ["Students"],
     }),
+    /** Logins for enrolled students who have none (secondary, university; FR-ID-02). Passwords are shown once. */
+    createStudentLogins: build.mutation<{ created: StudentLoginSlip[]; tier: string }, { sectionId?: string }>({
+      query: (body) => ({ url: "/students/logins", method: "POST", body }),
+      transformResponse: (response: ApiSuccess<{ created: StudentLoginSlip[]; tier: string }>) => response.data,
+    }),
   }),
 });
 
 export const {
+  useCreateStudentLoginsMutation,
   useGetStudentsQuery,
   useGetStudentQuery,
   useCreateStudentMutation,
