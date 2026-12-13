@@ -399,6 +399,48 @@ export class SyllabusService {
     };
   }
 
+  /**
+   * The student portal's syllabus tracker (SRS FR-CM-05): for the signed-in
+   * student's class this year, each subject with its progress and pace, and
+   * its topics in order with the date each was covered. Only the student's
+   * own class; nothing about other classes or teachers' notes.
+   */
+  async myClass(actor: AuthContext) {
+    this.requireSchool();
+    const year = await this.findYear();
+    const student = (await this.db.student.findFirst({ where: { userId: actor.userId }, select: { id: true } })) as { id: string } | null;
+    if (!student) throw fail(404, { code: 'NOT_A_STUDENT', message: 'This page is for students.' });
+    const enrolment = (await this.db.enrollment.findFirst({
+      where: { studentId: student.id, academicYearId: year.id, status: 'active' },
+      select: { sectionId: true },
+    })) as { sectionId: string } | null;
+    if (!enrolment) return { year, section: null, today: formatDay(todayOf()), subjects: [] };
+    const labels = await this.sectionLabels();
+    const section = labels.get(enrolment.sectionId);
+    if (!section) return { year, section: null, today: formatDay(todayOf()), subjects: [] };
+    const [topicRows, coverage, subjects] = await Promise.all([
+      this.db.syllabusTopic.findMany({ where: { academicYearId: year.id, classId: section.classId }, select: TOPIC_SELECT }) as Promise<TopicRow[]>,
+      this.db.syllabusCoverage.findMany({ where: { sectionId: enrolment.sectionId }, select: { topicId: true, coveredOn: true } }) as Promise<{ topicId: string; coveredOn: Date }[]>,
+      this.subjectsById(),
+    ]);
+    const covered = new Map(coverage.map((c) => [c.topicId, formatDay(c.coveredOn)]));
+    const today = formatDay(todayOf());
+    const bySubject = new Map<string, TopicRow[]>();
+    for (const t of topicRows) bySubject.set(t.subjectId, [...(bySubject.get(t.subjectId) ?? []), t]);
+    const lines = [...bySubject.entries()].map(([subjectId, topics]) => {
+      const ordered = [...topics].sort((a, b) => a.position - b.position);
+      const states = ordered.map((t) => ({ id: t.id, plannedDate: t.plannedDate ? formatDay(t.plannedDate) : null, coveredOn: covered.get(t.id) ?? null }));
+      const subject = subjects.get(subjectId);
+      return {
+        subject: { id: subjectId, code: subject?.code ?? '', name: subject?.name ?? '' },
+        progress: progress(states, today),
+        topics: ordered.map((t, i) => ({ title: t.title, plannedDate: states[i].plannedDate, coveredOn: states[i].coveredOn })),
+      };
+    });
+    lines.sort((a, b) => a.subject.name.localeCompare(b.subject.name));
+    return { year, section: { id: enrolment.sectionId, label: section.label }, today, subjects: lines };
+  }
+
   /** The signed-in teacher's classes and subjects with where each stands. */
   async mine(actor: AuthContext, yearId?: string) {
     this.requireSchool();

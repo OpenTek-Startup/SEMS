@@ -3877,6 +3877,22 @@ describe('YESE API (e2e)', () => {
           'syllabus.topic.covered',
           'syllabus.topic.uncovered',
         ]);
+        // The student portal's tracker (FR-CM-05): only the student's own class.
+        fakeDb.roles.push({ id: 'a0000000-0000-4000-8000-000000000099', tenantId: NORTHFIELD.id, name: 'Student', archetype: 'student', permissions: ['student.self.view'] });
+        const made = (await a.post('/students/logins', { sectionId: s.f1a.id }).expect(201)).body.data.created;
+        const first = await signIn(made[0].email, 'northfield', made[0].temporaryPassword);
+        const h = { 'X-Tenant': 'northfield', Authorization: `Bearer ${first.token}` };
+        await http().post('/api/auth/change-password').set(h).send({ currentPassword: made[0].temporaryPassword, newPassword: 'Studies2026x' }).expect(200);
+        const pupil = api({ 'X-Tenant': 'northfield', Authorization: `Bearer ${(await signIn(made[0].email, 'northfield', 'Studies2026x')).token}` });
+        const tracker = (await pupil.get('/syllabus/my-class').expect(200)).body.data;
+        expect(tracker.section).toEqual({ id: s.f1a.id, label: 'Form 1 A' });
+        expect(tracker.subjects.map((x: any) => x.subject.code)).toEqual(['MATH']);
+        const maths = tracker.subjects[0];
+        expect(maths.topics).toHaveLength(3);
+        expect(maths.topics.filter((t: any) => t.coveredOn).length).toBe(maths.progress.covered);
+        expect(maths.topics.find((t: any) => t.title === algebra.title).coveredOn).toBeNull();
+        await teacher.get('/syllabus/my-class').expect(403);
+
         const sunrise = api(await as('admin@sunrise.school', 'sunrise'));
         expect((await sunrise.get('/syllabus/mine').expect(403)).body.error.code).toBe('MODULE_INACTIVE');
       });
