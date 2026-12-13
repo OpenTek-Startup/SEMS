@@ -79,11 +79,18 @@ export class FakeTable {
     private readonly defaults: Row = {},
     /** stamped: fill createdAt / updatedAt like @default(now()) and @updatedAt */
     private readonly stamped = false,
+    /** unique: column sets that must be unique (@unique / @@unique); a clash throws P2002 like Prisma */
+    private readonly unique: string[][] = [],
   ) {}
 
   private fresh(data: Row): Row {
     const stamps = this.stamped ? { createdAt: new Date(), updatedAt: new Date() } : {};
-    return this.withId ? { id: randomUUID(), ...this.defaults, ...stamps, ...data } : { ...this.defaults, ...stamps, ...data };
+    const row: Row = this.withId ? { id: randomUUID(), ...this.defaults, ...stamps, ...data } : { ...this.defaults, ...stamps, ...data };
+    const same = (a: unknown, b: unknown) => (a instanceof Date && b instanceof Date ? a.getTime() === b.getTime() : a === b);
+    for (const cols of this.unique) {
+      if (this.rows.some((r) => cols.every((c) => same(r[c], row[c])))) throw Object.assign(new Error(`Unique constraint failed on ${cols.join(', ')}`), { code: 'P2002', meta: { target: cols } });
+    }
+    return row;
   }
 
   private find(where: Row = {}): Row {
@@ -205,6 +212,7 @@ export class FakeAuthDb {
   readonly departments = new FakeTable(true, { headStaffId: null }, true);
   readonly studentDocuments = new FakeTable(true, {}, true);
   readonly creditMovements = new FakeTable(true, { reference: null, note: null, broadcastId: null }, true);
+  readonly platformInvoices = new FakeTable(true, { status: 'open', paidOn: null, paymentReference: null, voidReason: null, settledByName: null }, true, [['number'], ['tenantId', 'periodStart']]);
   readonly staffCertifications = new FakeTable(true, { reference: null, expiresOn: null }, true);
   readonly mobileMoneyAccounts = new FakeTable(true, { environment: 'sandbox', enabled: false, portal: true, sealedKeys: null, keyHint: null }, true);
   readonly mobileMoneyRequests = new FakeTable(true, {
@@ -332,6 +340,7 @@ export class FakeAuthDb {
       this.staffCertifications,
       this.studentDocuments,
       this.creditMovements,
+      this.platformInvoices,
       this.mobileMoneyRequests,
       this.supportSessions,
       this.siblingDiscounts,
@@ -689,6 +698,7 @@ export class FakeAuthDb {
       staffCertification: this.staffCertifications.ops,
       studentDocument: this.studentDocuments.ops,
       creditMovement: this.creditMovements.ops,
+      platformInvoice: this.platformInvoices.ops,
       mobileMoneyRequest: this.mobileMoneyRequests.ops,
       siblingDiscount: this.siblingDiscounts.ops,
       invoice: this.invoices.ops,

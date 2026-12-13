@@ -125,6 +125,12 @@ model Tenant {
   matriculeTemplate String? @map("matricule_template")
   /// WhatsApp and SMS credits (FR-PL-04); e-mail is free
   messageCredits Int @default(0) @map("message_credits")
+  /// Billing (FR-PL-02): monthly, quarterly or yearly
+  billingCycle String @default("monthly") @map("billing_cycle")
+  /// The school's own monthly price in XAF; null = its plan's price
+  billingPrice Int? @map("billing_price")
+  /// First day not yet invoiced; null = not billed yet (the next run starts today)
+  billedUntil DateTime? @map("billed_until") @db.Date
   /// The school's changes to its tier's grading profile (scale, pass mark,
   /// weighting, ranks, grade bands); null or {} = the tier's default. See results/grading.ts.
   grading   Json?
@@ -171,6 +177,7 @@ model Tenant {
   staffCertifications StaffCertification[]
   studentDocuments    StudentDocument[]
   creditMovements     CreditMovement[]
+  platformInvoices    PlatformInvoice[]
   mobileMoneyRequests MobileMoneyRequest[]
   feeItems            FeeItem[]
   payments            Payment[]
@@ -2107,4 +2114,39 @@ model CreditMovement {
 
   @@index([tenantId, createdAt])
   @@map("credit_movements")
+}
+
+/// What YESE invoices a school for its plan, one billing period each (FR-PL-02).
+/// Never deleted: paid with the payment reference, or voided with a reason.
+model PlatformInvoice {
+  id               String    @id @default(uuid()) @db.Uuid
+  tenantId         String    @map("tenant_id") @db.Uuid
+  /// YESE-2027-00042, numbered across the platform per calendar year
+  number           String    @unique
+  plan             String
+  planName         String    @map("plan_name")
+  /// monthly | quarterly | yearly
+  cycle            String
+  periodStart      DateTime  @map("period_start") @db.Date
+  /// first day of the next period
+  periodEnd        DateTime  @map("period_end") @db.Date
+  /// XAF
+  amount           Int
+  /// open | paid | void
+  status           String    @default("open")
+  dueOn            DateTime  @map("due_on") @db.Date
+  paidOn           DateTime? @map("paid_on") @db.Date
+  paymentReference String?   @map("payment_reference")
+  voidReason       String?   @map("void_reason")
+  issuedByName     String    @map("issued_by_name")
+  settledByName    String?   @map("settled_by_name")
+  createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt        DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+
+  /// one invoice per school and period, so two runs at once cannot bill twice
+  @@unique([tenantId, periodStart])
+  @@index([status, dueOn])
+  @@map("platform_invoices")
 }

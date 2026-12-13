@@ -73,6 +73,7 @@ describe('YESE API (e2e)', () => {
       enrollment: fakeDb.enrollments.ops,
       studentDocument: fakeDb.studentDocuments.ops,
       creditMovement: fakeDb.creditMovements.ops,
+      platformInvoice: fakeDb.platformInvoices.ops,
     };
     unscoped.$transaction = (fn: (tx: Record<string, any>) => Promise<unknown>) => fn(unscoped);
 
@@ -1191,6 +1192,85 @@ describe('YESE API (e2e)', () => {
 
         await http().patch(`/api/platform/schools/${OTHER_ID}/status`).set(sa).send({ status: 'active' }).expect(404);
         await http().patch(`/api/platform/schools/${SUNRISE.id}/status`).set(sa).send({ status: 'closed' }).expect(400);
+      });
+
+      it('billing cycles: invoices each period once, paid with a reference or voided with a reason (FR-PL-02)', async () => {
+        const sa = await superAdmin();
+        const north = fakeDb.tenants.find((t) => t.id === NORTHFIELD.id) as unknown as Record<string, unknown>;
+        const sun = fakeDb.tenants.find((t) => t.id === SUNRISE.id) as unknown as Record<string, unknown>;
+        // Northfield (Standard, 50 000 a month) was last invoiced up to two months ago; Sunrise is on trial.
+        const now = new Date();
+        const from = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 2, Math.min(now.getUTCDate(), 28)));
+        Object.assign(north, { plan: 'standard', billingCycle: 'monthly', billedUntil: from });
+        Object.assign(sun, { plan: 'trial' });
+
+        const { token } = await signIn('admin@northfield.school');
+        const admin = { 'X-Tenant': 'northfield', Authorization: `Bearer ${token}` };
+        await http().post('/api/platform/billing/run').set(admin).expect(403);
+
+        const run = (await http().post('/api/platform/billing/run').set(sa).expect(200)).body.data;
+        expect(run.issued.map((i: any) => [i.school, i.amount])).toEqual([
+          [NORTHFIELD.name, 50000],
+          [NORTHFIELD.name, 50000],
+          [NORTHFIELD.name, 50000],
+        ]);
+        expect(run.issued[0].periodStart).toBe(from.toISOString().slice(0, 10));
+        expect(run.issued.map((i: any) => i.number)).toEqual([1, 2, 3].map((n) => `YESE-${now.getUTCFullYear()}-0000${n}`));
+        // Trial: the period passes without an invoice.
+        expect(fakeDb.platformInvoices.rows.filter((r) => r.tenantId === SUNRISE.id)).toHaveLength(0);
+        expect(sun.billedUntil).toBeInstanceOf(Date);
+
+        // Running again bills nothing; a run that raced another one is refused by the database, not billed twice.
+        expect((await http().post('/api/platform/billing/run').set(sa).expect(200)).body.data.issued).toEqual([]);
+        const until = north.billedUntil;
+        north.billedUntil = from;
+        expect((await http().post('/api/platform/billing/run').set(sa).expect(200)).body.data).toMatchObject({ issued: [], busy: [NORTHFIELD.name] });
+        north.billedUntil = until;
+        expect(fakeDb.platformInvoices.rows).toHaveLength(3);
+
+        const overview = (await http().get('/api/platform/billing').set(sa).expect(200)).body.data;
+        expect(overview.totals.open).toEqual({ count: 3, amount: 150000 });
+        expect(overview.totals.overdue.count).toBeGreaterThanOrEqual(1);
+        expect(overview.schools.find((x: any) => x.school.id === NORTHFIELD.id)).toMatchObject({ planName: 'Standard', cycle: 'monthly', monthly: 50000, price: null });
+
+        // Billing settings: a known cycle, a whole price.
+        await http().put(`/api/platform/schools/${NORTHFIELD.id}/billing`).set(sa).send({ cycle: 'weekly' }).expect(400);
+        expect((await http().put(`/api/platform/schools/${NORTHFIELD.id}/billing`).set(sa).send({ cycle: 'quarterly', price: -5 }).expect(400)).body.error.code).toBe('PRICE_INVALID');
+        expect((await http().put(`/api/platform/schools/${NORTHFIELD.id}/billing`).set(sa).send({ cycle: 'quarterly', price: 40000 }).expect(200)).body.data).toMatchObject({
+          cycle: 'quarterly',
+          price: 40000,
+          periodAmount: 120000,
+        });
+
+        // Paid with the payment's reference; never twice; not in the future.
+        const [first, second] = (await http().get('/api/platform/invoices').set(sa).expect(200)).body.data.sort((a: any, b: any) => a.number.localeCompare(b.number));
+        expect(first).toMatchObject({ status: 'open', overdue: true, school: { slug: 'northfield' }, issuedByName: expect.any(String) });
+        expect((await http().post(`/api/platform/invoices/${first.id}/pay`).set(sa).send({ reference: 'x' }).expect(400)).body.error.code).toBe('REFERENCE_REQUIRED');
+        expect((await http().post(`/api/platform/invoices/${first.id}/pay`).set(sa).send({ reference: 'BANK-TRF-0091', paidOn: '2999-01-01' }).expect(400)).body.error.code).toBe('DATE_INVALID');
+        expect((await http().post(`/api/platform/invoices/${first.id}/pay`).set(sa).send({ reference: ' BANK-TRF-0091 ' }).expect(200)).body.data).toMatchObject({ status: 'paid', paymentReference: 'BANK-TRF-0091', overdue: false });
+        expect((await http().post(`/api/platform/invoices/${first.id}/pay`).set(sa).send({ reference: 'BANK-TRF-0091' }).expect(409)).body.error.code).toBe('INVOICE_NOT_OPEN');
+
+        // Voided with a reason; a paid invoice is never voided.
+        expect((await http().post(`/api/platform/invoices/${first.id}/void`).set(sa).send({ reason: 'Charged on the wrong plan' }).expect(409)).body.error.code).toBe('INVOICE_PAID');
+        expect((await http().post(`/api/platform/invoices/${second.id}/void`).set(sa).send({ reason: 'wrong' }).expect(400)).body.error.code).toBe('REASON_REQUIRED');
+        expect((await http().post(`/api/platform/invoices/${second.id}/void`).set(sa).send({ reason: 'School closed for the strike month' }).expect(200)).body.data).toMatchObject({ status: 'void' });
+        expect((await http().get('/api/platform/invoices?status=void').set(sa).expect(200)).body.data.map((i: any) => i.number)).toEqual([second.number]);
+
+        // A custom plan without a price is not invoiced and is reported.
+        Object.assign(sun, { plan: 'custom', billingPrice: null, billedUntil: from });
+        expect((await http().post('/api/platform/billing/run').set(sa).expect(200)).body.data.noPrice).toEqual([SUNRISE.name]);
+
+        // The school reads its own subscription with the settings permission.
+        await http().get('/api/school/subscription').set(admin).expect(403);
+        const role = fakeDb.roles.find((r) => r.id === ROLE_ADMIN)!;
+        role.permissions = [...role.permissions, 'core.settings.manage'];
+        const mine = (await http().get('/api/school/subscription').set(admin).expect(200)).body.data;
+        expect(mine).toMatchObject({ planName: 'Standard', cycleName: 'Quarterly', currency: 'XAF', open: { count: 1, amount: 50000 } });
+        expect(mine.invoices.map((i: any) => i.status).sort()).toEqual(['open', 'paid', 'void']);
+        expect(mine.invoices[0]).not.toHaveProperty('school');
+        await http().get('/api/platform/invoices').set(admin).expect(403);
+
+        expect(fakeDb.actions()).toEqual(expect.arrayContaining(['tenant.invoice.issued', 'tenant.billing.changed', 'tenant.invoice.paid', 'tenant.invoice.voided']));
       });
     });
 

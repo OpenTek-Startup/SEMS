@@ -32,6 +32,12 @@ export default () => ({
     simulator: process.env.MOBILE_MONEY_SIMULATOR === 'true' || (process.env.NODE_ENV ?? 'development') !== 'production',
     publicApiUrl: process.env.PUBLIC_API_URL || undefined,
   },
+  // Billing cycles (SRS FR-PL-02): the daily run that invoices schools for
+  // their plan. On in production unless BILLING_AUTORUN=false; elsewhere only
+  // with BILLING_AUTORUN=true (the Super Admin can still run it by hand).
+  billing: {
+    autorun: process.env.BILLING_AUTORUN === 'true' || (process.env.BILLING_AUTORUN !== 'false' && (process.env.NODE_ENV ?? 'development') === 'production'),
+  },
   // Outside channels of notifications (SRS FR-CM-03). Each is used only when
   // its variables are set; NOTIFY_SANDBOX=true pretends every one works.
   notify: {

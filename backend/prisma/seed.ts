@@ -56,6 +56,8 @@ import { BASE_ROLES, PARENT_PERMISSIONS, STUDENT_PERMISSIONS, TEACHER_PERMISSION
 import { needsLogin, studentLogin } from '../src/modules/students/student-accounts-rules';
 import { computePayslip, EXAMPLE_DEDUCTIONS, unpaidDaysOf, workingDaysOf } from '../src/modules/payroll/payroll-rules';
 import { DEFAULT_PERIODS, type PeriodInput } from '../src/modules/timetable/timetable-rules';
+import { addMonths, dueDate, firstStart, invoiceNumber, invoiceSeq, monthlyPrice } from '../src/modules/platform/billing-rules';
+import { planName } from '../src/modules/platform/platform-rules';
 
 const prisma = new PrismaClient({
   adapter: new PrismaPg({ connectionString: process.env.DATABASE_URL! }),
@@ -1472,6 +1474,42 @@ async function seedHr(tenantId: string) {
 }
 
 /**
+ * Billing (FR-PL-02) at the demo schools: last month's invoice, already paid,
+ * so the platform's next billing run (or "Run billing now") issues this
+ * month's. Skipped when the school has any invoice.
+ */
+async function seedBilling(tenantId: string) {
+  if (await prisma.platformInvoice.findFirst({ where: { tenantId }, select: { id: true } })) return;
+  const t = await prisma.tenant.findUniqueOrThrow({ where: { id: tenantId }, select: { plan: true, billingPrice: true } });
+  const monthly = monthlyPrice(t.plan, t.billingPrice);
+  if (!monthly) return;
+  const thisMonth = firstStart(new Date());
+  const start = addMonths(thisMonth, -1);
+  const year = new Date().getUTCFullYear();
+  const numbers = await prisma.platformInvoice.findMany({ where: { number: { startsWith: `YESE-${year}-` } }, select: { number: true } });
+  const seq = numbers.reduce((m, n) => Math.max(m, invoiceSeq(n.number)), 0) + 1;
+  await prisma.platformInvoice.create({
+    data: {
+      tenantId,
+      number: invoiceNumber(year, seq),
+      plan: t.plan,
+      planName: planName(t.plan),
+      cycle: 'monthly',
+      periodStart: start,
+      periodEnd: thisMonth,
+      amount: monthly,
+      status: 'paid',
+      dueOn: dueDate(start),
+      paidOn: dueDate(start),
+      paymentReference: 'DEMO-TRANSFER-001',
+      issuedByName: 'YESE billing',
+      settledByName: 'YESE',
+    },
+  });
+  await prisma.tenant.update({ where: { id: tenantId }, data: { billingCycle: 'monthly', billedUntil: thisMonth } });
+}
+
+/**
  * Message credits (FR-PL-04): every school starts with 500, written on its
  * ledger as an opening balance. Skipped once the school has any movement.
  */
@@ -2030,6 +2068,7 @@ async function main() {
     if (TIMETABLE_DEMO.includes(s.slug)) await seedHomework(tenant.id);
     if (TIMETABLE_DEMO.includes(s.slug)) await seedHr(tenant.id);
     if (TIMETABLE_DEMO.includes(s.slug)) await seedCertifications(tenant.id, `${s.adminFirst} ${s.adminLast}`);
+    if (TIMETABLE_DEMO.includes(s.slug)) await seedBilling(tenant.id);
     if (TIMETABLE_DEMO.includes(s.slug)) await seedClubs(tenant.id);
     if (TIMETABLE_DEMO.includes(s.slug)) await seedMobileMoney(tenant.id, `${s.adminFirst} ${s.adminLast}`);
     if (TIMETABLE_DEMO.includes(s.slug)) await seedStudentLogins(tenant.id, s.slug, s.type, passwordHash, createdAccounts);

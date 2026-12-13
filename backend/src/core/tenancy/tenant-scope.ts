@@ -56,6 +56,7 @@ export const TENANT_OWNED_MODELS = new Set<string>([
   'StaffCertification',
   'StudentDocument',
   'CreditMovement',
+  'PlatformInvoice',
   'SubjectPrerequisite',
   // Finance
   'FeeItem',

@@ -84,6 +84,10 @@ class EnvironmentVariables {
   MOBILE_MONEY_SIMULATOR?: string;
 
   @IsOptional()
+  @IsIn(['true', 'false'])
+  BILLING_AUTORUN?: string;
+
+  @IsOptional()
   @IsUrl({ require_tld: false, protocols: ['https', 'http'] }, { message: 'PUBLIC_API_URL must be the API address, such as https://yese-api.onrender.com/api' })
   PUBLIC_API_URL?: string;
 
