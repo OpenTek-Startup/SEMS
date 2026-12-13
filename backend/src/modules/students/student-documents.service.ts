@@ -86,7 +86,8 @@ export class StudentDocumentsService {
         contentType: checked.type,
         sizeBytes: input.bytes.length,
         sha256,
-        content: input.bytes,
+        // Prisma 7 stores Bytes as a plain Uint8Array (not a Node Buffer)
+        content: new Uint8Array(input.bytes),
         uploadedById: actor.userId,
         uploadedByName: user ? `${user.firstName} ${user.lastName}` : 'Unknown',
       },
