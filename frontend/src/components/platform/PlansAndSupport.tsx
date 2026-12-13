@@ -26,6 +26,18 @@ const when = (iso: string) => new Date(iso).toLocaleString(undefined, { day: "nu
  * subdomain (admin.yese.app -> northfield.yese.app). The ticket travels in
  * the fragment, never sent to a server.
  */
+/** How a support session ended, in words ("Ended (ended)" said nothing). */
+const ENDED: Record<string, string> = {
+  ended: "Ended by the support person",
+  ended_by_platform: "Ended from the platform",
+  expired: "Ended: time ran out",
+  ticket_unused: "Not used: the link expired",
+  user_unavailable: "Ended: the account was disabled",
+};
+function endedLabel(reason: string | null | undefined): string {
+  return reason ? (ENDED[reason] ?? `Ended (${reason.replaceAll("_", " ")})`) : "Ended";
+}
+
 function supportUrl(slug: string, ticket: string): string {
   const hash = `#school=${encodeURIComponent(slug)}&ticket=${encodeURIComponent(ticket)}`;
   if (DEV_TENANT_SWITCH) return `/support${hash}`;
@@ -92,7 +104,7 @@ export default function PlansAndSupport() {
                 </span>
                 <span className="flex items-center gap-2">
                   <span className={`text-xs font-semibold ${x.state === "active" ? "text-err" : "text-muted"}`}>
-                    {x.state === "active" ? "Active" : x.state === "waiting" ? "Link not used yet" : `Ended${x.endedReason ? ` (${x.endedReason.replaceAll("_", " ")})` : ""}`}
+                    {x.state === "active" ? "Active" : x.state === "waiting" ? "Link not used yet" : endedLabel(x.endedReason)}
                   </span>
                   {x.state !== "ended" && (
                     <button type="button" className={buttonClass} onClick={() => void endSession(x.id)}>

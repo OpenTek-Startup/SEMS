@@ -17,6 +17,8 @@ const BACKEND_URL = process.env.BACKEND_URL?.replace(/\/$/, "");
 
 const nextConfig: NextConfig = {
   poweredByHeader: false,
+  // The development badge ("N", only under pnpm dev) sat on the Sign out button.
+  devIndicators: { position: "bottom-right" },
   async rewrites() {
     return BACKEND_URL ? [{ source: "/api/:path*", destination: `${BACKEND_URL}/api/:path*` }] : [];
   },

@@ -73,7 +73,16 @@ export const modulesApi = modulesBase.injectEndpoints({
         body: { active },
       }),
       transformResponse: (response: ApiSuccess<PlatformSchool>) => response.data,
-      invalidatesTags: ["Schools", "Modules"],
+      // The answer is the school as now saved: show it at once, without waiting for the list to reload.
+      async onQueryStarted(_arg, { dispatch, queryFulfilled }) {
+        try {
+          const { data } = await queryFulfilled;
+          dispatch(putSchool(data));
+        } catch {
+          // The page shows the mutation's own error.
+        }
+      },
+      invalidatesTags: ["Modules"],
     }),
     createSchool: build.mutation<CreatedSchool, CreateSchoolRequest>({
       query: (body) => ({ url: "/platform/schools", method: "POST", body }),
@@ -87,7 +96,14 @@ export const modulesApi = modulesBase.injectEndpoints({
         body: { status },
       }),
       transformResponse: (response: ApiSuccess<PlatformSchool>) => response.data,
-      invalidatesTags: ["Schools"],
+      async onQueryStarted(_arg, { dispatch, queryFulfilled }) {
+        try {
+          const { data } = await queryFulfilled;
+          dispatch(putSchool(data));
+        } catch {
+          // The page shows the mutation's own error.
+        }
+      },
     }),
   }),
 });
@@ -100,3 +116,15 @@ export const {
   useCreateSchoolMutation,
   useSetSchoolStatusMutation,
 } = modulesApi;
+
+/**
+ * Writes a school returned by a change into the cached list. Reloading the
+ * whole list after each switch could fail on its own (a dropped connection)
+ * and leave the page showing the old state although the change was saved.
+ */
+function putSchool(school: PlatformSchool) {
+  return modulesApi.util.updateQueryData("getPlatformSchools", undefined, (list) => {
+    const i = list.findIndex((x) => x.id === school.id);
+    if (i >= 0) list[i] = school;
+  });
+}
