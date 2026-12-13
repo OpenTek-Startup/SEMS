@@ -16,6 +16,7 @@ import {
 } from "@/lib/api/hrApi";
 import { useGetStaffQuery, type StaffMember } from "@/lib/api/staffApi";
 import { PERMISSIONS, useCan } from "@/lib/auth/permissions";
+import { useReveal } from "@/lib/ui/useReveal";
 import { Notice, dangerButton, formatDay, smallButton, smallPrimaryButton, type Message } from "@/components/academic/academicUi";
 
 const inputClass =
@@ -43,6 +44,7 @@ export function ContractForm({ member, onDone }: { member: StaffMember; onDone: 
     end: member.contract?.end ?? "",
   });
   const [message, setMessage] = useState<Message>(null);
+  const reveal = useReveal<HTMLFormElement>();
   const permanent = form.type === "permanent";
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -59,7 +61,7 @@ export function ContractForm({ member, onDone }: { member: StaffMember; onDone: 
   }
 
   return (
-    <form onSubmit={submit} className="mt-6 rounded-xl border border-line bg-white p-5">
+    <form ref={reveal} onSubmit={submit} className="mt-6 scroll-mt-4 rounded-xl border border-line bg-white p-5">
       <h2 className="font-semibold">Department and contract · {member.fullName}</h2>
       <div className="mt-3 grid gap-3 sm:grid-cols-4">
         <label className={labelClass}>

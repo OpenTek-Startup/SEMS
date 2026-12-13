@@ -18,6 +18,7 @@ import { useActiveModules } from "@/lib/modules/useModules";
 import { useAppSelector } from "@/store/hooks";
 import { useGetDepartmentsQuery } from "@/lib/api/hrApi";
 import { ContractForm, DepartmentsPanel, EndingContracts, contractSummary } from "@/components/staff/HrPanels";
+import { useReveal } from "@/lib/ui/useReveal";
 import { fieldClass, labelClass, primaryButtonClass, secondaryButtonClass } from "@/components/ui/styles";
 
 const CATEGORY_LABEL: Record<StaffCategory, string> = {
@@ -293,6 +294,7 @@ function StaffForm(props: { member: StaffMember | null; onDone: () => void }) {
   const [hireDate, setHireDate] = useState(m?.hireDate ?? "");
   const [userId, setUserId] = useState(m?.account?.id ?? "");
   const [error, setError] = useState<string | null>(null);
+  const reveal = useReveal<HTMLFormElement>();
 
   const accounts = useGetLinkableAccountsQuery();
   const [createStaff, create] = useCreateStaffMutation();
@@ -333,7 +335,7 @@ function StaffForm(props: { member: StaffMember | null; onDone: () => void }) {
   ];
 
   return (
-    <form onSubmit={onSubmit} className="mt-6 rounded-xl border border-line bg-white p-5" noValidate>
+    <form ref={reveal} onSubmit={onSubmit} className="mt-6 scroll-mt-4 rounded-xl border border-line bg-white p-5" noValidate>
       <h2 className="font-semibold">{m ? `Edit ${m.fullName}` : "Add a staff member"}</h2>
 
       <div className="mt-4 grid gap-4 sm:grid-cols-3">
