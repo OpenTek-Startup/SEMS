@@ -67,7 +67,7 @@ import { planName } from '../src/modules/platform/platform-rules';
 // retries any query whose connection was lost (never other errors). Every
 // step of the seed skips what already exists, so running it again is safe.
 
-const CONNECTION_CODES = new Set(['P1001', 'P1002', 'P1017', 'P2024']);
+const CONNECTION_CODES = new Set(['P1001', 'P1002', 'P1008', 'P1017', 'P2024']);
 const RETRY_DELAYS_MS = [1000, 2000, 4000, 8000];
 
 function connectionLost(err: unknown): boolean {
@@ -75,7 +75,7 @@ function connectionLost(err: unknown): boolean {
   const e = err as { code?: unknown; message?: unknown; meta?: { driverAdapterError?: unknown } };
   if (typeof e.code === 'string' && CONNECTION_CODES.has(e.code)) return true;
   const text = `${String(e.message ?? '')} ${String(e.meta?.driverAdapterError ?? '')}`;
-  return /ConnectionClosed|Connection terminated|Server has closed the connection|ECONNRESET|ETIMEDOUT|EPIPE|ENOTFOUND|EAI_AGAIN/i.test(text);
+  return /ConnectionClosed|Connection terminated|Server has closed the connection|SocketTimeout|Query read timeout|timeout expired|connection timeout|ECONNRESET|ETIMEDOUT|EPIPE|ENOTFOUND|EAI_AGAIN/i.test(text);
 }
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -93,7 +93,15 @@ async function withRetry<T>(what: string, run: () => Promise<T>): Promise<T> {
 }
 
 const prisma = new PrismaClient({
-  adapter: new PrismaPg({ connectionString: process.env.DATABASE_URL! }),
+  adapter: new PrismaPg({
+    connectionString: process.env.DATABASE_URL!,
+    // A dropped connection must fail, not wait forever: then it is retried.
+    max: 4,
+    keepAlive: true,
+    connectionTimeoutMillis: 20_000,
+    query_timeout: 60_000,
+    idleTimeoutMillis: 10_000,
+  }),
 }).$extends({
   query: {
     $allModels: {
@@ -103,6 +111,15 @@ const prisma = new PrismaClient({
     },
   },
 });
+
+/** Shows each step as it starts, so a slow connection does not look frozen. */
+async function step<T>(label: string, run: () => Promise<T>): Promise<T> {
+  const started = Date.now();
+  process.stdout.write(`    ${label}…`);
+  const result = await run();
+  process.stdout.write(` done (${((Date.now() - started) / 1000).toFixed(1)} s)\n`);
+  return result;
+}
 
 /** Wakes the database before the seed starts (an idle Neon database can take a few seconds). */
 async function wakeDatabase() {
@@ -1869,6 +1886,7 @@ async function main() {
   const createdAccounts: string[] = [];
 
   // 1. Modules
+  console.log('Modules and permissions…');
   const moduleIds = new Map<string, string>();
   for (const m of MODULES) {
     const row = await prisma.module.upsert({
@@ -1894,6 +1912,7 @@ async function main() {
   }
 
   // 3. Platform Super Admin
+  console.log('Platform Super Admin…');
   const superAdmin = await upsertUser({
     tenantId: null,
     email: SUPER_ADMIN_EMAIL,
@@ -1905,7 +1924,8 @@ async function main() {
   if (superAdmin.created) createdAccounts.push(`${SUPER_ADMIN_EMAIL}  (Super Admin)`);
 
   // 4. Schools, base roles, admins
-  for (const s of SCHOOLS) {
+  for (const [index, s] of SCHOOLS.entries()) {
+    console.log(`School ${index + 1} of ${SCHOOLS.length}: ${s.name}`);
     const tenant = await prisma.tenant.upsert({
       where: { slug: s.slug },
       update: { name: s.name, type: s.type },
@@ -1970,15 +1990,15 @@ async function main() {
     }
 
     if (s.slug === 'northfield') {
-      await seedAcademic(tenant.id);
-      await seedStaff(tenant.id);
-      await seedTeaching(tenant.id);
-      await seedAssessments(tenant.id);
-      await seedStudents(tenant.id);
-      await seedMarks(tenant.id);
-      await seedReadyClass(tenant.id);
-      await seedFinance(tenant.id, { id: admin.user.id, name: `${s.adminFirst} ${s.adminLast}` });
-      await seedReductions(tenant.id, { id: admin.user.id, name: `${s.adminFirst} ${s.adminLast}` });
+      await step('academic', () => seedAcademic(tenant.id));
+      await step('staff', () => seedStaff(tenant.id));
+      await step('teaching', () => seedTeaching(tenant.id));
+      await step('assessments', () => seedAssessments(tenant.id));
+      await step('students', () => seedStudents(tenant.id));
+      await step('marks', () => seedMarks(tenant.id));
+      await step('ready class', () => seedReadyClass(tenant.id));
+      await step('finance', () => seedFinance(tenant.id, { id: admin.user.id, name: `${s.adminFirst} ${s.adminLast}` }));
+      await step('reductions', () => seedReductions(tenant.id, { id: admin.user.id, name: `${s.adminFirst} ${s.adminLast}` }));
 
       // A teacher account for Ngwa Brenda, linked to her staff record if that record has no account yet.
       const t = DEMO_TEACHER_ACCOUNT;
@@ -2055,20 +2075,20 @@ async function main() {
     }
 
     if (s.slug === 'sunrise') {
-      await seedAcademic(tenant.id, SUNRISE_ACADEMIC);
-      await seedStaff(tenant.id, SUNRISE_STAFF);
-      await seedStudents(tenant.id, SUNRISE_STUDENTS);
+      await step('academic', () => seedAcademic(tenant.id, SUNRISE_ACADEMIC));
+      await step('staff', () => seedStaff(tenant.id, SUNRISE_STAFF));
+      await step('students', () => seedStudents(tenant.id, SUNRISE_STUDENTS));
     }
 
     const demo = DEMO_SCHOOLS[s.slug];
     if (demo) {
-      await seedAcademic(tenant.id, demo.academic);
-      await seedStaff(tenant.id, demo.staff);
-      await seedTeaching(tenant.id, demo.teacherOf);
-      await seedAssessments(tenant.id, demo.assessments, demo.period);
-      await seedStudents(tenant.id, demo.students);
-      await seedMarks(tenant.id, demo.assessments);
-      await seedReadyClass(tenant.id, demo.ready, demo.assessments);
+      await step('academic', () => seedAcademic(tenant.id, demo.academic));
+      await step('staff', () => seedStaff(tenant.id, demo.staff));
+      await step('teaching', () => seedTeaching(tenant.id, demo.teacherOf));
+      await step('assessments', () => seedAssessments(tenant.id, demo.assessments, demo.period));
+      await step('students', () => seedStudents(tenant.id, demo.students));
+      await step('marks', () => seedMarks(tenant.id, demo.assessments));
+      await step('ready class', () => seedReadyClass(tenant.id, demo.ready, demo.assessments));
 
       const t = demo.teacher;
       const teacher = await upsertUser({ tenantId: tenant.id, email: t.email, firstName: t.firstName, lastName: t.lastName, passwordHash });
@@ -2103,28 +2123,29 @@ async function main() {
       }
     }
 
-    if (TIMETABLE_DEMO.includes(s.slug)) await seedTimetable(tenant.id, s.type);
-    if (TIMETABLE_DEMO.includes(s.slug)) await seedLeave(tenant.id);
-    if (TIMETABLE_DEMO.includes(s.slug)) await seedCalendar(tenant.id);
-    if (TIMETABLE_DEMO.includes(s.slug)) await seedStaffAttendance(tenant.id);
-    if (TIMETABLE_DEMO.includes(s.slug)) await seedSyllabus(tenant.id);
-    if (TIMETABLE_DEMO.includes(s.slug)) await seedBudget(tenant.id);
-    if (TIMETABLE_DEMO.includes(s.slug)) await seedInventory(tenant.id);
-    if (TIMETABLE_DEMO.includes(s.slug)) await seedPayroll(tenant.id);
-    if (TIMETABLE_DEMO.includes(s.slug)) await seedMessaging(tenant.id);
-    if (TIMETABLE_DEMO.includes(s.slug)) await seedNotifications(tenant.id);
-    if (TIMETABLE_DEMO.includes(s.slug)) await seedHomework(tenant.id);
-    if (TIMETABLE_DEMO.includes(s.slug)) await seedHr(tenant.id);
-    if (TIMETABLE_DEMO.includes(s.slug)) await seedCertifications(tenant.id, `${s.adminFirst} ${s.adminLast}`);
-    if (TIMETABLE_DEMO.includes(s.slug)) await seedBilling(tenant.id);
-    if (TIMETABLE_DEMO.includes(s.slug)) await seedClubs(tenant.id);
-    if (TIMETABLE_DEMO.includes(s.slug)) await seedMobileMoney(tenant.id, `${s.adminFirst} ${s.adminLast}`);
-    if (TIMETABLE_DEMO.includes(s.slug)) await seedStudentLogins(tenant.id, s.slug, s.type, passwordHash, createdAccounts);
-    await seedAnalytics(tenant.id);
-    await seedCredits(tenant.id);
+    if (TIMETABLE_DEMO.includes(s.slug)) await step('timetable', () => seedTimetable(tenant.id, s.type));
+    if (TIMETABLE_DEMO.includes(s.slug)) await step('leave', () => seedLeave(tenant.id));
+    if (TIMETABLE_DEMO.includes(s.slug)) await step('calendar', () => seedCalendar(tenant.id));
+    if (TIMETABLE_DEMO.includes(s.slug)) await step('staff attendance', () => seedStaffAttendance(tenant.id));
+    if (TIMETABLE_DEMO.includes(s.slug)) await step('syllabus', () => seedSyllabus(tenant.id));
+    if (TIMETABLE_DEMO.includes(s.slug)) await step('budget', () => seedBudget(tenant.id));
+    if (TIMETABLE_DEMO.includes(s.slug)) await step('inventory', () => seedInventory(tenant.id));
+    if (TIMETABLE_DEMO.includes(s.slug)) await step('payroll', () => seedPayroll(tenant.id));
+    if (TIMETABLE_DEMO.includes(s.slug)) await step('messaging', () => seedMessaging(tenant.id));
+    if (TIMETABLE_DEMO.includes(s.slug)) await step('notifications', () => seedNotifications(tenant.id));
+    if (TIMETABLE_DEMO.includes(s.slug)) await step('homework', () => seedHomework(tenant.id));
+    if (TIMETABLE_DEMO.includes(s.slug)) await step('hr', () => seedHr(tenant.id));
+    if (TIMETABLE_DEMO.includes(s.slug)) await step('certifications', () => seedCertifications(tenant.id, `${s.adminFirst} ${s.adminLast}`));
+    if (TIMETABLE_DEMO.includes(s.slug)) await step('billing', () => seedBilling(tenant.id));
+    if (TIMETABLE_DEMO.includes(s.slug)) await step('clubs', () => seedClubs(tenant.id));
+    if (TIMETABLE_DEMO.includes(s.slug)) await step('mobile money', () => seedMobileMoney(tenant.id, `${s.adminFirst} ${s.adminLast}`));
+    if (TIMETABLE_DEMO.includes(s.slug)) await step('student logins', () => seedStudentLogins(tenant.id, s.slug, s.type, passwordHash, createdAccounts));
+    await step('analytics', () => seedAnalytics(tenant.id));
+    await step('credits', () => seedCredits(tenant.id));
   }
 
   // 5. Audit
+  console.log('Finishing…');
   await prisma.auditLog.create({
     data: { action: 'seed.run', detail: { schools: SCHOOLS.map((s) => s.slug) } },
   });
