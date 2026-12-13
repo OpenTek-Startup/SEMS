@@ -34,11 +34,30 @@ export function checkMatriculeTemplate(raw: string): { ok: true; value: string }
   const bad = (message: string) => ({ ok: false as const, problem: { code: 'TEMPLATE_INVALID', message } });
   if (!TEMPLATE_CHARS.test(value.replace(/\{YYYY\}|\{YY\}/g, ''))) return bad('Use capital letters, digits, "/" and "-", with {YYYY} or {YY} for the year and #### for the number.');
   const runs = value.match(/#+/g) ?? [];
+  if (runs.length === 0) {
+    // Typed a matricule (STU-2027-0001) instead of a pattern: suggest the pattern.
+    const guess = patternFromExample(value);
+    return bad(
+      guess
+        ? `This looks like a matricule, not a pattern. Use #### where the number goes and {YYYY} for the year: did you mean ${guess}?`
+        : 'Put one number of 2 to 6 # signs in the template, e.g. NBC/{YYYY}/####.',
+    );
+  }
   if (runs.length !== 1 || runs[0].length < 2 || runs[0].length > 6) return bad('Put one number of 2 to 6 # signs in the template, e.g. ####.');
   if (/[{}]/.test(value.replace(/\{YYYY\}|\{YY\}/g, ''))) return bad('Only {YYYY} and {YY} can stand in braces.');
   const sample = formatMatricule(value, 2026, 1);
   if (!normalizeMatricule(sample) || sample.length > 20) return bad(`The matricules would look like ${sample}: at most 20 characters, starting with a letter or digit.`);
   return { ok: true, value };
+}
+
+/** STU-2027-0001 -> STU-{YYYY}-####: a year (19xx/20xx) becomes {YYYY}, the last run of 2 to 6 digits becomes # signs. */
+export function patternFromExample(example: string): string | null {
+  let p = example.replace(/(?<!\d)(?:19|20)\d{2}(?!\d)/, '{YYYY}');
+  const runs = [...p.matchAll(/\d{2,6}/g)];
+  if (runs.length === 0) return null;
+  const last = runs[runs.length - 1];
+  p = p.slice(0, last.index) + '#'.repeat(last[0].length) + p.slice(last.index! + last[0].length);
+  return p;
 }
 
 export function formatMatricule(template: string, year: number, n: number): string {

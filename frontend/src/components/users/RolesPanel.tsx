@@ -182,26 +182,35 @@ function RoleForm({ role, onDone }: { role: SchoolRole | null; onDone: (text: st
       )}
       <div className="mt-2 grid gap-3 sm:grid-cols-2">
         {(catalogue.data ?? []).map((g) => {
-          const codes = g.permissions.map((p) => p.code);
-          const all = codes.every((c) => picked.has(c));
+          // Only what you hold can be given; "All of" ticks those.
+          const codes = g.permissions.filter((p) => p.yours !== false).map((p) => p.code);
+          const all = codes.length > 0 && codes.every((c) => picked.has(c));
           return (
             <fieldset key={g.module.code} className="rounded-lg border border-line p-3">
               <legend className="px-1 text-sm font-semibold">{g.module.name}</legend>
               <label className="flex items-center gap-2 text-xs text-muted">
-                <input type="checkbox" checked={all} onChange={() => setGroup(codes, !all)} /> All of {g.module.name}
+                <input type="checkbox" checked={all} disabled={codes.length === 0} onChange={() => setGroup(codes, !all)} /> All of {g.module.name}
               </label>
               <ul className="mt-1 space-y-1">
-                {g.permissions.map((p) => (
-                  <li key={p.code}>
-                    <label className="flex items-start gap-2 text-sm">
-                      <input type="checkbox" className="mt-1" checked={picked.has(p.code)} onChange={() => toggle(p.code)} />
-                      <span>
-                        {p.description ?? p.code}
-                        <span className="block font-mono text-xs text-muted">{p.code}</span>
-                      </span>
-                    </label>
-                  </li>
-                ))}
+                {g.permissions.map((p) => {
+                  const notYours = p.yours === false;
+                  // A permission you do not hold can be taken off a role, never put on it.
+                  const locked = notYours && !picked.has(p.code);
+                  return (
+                    <li key={p.code}>
+                      <label className={`flex items-start gap-2 text-sm ${locked ? "text-muted" : ""}`}>
+                        <input type="checkbox" className="mt-1" checked={picked.has(p.code)} disabled={locked} onChange={() => toggle(p.code)} />
+                        <span>
+                          {p.description ?? p.code}
+                          <span className="block font-mono text-xs text-muted">
+                            {p.code}
+                            {notYours && " · you do not hold this, so you cannot give it"}
+                          </span>
+                        </span>
+                      </label>
+                    </li>
+                  );
+                })}
               </ul>
             </fieldset>
           );

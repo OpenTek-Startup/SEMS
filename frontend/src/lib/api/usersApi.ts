@@ -27,7 +27,8 @@ export interface SchoolRole {
 /** What a custom role can be given, grouped by module (active modules only). */
 export interface PermissionGroup {
   module: { code: string; name: string };
-  permissions: { code: string; description: string | null }[];
+  /** yours: you hold it, so you can give it to a role */
+  permissions: { code: string; description: string | null; yours?: boolean }[];
 }
 
 export interface RoleInput {

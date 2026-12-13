@@ -104,11 +104,28 @@ export const hrApi = base.injectEndpoints({
     addCertification: build.mutation<Certification[], { staffId: string; body: CertificationInput }>({
       query: ({ staffId, body }) => ({ url: `/hr/staff/${staffId}/certifications`, method: "POST", body }),
       transformResponse: unwrap<Certification[]>,
+      // The answer is the staff member's list: show it at once, without waiting for a reload.
+      async onQueryStarted({ staffId }, { dispatch, queryFulfilled }) {
+        try {
+          const { data } = await queryFulfilled;
+          dispatch(putCertifications(staffId, data));
+        } catch {
+          // the form shows the error
+        }
+      },
       invalidatesTags: ["Staff"],
     }),
-    removeCertification: build.mutation<Certification[], string>({
-      query: (id) => ({ url: `/hr/certifications/${id}`, method: "DELETE" }),
+    removeCertification: build.mutation<Certification[], { id: string; staffId: string }>({
+      query: ({ id }) => ({ url: `/hr/certifications/${id}`, method: "DELETE" }),
       transformResponse: unwrap<Certification[]>,
+      async onQueryStarted({ staffId }, { dispatch, queryFulfilled }) {
+        try {
+          const { data } = await queryFulfilled;
+          dispatch(putCertifications(staffId, data));
+        } catch {
+          // the panel shows the error
+        }
+      },
       invalidatesTags: ["Staff"],
     }),
     getExpiringCertifications: build.query<ExpiringCertification[], number | void>({
@@ -136,3 +153,12 @@ export const {
   useRemoveCertificationMutation,
   useGetExpiringCertificationsQuery,
 } = hrApi;
+
+/**
+ * Writes a staff member's certifications, as the server returned them after a
+ * change, into the cache: the panel shows them at once instead of waiting for
+ * a reload, which on a slow connection could show the old list.
+ */
+function putCertifications(staffId: string, list: Certification[]) {
+  return hrApi.util.upsertQueryData("getCertifications", staffId, list);
+}

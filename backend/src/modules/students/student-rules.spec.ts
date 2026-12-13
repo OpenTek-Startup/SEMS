@@ -43,6 +43,11 @@ describe('student rules', () => {
     expect(checkMatriculeTemplate(' nbc/{yyyy}/#### ')).toEqual({ ok: true, value: 'NBC/{YYYY}/####' });
     expect(checkMatriculeTemplate('NBC-{YY}-###')).toEqual({ ok: true, value: 'NBC-{YY}-###' });
     expect(checkMatriculeTemplate('NBC/2026')).toMatchObject({ ok: false, problem: { code: 'TEMPLATE_INVALID' } });
+    // A matricule typed instead of a pattern gets the pattern suggested.
+    const typed = checkMatriculeTemplate('STU-2027-0001');
+    expect(typed.ok ? '' : typed.problem.message).toContain('did you mean STU-{YYYY}-####?');
+    const short = checkMatriculeTemplate('NBC/2026/045');
+    expect(short.ok ? '' : short.problem.message).toContain('NBC/{YYYY}/###');
     expect(checkMatriculeTemplate('NB##C##')).toMatchObject({ ok: false });
     expect(checkMatriculeTemplate('NBC/{MM}/####')).toMatchObject({ ok: false });
     expect(checkMatriculeTemplate('NBC_####')).toMatchObject({ ok: false });

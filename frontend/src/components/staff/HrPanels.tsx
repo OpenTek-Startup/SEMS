@@ -195,7 +195,7 @@ export function CertificationsPanel({ member, onDone }: { member: StaffMember; o
   async function drop(id: string, title: string) {
     if (!window.confirm(`Remove "${title}" from ${member.fullName}'s file?`)) return;
     try {
-      await remove(id).unwrap();
+      await remove({ id, staffId: member.id }).unwrap();
       setMessage({ kind: "ok", text: `${title} removed.` });
     } catch (err) {
       setMessage({ kind: "error", text: apiErrorMessage(err) });

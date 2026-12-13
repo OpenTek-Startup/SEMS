@@ -657,6 +657,10 @@ describe('YESE API (e2e)', () => {
         const codes = catalogue.flatMap((g) => g.permissions.map((p) => p.code));
         expect(codes).toEqual(expect.arrayContaining(['core.audit.view', 'student.record.view']));
         expect(codes).not.toContain('payroll.run.approve');
+        // Each permission says whether the admin holds it (only those can be given).
+        const entries = catalogue.flatMap((g) => g.permissions) as { code: string; yours?: boolean }[];
+        expect(entries.every((p) => typeof p.yours === 'boolean')).toBe(true);
+        expect(entries.find((p) => p.code === 'student.record.view')).toMatchObject({ yours: true });
         await http().get('/api/roles/permissions').set(teacher).expect(403);
 
         // Create.
