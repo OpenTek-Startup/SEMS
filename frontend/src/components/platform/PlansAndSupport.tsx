@@ -1,5 +1,6 @@
 "use client";
 
+import { formatBytes } from "@/lib/api/studentFileApi";
 import { useState, type FormEvent } from "react";
 import { useLogoutMutation } from "@/lib/api/authApi";
 import { apiErrorMessage } from "@/lib/api/baseApi";
@@ -178,6 +179,12 @@ function PlanRow({ usage: u, onEnter }: { usage: SchoolUsage; onEnter: () => voi
         {u.enrolled}
         {u.studentQuota !== null ? ` of ${u.studentQuota}` : " (no limit)"}
         {u.year && <span className="block text-xs font-normal text-muted">{u.year}</span>}
+        {u.storageUsed !== undefined && (
+          <span className="block text-xs font-normal text-muted">
+            Storage {formatBytes(u.storageUsed)}
+            {u.storageQuota ? ` of ${formatBytes(u.storageQuota)}` : ""}
+          </span>
+        )}
       </td>
       <td className="py-2 text-right">
         <button type="button" className={buttonClass} onClick={onEnter}>

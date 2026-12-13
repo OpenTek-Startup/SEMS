@@ -71,6 +71,7 @@ describe('YESE API (e2e)', () => {
       supportSession: fakeDb.supportSessions.ops,
       academicYear: fakeDb.academicYears.ops,
       enrollment: fakeDb.enrollments.ops,
+      studentDocument: fakeDb.studentDocuments.ops,
     };
     unscoped.$transaction = (fn: (tx: Record<string, any>) => Promise<unknown>) => fn(unscoped);
 
@@ -3107,6 +3108,51 @@ describe('YESE API (e2e)', () => {
         const readings = fakeDb.audit.filter((x) => x.action === 'student.health.viewed');
         await s.a.get(`/students/${s.ada.id}/file`).expect(200);
         expect(fakeDb.audit.filter((x) => x.action === 'student.health.viewed').length).toBe(readings.length + 1);
+      });
+
+      it('student documents (FR-ID-03): PDF/PNG/JPEG checked by their bytes, medical ones private, counted against the plan storage (FR-PL-02)', async () => {
+        for (const role of fakeDb.roles) {
+          if (role.archetype === 'admin') role.permissions = [...role.permissions, 'student.health.view', 'student.health.edit'];
+        }
+        const s = await school();
+        const tokenOf = async (email: string) => (await signIn(email, 'northfield')).token;
+        const admin = { 'X-Tenant': 'northfield', Authorization: `Bearer ${await tokenOf('admin@northfield.school')}` };
+        const teacherH = { 'X-Tenant': 'northfield', Authorization: `Bearer ${await tokenOf('teacher@northfield.school')}` };
+        const url = (q = '') => `/api/students/${s.ada.id}/documents${q}`;
+        const pdf = Buffer.concat([Buffer.from('%PDF-1.7\n'), Buffer.alloc(1500, 32)]);
+        const upload = (h: object, kind: string, name: string, type: string, body: Buffer) =>
+          http().post(url(`?kind=${kind}&name=${encodeURIComponent(name)}`)).set(h).set('Content-Type', type).send(body);
+
+        expect((await upload(admin, 'birth_certificate', 'cert.pdf', 'application/pdf', Buffer.from('<html><script>x</script>')).expect(415)).body.error.code).toBe('DOCUMENT_TYPE');
+        expect((await upload(admin, 'selfie', 'a.pdf', 'application/pdf', pdf).expect(400)).body.error.code).toBe('DOCUMENT_KIND');
+        await upload(teacherH, 'birth_certificate', 'cert.pdf', 'application/pdf', pdf).expect(403);
+        const added = (await upload(admin, 'birth_certificate', '..\\scans\\Birth Certificate.PDF', 'application/pdf', pdf).expect(201)).body.data;
+        expect(added.documents[0]).toMatchObject({ kind: 'birth_certificate', fileName: 'Birth Certificate.pdf', contentType: 'application/pdf', sizeBytes: pdf.length });
+        expect(added.storage).toEqual({ used: pdf.length, quota: 5 * 1024 ** 3 });
+        await upload(admin, 'medical', 'Asthma plan.pdf', 'application/pdf', pdf).expect(201);
+
+        // The teacher sees the birth certificate, not the medical document.
+        const seen = (await http().get(url()).set(teacherH).expect(200)).body.data;
+        expect(seen.documents.map((d: any) => d.kind)).toEqual(['birth_certificate']);
+        expect(seen.hiddenMedical).toBe(1);
+        const medical = fakeDb.studentDocuments.rows.find((r) => r.kind === 'medical')!;
+        await http().get(url(`/${medical.id}`)).set(teacherH).expect(404);
+
+        // Download: the same bytes, as an attachment.
+        const file = await http().get(url(`/${medical.id}`)).set(admin).buffer(true).parse((res, cb) => {
+          const chunks: Buffer[] = [];
+          res.on('data', (c: Buffer) => chunks.push(c));
+          res.on('end', () => cb(null, Buffer.concat(chunks)));
+        }).expect(200);
+        expect(file.headers['content-type']).toBe('application/pdf');
+        expect(file.headers['content-disposition']).toContain('attachment;');
+        expect(Buffer.compare(file.body as Buffer, pdf)).toBe(0);
+
+        await http().delete(url(`/${medical.id}`)).set(teacherH).expect(403);
+        await http().delete(url(`/${medical.id}`)).set(admin).expect(200);
+        const audit = fakeDb.audit.filter((a) => a.action.startsWith('student.document.'));
+        expect(audit.map((a) => a.action)).toEqual(['student.document.added', 'student.document.added', 'student.document.viewed', 'student.document.removed']);
+        expect(JSON.stringify(audit.filter((a) => a.detail?.kind === 'medical'))).not.toContain('Asthma');
       });
 
       it('clubs and teams (FR-ST-04): capacity, one captain at a time, the patron runs their club, leaving keeps the history', async () => {

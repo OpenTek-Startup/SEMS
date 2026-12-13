@@ -4,7 +4,7 @@ import { hashToken, newRefreshToken } from '../../core/auth/auth-rules';
 import type { AuthContext } from '../../core/auth/auth.types';
 import { PrismaService } from '../../prisma/prisma.service';
 import type { SetPlanDto, StartSupportDto } from './dto/support.dto';
-import { checkSupportRequest, PLANS, planName, resolvePlan, SUPPORT_TICKET_SECONDS } from './platform-rules';
+import { checkSupportRequest, PLANS, planName, resolvePlan, SUPPORT_TICKET_SECONDS, storageOf } from './platform-rules';
 
 export interface SupportSessionView {
   id: string;
@@ -77,7 +77,9 @@ export class SupportService {
   private async usageOf(tenantId: string, plan: string, studentQuota: number | null) {
     const year = await this.prisma.academicYear.findFirst({ where: { tenantId, isCurrent: true }, select: { id: true, name: true } });
     const enrolled = year ? await this.prisma.enrollment.count({ where: { tenantId, academicYearId: year.id, status: 'active' } }) : 0;
-    return { plan, planName: planName(plan), studentQuota, enrolled, year: year ? year.name : null };
+    const files = (await this.prisma.studentDocument.findMany({ where: { tenantId }, select: { sizeBytes: true } })) as { sizeBytes: number }[];
+    const storageUsed = files.reduce((t, f) => t + f.sizeBytes, 0);
+    return { plan, planName: planName(plan), studentQuota, enrolled, year: year ? year.name : null, storageUsed, storageQuota: storageOf(plan) };
   }
 
   // --------------------------------------------------------------- support

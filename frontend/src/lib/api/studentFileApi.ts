@@ -65,3 +65,83 @@ export const studentFileApi = base.injectEndpoints({
 });
 
 export const { useGetStudentFileQuery, useSetBackgroundMutation, useSetContactsMutation, useSetHealthMutation } = studentFileApi;
+
+// ------------------------------------------------------------ documents (FR-ID-03)
+
+export const DOCUMENT_KINDS = [
+  { code: "birth_certificate", label: "Birth certificate" },
+  { code: "photo", label: "Photo" },
+  { code: "previous_report", label: "Previous school report" },
+  { code: "transfer_letter", label: "Transfer letter" },
+  { code: "id_document", label: "Identity document" },
+  { code: "medical", label: "Medical document" },
+  { code: "other", label: "Other" },
+] as const;
+export const ACCEPTED_FILES = "application/pdf,image/png,image/jpeg";
+export const MAX_DOCUMENT_BYTES = 3 * 1024 * 1024;
+
+export interface StudentDocument {
+  id: string;
+  kind: string;
+  kindLabel: string;
+  fileName: string;
+  contentType: string;
+  sizeBytes: number;
+  sha256: string;
+  uploadedBy: string;
+  uploadedAt: string;
+}
+
+export interface StudentDocuments {
+  documents: StudentDocument[];
+  /** medical documents the user may not see */
+  hiddenMedical: number;
+  storage: { used: number; quota: number | null };
+}
+
+const docsBase = baseApi.enhanceEndpoints({ addTagTypes: ["StudentDocuments"] });
+
+export const studentDocumentsApi = docsBase.injectEndpoints({
+  endpoints: (build) => ({
+    getStudentDocuments: build.query<StudentDocuments, string>({
+      query: (studentId) => `/students/${studentId}/documents`,
+      transformResponse: (r: ApiSuccess<StudentDocuments>) => r.data,
+      providesTags: (_r, _e, id) => [{ type: "StudentDocuments", id }],
+    }),
+    /** The file goes as the request body, with its own type. */
+    uploadStudentDocument: build.mutation<StudentDocuments, { studentId: string; kind: string; file: File }>({
+      query: ({ studentId, kind, file }) => ({
+        url: `/students/${studentId}/documents?kind=${encodeURIComponent(kind)}&name=${encodeURIComponent(file.name)}`,
+        method: "POST",
+        body: file,
+        headers: { "Content-Type": file.type },
+      }),
+      transformResponse: (r: ApiSuccess<StudentDocuments>) => r.data,
+      invalidatesTags: (_r, _e, a) => [{ type: "StudentDocuments", id: a.studentId }],
+    }),
+    /** Downloads a document; returns a local address of the file (revoke it once used). */
+    downloadStudentDocument: build.mutation<string, { studentId: string; id: string }>({
+      query: ({ studentId, id }) => ({ url: `/students/${studentId}/documents/${id}`, responseHandler: async (res: Response) => (res.ok ? URL.createObjectURL(await res.blob()) : res.json()) }),
+    }),
+    removeStudentDocument: build.mutation<StudentDocuments, { studentId: string; id: string }>({
+      query: ({ studentId, id }) => ({ url: `/students/${studentId}/documents/${id}`, method: "DELETE" }),
+      transformResponse: (r: ApiSuccess<StudentDocuments>) => r.data,
+      invalidatesTags: (_r, _e, a) => [{ type: "StudentDocuments", id: a.studentId }],
+    }),
+  }),
+});
+
+export const { useGetStudentDocumentsQuery, useUploadStudentDocumentMutation, useDownloadStudentDocumentMutation, useRemoveStudentDocumentMutation } = studentDocumentsApi;
+
+/** 1536 -> "1.5 KB". */
+export function formatBytes(n: number): string {
+  if (n < 1024) return `${n} B`;
+  const units = ["KB", "MB", "GB", "TB"];
+  let v = n / 1024;
+  let u = 0;
+  while (v >= 1024 && u < units.length - 1) {
+    v /= 1024;
+    u++;
+  }
+  return `${Number(v.toFixed(v < 10 ? 1 : 0))} ${units[u]}`;
+}

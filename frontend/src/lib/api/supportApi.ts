@@ -17,6 +17,9 @@ export interface SchoolUsage {
   studentQuota: number | null;
   enrolled: number;
   year: string | null;
+  /** documents stored, in bytes, and what the plan allows (null: no limit) */
+  storageUsed?: number;
+  storageQuota?: number | null;
 }
 
 export interface SupportSession {

@@ -17,6 +17,7 @@ import { useGetGradingQuery, useGetStudentResultsQuery } from "@/lib/api/results
 import { formatGpa, SECONDARY_GRADING, useTier } from "@/lib/tiers";
 import GuardianAccounts from "@/components/students/GuardianAccounts";
 import StudentFilePanel from "@/components/students/StudentFilePanel";
+import StudentDocumentsPanel from "@/components/students/StudentDocumentsPanel";
 import MatriculeTemplate from "@/components/students/MatriculeTemplate";
 import { useGetStudentClubsQuery } from "@/lib/api/clubsApi";
 import StudentImport from "@/components/students/StudentImport";
@@ -360,6 +361,7 @@ export function StudentCard({ id, onClose }: { id: string; onClose: () => void }
       <div className="min-w-0 space-y-4">
         {s && <StudentResults studentId={s.id} />}
         {s && <StudentFilePanel studentId={s.id} />}
+        {s && <StudentDocumentsPanel studentId={s.id} />}
         {s && <GuardianAccounts studentId={s.id} defaults={{ name: s.guardian?.name ?? null, relationship: s.guardian?.relationship ?? null }} />}
       </div>
     </section>

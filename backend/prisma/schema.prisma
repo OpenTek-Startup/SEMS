@@ -167,6 +167,7 @@ model Tenant {
   departments         Department[]
   mobileMoneyAccount  MobileMoneyAccount?
   staffCertifications StaffCertification[]
+  studentDocuments    StudentDocument[]
   mobileMoneyRequests MobileMoneyRequest[]
   feeItems            FeeItem[]
   payments            Payment[]
@@ -682,6 +683,7 @@ model Student {
   health            StudentHealth?
   emergencyContacts EmergencyContact[]
   clubMemberships   ClubMembership[]
+  documents         StudentDocument[]
   mobileMoneyRequests MobileMoneyRequest[]
   guardians    GuardianLink[]
   user         User?        @relation(fields: [userId], references: [id], onDelete: SetNull)
@@ -2052,4 +2054,31 @@ model StaffCertification {
   @@index([tenantId])
   @@index([staffMemberId])
   @@map("staff_certifications")
+}
+
+/// A document in the student dossier (SRS FR-ID-03): birth certificate,
+/// photo, previous report... PDF, PNG or JPEG of at most 3 MB, checked by
+/// its first bytes. Counts against the school's storage (FR-PL-02).
+/// Medical documents follow the health record's permissions.
+model StudentDocument {
+  id             String   @id @default(uuid()) @db.Uuid
+  tenantId       String   @map("tenant_id") @db.Uuid
+  studentId      String   @map("student_id") @db.Uuid
+  kind           String
+  fileName       String   @map("file_name")
+  contentType    String   @map("content_type")
+  sizeBytes      Int      @map("size_bytes")
+  /// SHA-256 of the content, to show it was not altered
+  sha256         String
+  content        Bytes
+  uploadedById   String   @map("uploaded_by_id") @db.Uuid
+  uploadedByName String   @map("uploaded_by_name")
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  tenant  Tenant  @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  student Student @relation(fields: [studentId], references: [id], onDelete: Restrict)
+
+  @@index([tenantId])
+  @@index([studentId])
+  @@map("student_documents")
 }
