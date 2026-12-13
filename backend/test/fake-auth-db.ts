@@ -201,6 +201,7 @@ export class FakeAuthDb {
   readonly clubs = new FakeTable(true, { description: null, meets: null, capacity: null, patronId: null, active: true }, true);
   readonly clubMemberships = new FakeTable(true, { role: 'member', leftOn: null, leftReason: null }, true);
   readonly departments = new FakeTable(true, { headStaffId: null }, true);
+  readonly staffCertifications = new FakeTable(true, { reference: null, expiresOn: null }, true);
   readonly mobileMoneyAccounts = new FakeTable(true, { environment: 'sandbox', enabled: false, portal: true, sealedKeys: null, keyHint: null }, true);
   readonly mobileMoneyRequests = new FakeTable(true, {
     status: 'pending', transactionId: null, failureReason: null, paymentId: null, settlingAt: null, checkedAt: null, completedAt: null,
@@ -324,6 +325,7 @@ export class FakeAuthDb {
       this.clubMemberships,
       this.departments,
       this.mobileMoneyAccounts,
+      this.staffCertifications,
       this.mobileMoneyRequests,
       this.supportSessions,
       this.siblingDiscounts,
@@ -674,6 +676,7 @@ export class FakeAuthDb {
       clubMembership: this.clubMemberships.ops,
       department: this.departments.ops,
       mobileMoneyAccount: this.mobileMoneyAccounts.ops,
+      staffCertification: this.staffCertifications.ops,
       mobileMoneyRequest: this.mobileMoneyRequests.ops,
       siblingDiscount: this.siblingDiscounts.ops,
       invoice: this.invoices.ops,

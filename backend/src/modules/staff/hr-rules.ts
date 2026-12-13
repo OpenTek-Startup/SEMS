@@ -57,3 +57,36 @@ export function endingContracts<T extends { contractEnd: string | null; status: 
     .filter((s) => s.daysLeft <= within)
     .sort((a, b) => a.daysLeft - b.daysLeft);
 }
+
+/**
+ * Teaching certifications and other qualifications on a staff dossier
+ * (SRS FR-ID-05): what, who issued it, when, and until when if it expires.
+ */
+export function checkCertification(
+  input: { title: string; issuer: string; reference?: string | null; issuedOn: string; expiresOn?: string | null },
+  today: string,
+): { ok: true; value: { title: string; issuer: string; reference: string | null; issuedOn: string; expiresOn: string | null } } | { ok: false; problem: Problem } {
+  const bad = (message: string) => ({ ok: false as const, problem: { code: 'CERTIFICATION_INVALID', message } });
+  const title = input.title.trim().replace(/\s+/g, ' ');
+  const issuer = input.issuer.trim().replace(/\s+/g, ' ');
+  const reference = (input.reference ?? '').trim() || null;
+  if (title.length < 2 || title.length > 120) return bad('The certification name has 2 to 120 characters, e.g. "Teaching diploma (DIPES II)".');
+  if (issuer.length < 2 || issuer.length > 120) return bad('Say who issued it (2 to 120 characters), e.g. "ENS Yaoundé".');
+  if (reference && reference.length > 60) return bad('The reference number has at most 60 characters.');
+  const day = /^\d{4}-\d{2}-\d{2}$/;
+  if (!day.test(input.issuedOn)) return bad('The date of issue must be a date such as 2019-07-15.');
+  if (input.issuedOn > today) return bad('The date of issue cannot be in the future.');
+  const expiresOn = input.expiresOn || null;
+  if (expiresOn && !day.test(expiresOn)) return bad('The expiry date must be a date such as 2029-07-15.');
+  if (expiresOn && expiresOn <= input.issuedOn) return bad('A certification expires after it was issued.');
+  return { ok: true, value: { title, issuer, reference, issuedOn: input.issuedOn, expiresOn } };
+}
+
+/** Certifications that expire within `within` days or have expired, soonest first. */
+export function expiringCertifications<T extends { expiresOn: string | null }>(rows: readonly T[], today: string, within: number): (T & { daysLeft: number })[] {
+  return rows
+    .filter((r): r is T & { expiresOn: string } => r.expiresOn !== null)
+    .map((r) => ({ ...r, daysLeft: daysUntil(r.expiresOn, today) }))
+    .filter((r) => r.daysLeft <= within)
+    .sort((a, b) => a.daysLeft - b.daysLeft);
+}

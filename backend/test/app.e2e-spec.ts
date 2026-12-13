@@ -3053,7 +3053,7 @@ describe('YESE API (e2e)', () => {
 
       it('student file (FR-ST-01): background and emergency contacts for the school; the health record only with its permission, readings audited without content', async () => {
         for (const role of fakeDb.roles) {
-          if (role.archetype === 'admin') role.permissions = [...role.permissions, 'student.health.view', 'student.health.edit'];
+          if (role.archetype === 'admin') role.permissions = [...role.permissions, 'student.health.view', 'student.health.edit', 'core.settings.manage'];
           if (role.id === ROLE_TEACHER) role.permissions = [...role.permissions, 'student.record.view'];
         }
         const s = await school();
@@ -3088,6 +3088,14 @@ describe('YESE API (e2e)', () => {
         expect((await s.a.put(`/students/${s.ada.id}/health`, { bloodGroup: 'C' }).expect(400)).body.error.code).toBe('HEALTH_INVALID');
         const healthy = (await s.a.put(`/students/${s.ada.id}/health`, { bloodGroup: 'o+', allergies: 'Peanuts' }).expect(200)).body.data;
         expect(healthy.health).toMatchObject({ bloodGroup: 'O+', allergies: 'Peanuts', conditions: null, updatedBy: 'M. Ndzana' });
+        // Matricule template (FR-ID-03): new students follow the school's pattern; the old matricules stay.
+        expect((await s.a.get('/school/matricule-template').expect(200)).body.data.template).toBe('STU-####');
+        expect((await s.a.put('/school/matricule-template', { template: 'NBC/{MM}/##' }).expect(400)).body.error.code).toBe('TEMPLATE_INVALID');
+        await teacher.put('/school/matricule-template', { template: 'NBC/{YYYY}/####' }).expect(403);
+        expect((await s.a.put('/school/matricule-template', { template: 'nbc/{yyyy}/####' }).expect(200)).body.data).toEqual({ template: 'NBC/{YYYY}/####', next: 'NBC/2026/0001' });
+        const fresh = (await s.a.post('/students', { firstName: 'Nina', lastName: 'Fon', gender: 'female' }).expect(201)).body.data;
+        expect(fresh.matricule).toBe('NBC/2026/0001');
+
         const changed = fakeDb.audit.find((x) => x.action === 'student.health.updated')!;
         expect(changed.detail).toEqual({ fields: ['bloodGroup', 'allergies'] });
         expect(JSON.stringify(fakeDb.audit)).not.toContain('Peanuts');
@@ -3189,6 +3197,16 @@ describe('YESE API (e2e)', () => {
         const arts = (await s.a.post('/hr/departments', { name: 'Arts' }).expect(201)).body.data.find((d: any) => d.name === 'Arts');
         await s.a.del(`/hr/departments/${arts.id}`).expect(200);
         expect(fakeDb.actions()).toEqual(expect.arrayContaining(['staff.department.created', 'staff.contract.updated', 'staff.department.deleted']));
+
+        // Certifications (FR-ID-05): on the dossier; those that expire are listed for renewal.
+        expect((await s.a.post(`/hr/staff/${paul.id}/certifications`, { title: 'First aid', issuer: 'Red Cross', issuedOn: day(3) }).expect(400)).body.error.code).toBe('CERTIFICATION_INVALID');
+        await s.a.post(`/hr/staff/${paul.id}/certifications`, { title: 'Teaching diploma (DIPES II)', issuer: 'ENS Yaounde', reference: 'DIP-2019-114', issuedOn: '2019-07-15' }).expect(201);
+        const certs = (await s.a.post(`/hr/staff/${paul.id}/certifications`, { title: 'First aid', issuer: 'Red Cross', issuedOn: day(-700), expiresOn: day(25) }).expect(201)).body.data;
+        expect(certs.map((c: any) => c.title)).toEqual(['First aid', 'Teaching diploma (DIPES II)']);
+        const expiring = (await s.a.get('/hr/certifications/expiring').expect(200)).body.data;
+        expect(expiring).toEqual([expect.objectContaining({ title: 'First aid', daysLeft: 25, staff: expect.objectContaining({ fullName: 'Mbu Paul' }) })]);
+        expect((await s.a.del(`/hr/certifications/${certs[0].id}`).expect(200)).body.data).toHaveLength(1);
+        expect(fakeDb.actions()).toEqual(expect.arrayContaining(['staff.certification.added', 'staff.certification.removed']));
       });
 
       it('plans and student quotas (FR-PL-02): the Super Admin sets the plan; enrollment stops at the quota', async () => {

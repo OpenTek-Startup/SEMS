@@ -20,6 +20,8 @@ import {
   filterStudents,
   type Gender,
   nextMatricule,
+  checkMatriculeTemplate,
+  DEFAULT_MATRICULE_TEMPLATE,
   normalizeMatricule,
   normalizePhone,
   type Problem,
@@ -95,6 +97,46 @@ export class StudentService {
     private readonly tdb: TenantPrismaService,
     private readonly audit: AuditService,
   ) {}
+
+  /** The school's matricule template and the year it numbers in (the current academic year's start). */
+  async matriculeScheme(): Promise<{ template: string; year: number }> {
+    const tenantId = currentTenantId();
+    const [tenant, year] = await Promise.all([
+      tenantId ? (this.db.tenant.findUnique({ where: { id: tenantId }, select: { matriculeTemplate: true } }) as Promise<{ matriculeTemplate: string | null } | null>) : null,
+      this.db.academicYear.findFirst({ where: { isCurrent: true }, select: { startDate: true } }) as Promise<{ startDate: Date } | null>,
+    ]);
+    return {
+      template: tenant?.matriculeTemplate || DEFAULT_MATRICULE_TEMPLATE,
+      year: year ? new Date(year.startDate).getUTCFullYear() : new Date().getUTCFullYear(),
+    };
+  }
+
+  /** The template with the matricule the next student would get. */
+  async matriculeSettings() {
+    const scheme = await this.matriculeScheme();
+    const existing = (await this.db.student.findMany({ select: { matricule: true } })) as { matricule: string }[];
+    return { template: scheme.template, next: nextMatricule(existing.map((e) => e.matricule), scheme.template, scheme.year) };
+  }
+
+  /** Changes the template; matricules already given stay as they are. */
+  async setMatriculeTemplate(actor: AuthContext, raw: string, ip: string | null) {
+    const tenantId = currentTenantId();
+    if (!tenantId) throw new BadRequestException({ code: 'SCHOOL_REQUIRED', message: 'This action needs a school.' });
+    const checked = checkMatriculeTemplate(raw);
+    if (!checked.ok) throw new BadRequestException(checked.problem);
+    const before = (await this.matriculeScheme()).template;
+    await this.db.tenant.update({ where: { id: tenantId }, data: { matriculeTemplate: checked.value } });
+    await this.audit.record({
+      action: 'student.matricule.template',
+      tenantId,
+      actorUserId: actor.userId,
+      entity: 'tenant',
+      entityId: tenantId,
+      detail: { before, after: checked.value },
+      ipAddress: ip,
+    });
+    return this.matriculeSettings();
+  }
 
   private get db() {
     return this.tdb.db;
@@ -172,10 +214,11 @@ export class StudentService {
 
     // A generated matricule can collide with someone saving at the same moment: try again once.
     let created: { id: string } | undefined;
+    const scheme = generated ? await this.matriculeScheme() : null;
     for (let attempt = 0; attempt < 2 && !created; attempt++) {
       const existing = await this.db.student.findMany({ select: { matricule: true } });
-      if (generated) {
-        fields.matricule = nextMatricule(existing.map((e) => e.matricule));
+      if (scheme) {
+        fields.matricule = nextMatricule(existing.map((e) => e.matricule), scheme.template, scheme.year);
       } else if (existing.some((e) => e.matricule === fields.matricule)) {
         throw this.matriculeTaken(fields.matricule);
       }

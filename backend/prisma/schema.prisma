@@ -121,6 +121,8 @@ model Tenant {
   /// People with finance, budget, payroll or financial-report permissions must
   /// use a second factor (NFR 7.1); until they set it up those permissions are withheld.
   financeMfa Boolean        @default(true) @map("finance_mfa")
+  /// The school's matricule pattern, e.g. NBC/{YYYY}/#### (FR-ID-03); null: STU-####
+  matriculeTemplate String? @map("matricule_template")
   /// The school's changes to its tier's grading profile (scale, pass mark,
   /// weighting, ranks, grade bands); null or {} = the tier's default. See results/grading.ts.
   grading   Json?
@@ -164,6 +166,7 @@ model Tenant {
   clubMemberships     ClubMembership[]
   departments         Department[]
   mobileMoneyAccount  MobileMoneyAccount?
+  staffCertifications StaffCertification[]
   mobileMoneyRequests MobileMoneyRequest[]
   feeItems            FeeItem[]
   payments            Payment[]
@@ -585,6 +588,7 @@ model StaffMember {
   department  Department?         @relation("members", fields: [departmentId], references: [id], onDelete: SetNull)
   headOf      Department[]        @relation("head")
   patronOf    Club[]
+  certifications StaffCertification[]
 
   @@unique([tenantId, staffNumber])
   @@index([tenantId])
@@ -2026,4 +2030,26 @@ model MobileMoneyRequest {
   @@index([tenantId, createdAt])
   @@index([studentId])
   @@map("mobile_money_requests")
+}
+
+/// A qualification on a staff dossier (SRS FR-ID-05): teaching diploma,
+/// first aid, licence... Those that expire are listed for renewal.
+model StaffCertification {
+  id            String    @id @default(uuid()) @db.Uuid
+  tenantId      String    @map("tenant_id") @db.Uuid
+  staffMemberId String    @map("staff_member_id") @db.Uuid
+  title         String
+  issuer        String
+  reference     String?
+  issuedOn      DateTime  @map("issued_on") @db.Date
+  expiresOn     DateTime? @map("expires_on") @db.Date
+  recordedByName String   @map("recorded_by_name")
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  tenant      Tenant      @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  staffMember StaffMember @relation(fields: [staffMemberId], references: [id], onDelete: Restrict)
+
+  @@index([tenantId])
+  @@index([staffMemberId])
+  @@map("staff_certifications")
 }

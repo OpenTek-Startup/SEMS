@@ -1,3 +1,4 @@
+import { SchoolSettingsController } from './school-settings.controller';
 import { Module } from '@nestjs/common';
 import { AuthModule } from '../../core/auth/auth.module';
 import { StudentFileController } from './student-file.controller';
@@ -9,7 +10,7 @@ import { StudentService } from './student.service';
 /** Students module (Phase 2): student records, their first contact (guardian), emergency contacts and health record. */
 @Module({
   imports: [AuthModule],
-  controllers: [StudentController, StudentFileController],
+  controllers: [StudentController, StudentFileController, SchoolSettingsController],
   providers: [StudentService, StudentAccountsService, StudentFileService],
   exports: [StudentService, StudentAccountsService],
 })

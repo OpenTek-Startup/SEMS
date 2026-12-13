@@ -29,6 +29,35 @@ export interface EndingContract {
   daysLeft: number;
 }
 
+/** A qualification on a staff dossier (FR-ID-05). */
+export interface Certification {
+  id: string;
+  title: string;
+  issuer: string;
+  reference: string | null;
+  issuedOn: string;
+  expiresOn: string | null;
+  expired: boolean;
+  recordedByName: string;
+}
+
+export interface CertificationInput {
+  title: string;
+  issuer: string;
+  reference: string | null;
+  issuedOn: string;
+  expiresOn: string | null;
+}
+
+export interface ExpiringCertification {
+  id: string;
+  title: string;
+  expiresOn: string;
+  /** negative: already expired */
+  daysLeft: number;
+  staff: { id: string; staffNumber: string; fullName: string };
+}
+
 export interface ContractInput {
   departmentId: string | null;
   contractType: ContractType;
@@ -67,6 +96,26 @@ export const hrApi = base.injectEndpoints({
       transformResponse: unwrap<StaffMember>,
       invalidatesTags: ["Departments", "Staff"],
     }),
+    getCertifications: build.query<Certification[], string>({
+      query: (staffId) => `/hr/staff/${staffId}/certifications`,
+      transformResponse: unwrap<Certification[]>,
+      providesTags: ["Staff"],
+    }),
+    addCertification: build.mutation<Certification[], { staffId: string; body: CertificationInput }>({
+      query: ({ staffId, body }) => ({ url: `/hr/staff/${staffId}/certifications`, method: "POST", body }),
+      transformResponse: unwrap<Certification[]>,
+      invalidatesTags: ["Staff"],
+    }),
+    removeCertification: build.mutation<Certification[], string>({
+      query: (id) => ({ url: `/hr/certifications/${id}`, method: "DELETE" }),
+      transformResponse: unwrap<Certification[]>,
+      invalidatesTags: ["Staff"],
+    }),
+    getExpiringCertifications: build.query<ExpiringCertification[], number | void>({
+      query: (within) => `/hr/certifications/expiring?within=${within ?? 60}`,
+      transformResponse: unwrap<ExpiringCertification[]>,
+      providesTags: ["Staff"],
+    }),
     getEndingContracts: build.query<{ today: string; within: number; contracts: EndingContract[] }, number | void>({
       query: (within) => `/hr/contracts/ending?within=${within ?? 60}`,
       transformResponse: unwrap<{ today: string; within: number; contracts: EndingContract[] }>,
@@ -82,4 +131,8 @@ export const {
   useDeleteDepartmentMutation,
   useSetContractMutation,
   useGetEndingContractsQuery,
+  useGetCertificationsQuery,
+  useAddCertificationMutation,
+  useRemoveCertificationMutation,
+  useGetExpiringCertificationsQuery,
 } = hrApi;

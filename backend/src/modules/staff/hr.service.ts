@@ -5,8 +5,8 @@ import type { AuthContext } from '../../core/auth/auth.types';
 import { currentTenantId } from '../../core/tenancy/tenant-context';
 import { TenantPrismaService } from '../../core/tenancy/tenant-prisma.service';
 import { formatDay, parseDay, today as todayOf } from '../academic/academic-rules';
-import type { ContractDto, DepartmentDto } from './dto/hr.dto';
-import { checkContract, checkDepartmentName, CONTRACT_LABEL, endingContracts, type ContractType } from './hr-rules';
+import type { CertificationDto, ContractDto, DepartmentDto } from './dto/hr.dto';
+import { checkCertification, checkContract, checkDepartmentName, CONTRACT_LABEL, endingContracts, expiringCertifications, type ContractType } from './hr-rules';
 import type { Problem } from './staff-rules';
 import { StaffService } from './staff.service';
 
@@ -136,6 +136,80 @@ export class HrService {
         daysLeft: r.daysLeft,
       })),
     };
+  }
+
+  // ------------------------------------------------------------ certifications (FR-ID-05)
+
+  async certifications(staffId: string) {
+    this.requireSchool();
+    await this.staff.get(staffId);
+    const rows = (await this.db.staffCertification.findMany({
+      where: { staffMemberId: staffId },
+      select: { id: true, title: true, issuer: true, reference: true, issuedOn: true, expiresOn: true, recordedByName: true },
+    })) as { id: string; title: string; issuer: string; reference: string | null; issuedOn: Date; expiresOn: Date | null; recordedByName: string }[];
+    const today = formatDay(todayOf());
+    return rows
+      .map((r) => {
+        const expiresOn = r.expiresOn ? formatDay(new Date(r.expiresOn)) : null;
+        return { ...r, issuedOn: formatDay(new Date(r.issuedOn)), expiresOn, expired: expiresOn !== null && expiresOn < today };
+      })
+      .sort((a, b) => b.issuedOn.localeCompare(a.issuedOn));
+  }
+
+  async addCertification(actor: AuthContext, staffId: string, dto: CertificationDto, ip: string | null) {
+    const tenantId = this.requireSchool();
+    const member = await this.staff.get(staffId);
+    const checked = checkCertification(dto, formatDay(todayOf()));
+    if (!checked.ok) throw fail(400, checked.problem);
+    const c = checked.value;
+    const user = (await this.db.user.findFirst({ where: { id: actor.userId }, select: { firstName: true, lastName: true } })) as { firstName: string; lastName: string } | null;
+    const row = (await this.db.staffCertification.create({
+      data: {
+        tenantId,
+        staffMemberId: staffId,
+        title: c.title,
+        issuer: c.issuer,
+        reference: c.reference,
+        issuedOn: parseDay(c.issuedOn)!,
+        expiresOn: c.expiresOn ? parseDay(c.expiresOn) : null,
+        recordedByName: user ? `${user.firstName} ${user.lastName}` : 'Unknown',
+      },
+      select: { id: true },
+    })) as { id: string };
+    await this.audit.record({ action: 'staff.certification.added', tenantId, actorUserId: actor.userId, entity: 'staff_member', entityId: staffId, detail: { staff: member.fullName, certification: row.id, title: c.title, issuer: c.issuer, expiresOn: c.expiresOn }, ipAddress: ip });
+    return this.certifications(staffId);
+  }
+
+  async removeCertification(actor: AuthContext, id: string, ip: string | null) {
+    const tenantId = this.requireSchool();
+    const row = (await this.db.staffCertification.findFirst({ where: { id }, select: { id: true, staffMemberId: true, title: true } })) as { id: string; staffMemberId: string; title: string } | null;
+    if (!row) throw fail(404, { code: 'CERTIFICATION_NOT_FOUND', message: 'This certification does not exist in your school.' });
+    await this.db.staffCertification.deleteMany({ where: { id } });
+    await this.audit.record({ action: 'staff.certification.removed', tenantId, actorUserId: actor.userId, entity: 'staff_member', entityId: row.staffMemberId, detail: { certification: id, title: row.title }, ipAddress: ip });
+    return this.certifications(row.staffMemberId);
+  }
+
+  /** Certifications of active staff expiring within `within` days, or expired. */
+  async expiringCertifications(within = 60) {
+    this.requireSchool();
+    const [rows, staff] = await Promise.all([
+      this.db.staffCertification.findMany({ where: { expiresOn: { not: null } }, select: { id: true, staffMemberId: true, title: true, expiresOn: true } }) as Promise<
+        { id: string; staffMemberId: string; title: string; expiresOn: Date | null }[]
+      >,
+      this.db.staffMember.findMany({ where: { status: 'active' }, select: { id: true, firstName: true, lastName: true, staffNumber: true } }) as Promise<
+        { id: string; firstName: string; lastName: string; staffNumber: string }[]
+      >,
+    ]);
+    const people = new Map(staff.map((m) => [m.id, m]));
+    const today = formatDay(todayOf());
+    return expiringCertifications(
+      rows.filter((r) => people.has(r.staffMemberId)).map((r) => ({ ...r, expiresOn: r.expiresOn ? formatDay(new Date(r.expiresOn)) : null })),
+      today,
+      within,
+    ).map((r) => {
+      const m = people.get(r.staffMemberId)!;
+      return { id: r.id, title: r.title, expiresOn: r.expiresOn!, daysLeft: r.daysLeft, staff: { id: m.id, staffNumber: m.staffNumber, fullName: `${m.lastName} ${m.firstName}` } };
+    });
   }
 
   // ------------------------------------------------------------ helpers

@@ -1472,6 +1472,25 @@ async function seedHr(tenantId: string) {
 }
 
 /**
+ * Certifications at the demo schools (FR-ID-05): the first teacher's
+ * teaching diploma, and a first-aid certificate of another expiring within
+ * six weeks, so "Certifications to renew" shows it. Skipped when any exist.
+ */
+async function seedCertifications(tenantId: string, recordedByName: string) {
+  if (await prisma.staffCertification.findFirst({ where: { tenantId }, select: { id: true } })) return;
+  const teachers = await prisma.staffMember.findMany({ where: { tenantId, status: 'active', category: 'teaching' }, select: { id: true }, orderBy: { staffNumber: 'asc' }, take: 2 });
+  if (teachers.length === 0) return;
+  const today = new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth(), new Date().getUTCDate()));
+  await prisma.staffCertification.create({
+    data: { tenantId, staffMemberId: teachers[0].id, title: 'Teaching diploma (DIPES II)', issuer: 'ENS Yaoundé', reference: 'DIP-2015-0412', issuedOn: new Date(Date.UTC(2015, 6, 15)), recordedByName },
+  });
+  const other = teachers[1] ?? teachers[0];
+  await prisma.staffCertification.create({
+    data: { tenantId, staffMemberId: other.id, title: 'First aid', issuer: 'Cameroon Red Cross', issuedOn: new Date(today.getTime() - 690 * 86_400_000), expiresOn: new Date(today.getTime() + 40 * 86_400_000), recordedByName },
+  });
+}
+
+/**
  * Clubs at the demo schools (module "clubs", FR-ST-04): switched on, with a
  * football team (patron: the first teacher with an account) and a debate
  * society, each with a few members and a captain or president. Skipped when
@@ -2000,6 +2019,7 @@ async function main() {
     if (TIMETABLE_DEMO.includes(s.slug)) await seedNotifications(tenant.id);
     if (TIMETABLE_DEMO.includes(s.slug)) await seedHomework(tenant.id);
     if (TIMETABLE_DEMO.includes(s.slug)) await seedHr(tenant.id);
+    if (TIMETABLE_DEMO.includes(s.slug)) await seedCertifications(tenant.id, `${s.adminFirst} ${s.adminLast}`);
     if (TIMETABLE_DEMO.includes(s.slug)) await seedClubs(tenant.id);
     if (TIMETABLE_DEMO.includes(s.slug)) await seedMobileMoney(tenant.id, `${s.adminFirst} ${s.adminLast}`);
     if (TIMETABLE_DEMO.includes(s.slug)) await seedStudentLogins(tenant.id, s.slug, s.type, passwordHash, createdAccounts);

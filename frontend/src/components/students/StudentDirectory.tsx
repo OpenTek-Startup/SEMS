@@ -17,6 +17,7 @@ import { useGetGradingQuery, useGetStudentResultsQuery } from "@/lib/api/results
 import { formatGpa, SECONDARY_GRADING, useTier } from "@/lib/tiers";
 import GuardianAccounts from "@/components/students/GuardianAccounts";
 import StudentFilePanel from "@/components/students/StudentFilePanel";
+import MatriculeTemplate from "@/components/students/MatriculeTemplate";
 import { useGetStudentClubsQuery } from "@/lib/api/clubsApi";
 import StudentImport from "@/components/students/StudentImport";
 import { francs, useGetStatementQuery } from "@/lib/api/financeApi";
@@ -268,6 +269,7 @@ export default function StudentDirectory() {
             {rows.length} student{rows.length === 1 ? "" : "s"}
           </p>
         )}
+        <MatriculeTemplate />
       </main>
     </div>
   );

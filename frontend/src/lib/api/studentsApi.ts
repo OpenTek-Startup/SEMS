@@ -110,6 +110,17 @@ export const studentsApi = studentsBase.injectEndpoints({
       query: (body) => ({ url: "/students/logins", method: "POST", body }),
       transformResponse: (response: ApiSuccess<{ created: StudentLoginSlip[]; tier: string }>) => response.data,
     }),
+    /** How new matricules are made (FR-ID-03). */
+    getMatriculeTemplate: build.query<{ template: string; next: string }, void>({
+      query: () => "/school/matricule-template",
+      transformResponse: (response: ApiSuccess<{ template: string; next: string }>) => response.data,
+      providesTags: ["Students"],
+    }),
+    setMatriculeTemplate: build.mutation<{ template: string; next: string }, string>({
+      query: (template) => ({ url: "/school/matricule-template", method: "PUT", body: { template } }),
+      transformResponse: (response: ApiSuccess<{ template: string; next: string }>) => response.data,
+      invalidatesTags: ["Students"],
+    }),
   }),
 });
 
@@ -120,4 +131,6 @@ export const {
   useCreateStudentMutation,
   useUpdateStudentMutation,
   useSetStudentStatusMutation,
+  useGetMatriculeTemplateQuery,
+  useSetMatriculeTemplateMutation,
 } = studentsApi;

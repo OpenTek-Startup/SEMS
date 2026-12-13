@@ -13,7 +13,6 @@ export type StudentStatus = 'active' | 'inactive';
 
 export const MATRICULE_PREFIX = 'STU-';
 const MATRICULE = /^[A-Z0-9][A-Z0-9/-]{1,19}$/;
-const GENERATED = /^STU-(\d+)$/;
 
 /** "  nf/2026/ 014 " -> "NF/2026/014"; null when it cannot be a matricule. */
 export function normalizeMatricule(value: string): string | null {
@@ -21,14 +20,46 @@ export function normalizeMatricule(value: string): string | null {
   return MATRICULE.test(v) ? v : null;
 }
 
-/** The next free generated matricule: STU-0001, STU-0002, … (never reuses a gap). */
-export function nextMatricule(existing: readonly string[]): string {
+/**
+ * Matricule templates (SRS FR-ID-03): the school's own pattern, such as
+ * "NBC/{YYYY}/####" -> NBC/2026/0001. {YYYY} or {YY} is the year of the
+ * academic year; the run of # is the number, padded to that width. The
+ * numbering restarts when the rest of the matricule changes (a new year).
+ */
+export const DEFAULT_MATRICULE_TEMPLATE = 'STU-####';
+const TEMPLATE_CHARS = /^[A-Z0-9/#{}-]+$/;
+
+export function checkMatriculeTemplate(raw: string): { ok: true; value: string } | { ok: false; problem: Problem } {
+  const value = raw.trim().toUpperCase().replace(/\s+/g, '');
+  const bad = (message: string) => ({ ok: false as const, problem: { code: 'TEMPLATE_INVALID', message } });
+  if (!TEMPLATE_CHARS.test(value.replace(/\{YYYY\}|\{YY\}/g, ''))) return bad('Use capital letters, digits, "/" and "-", with {YYYY} or {YY} for the year and #### for the number.');
+  const runs = value.match(/#+/g) ?? [];
+  if (runs.length !== 1 || runs[0].length < 2 || runs[0].length > 6) return bad('Put one number of 2 to 6 # signs in the template, e.g. ####.');
+  if (/[{}]/.test(value.replace(/\{YYYY\}|\{YY\}/g, ''))) return bad('Only {YYYY} and {YY} can stand in braces.');
+  const sample = formatMatricule(value, 2026, 1);
+  if (!normalizeMatricule(sample) || sample.length > 20) return bad(`The matricules would look like ${sample}: at most 20 characters, starting with a letter or digit.`);
+  return { ok: true, value };
+}
+
+export function formatMatricule(template: string, year: number, n: number): string {
+  return template
+    .replace('{YYYY}', String(year))
+    .replace('{YY}', String(year % 100).padStart(2, '0'))
+    .replace(/#+/, (run) => String(n).padStart(run.length, '0'));
+}
+
+/** The next matricule of the template for that year (never reuses a gap). */
+export function nextMatricule(existing: readonly string[], template = DEFAULT_MATRICULE_TEMPLATE, year = new Date().getUTCFullYear()): string {
+  const withYear = template.replace('{YYYY}', String(year)).replace('{YY}', String(year % 100).padStart(2, '0'));
+  const [before, after] = withYear.split(/#+/);
+  const escape = (x: string) => x.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
+  const pattern = new RegExp(`^${escape(before)}(\\d+)${escape(after ?? '')}$`);
   let max = 0;
-  for (const n of existing) {
-    const m = GENERATED.exec(n);
-    if (m) max = Math.max(max, Number(m[1]));
+  for (const m of existing) {
+    const hit = pattern.exec(m);
+    if (hit) max = Math.max(max, Number(hit[1]));
   }
-  return `${MATRICULE_PREFIX}${String(max + 1).padStart(4, '0')}`;
+  return formatMatricule(template, year, max + 1);
 }
 
 /** Born at least 2 and at most 40 years before today (catches typos such as 2062 or 1926). */

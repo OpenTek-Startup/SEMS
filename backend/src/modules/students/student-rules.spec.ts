@@ -2,6 +2,8 @@ import {
   checkDateOfBirth,
   filterStudents,
   matchesStudent,
+  checkMatriculeTemplate,
+  formatMatricule,
   nextMatricule,
   normalizeMatricule,
   toStudentView,
@@ -35,6 +37,20 @@ describe('student rules', () => {
     expect(normalizeMatricule('STU_01')).toBeNull();
     expect(nextMatricule([])).toBe('STU-0001');
     expect(nextMatricule(['STU-0001', 'NF/2026/014', 'STU-0012', 'STU-0003'])).toBe('STU-0013');
+  });
+
+  it('matricule templates (FR-ID-03): year, padded number, restart each year', () => {
+    expect(checkMatriculeTemplate(' nbc/{yyyy}/#### ')).toEqual({ ok: true, value: 'NBC/{YYYY}/####' });
+    expect(checkMatriculeTemplate('NBC-{YY}-###')).toEqual({ ok: true, value: 'NBC-{YY}-###' });
+    expect(checkMatriculeTemplate('NBC/2026')).toMatchObject({ ok: false, problem: { code: 'TEMPLATE_INVALID' } });
+    expect(checkMatriculeTemplate('NB##C##')).toMatchObject({ ok: false });
+    expect(checkMatriculeTemplate('NBC/{MM}/####')).toMatchObject({ ok: false });
+    expect(checkMatriculeTemplate('NBC_####')).toMatchObject({ ok: false });
+    expect(checkMatriculeTemplate('NORTHFIELD-COLLEGE/{YYYY}/####')).toMatchObject({ ok: false }); // longer than 20
+    expect(formatMatricule('NBC/{YYYY}/####', 2026, 7)).toBe('NBC/2026/0007');
+    expect(nextMatricule(['NBC/2026/0007', 'NBC/2026/0012', 'NBC/2025/0099', 'STU-0050'], 'NBC/{YYYY}/####', 2026)).toBe('NBC/2026/0013');
+    expect(nextMatricule(['NBC/2026/0012'], 'NBC/{YYYY}/####', 2027)).toBe('NBC/2027/0001');
+    expect(nextMatricule(['NBC-26-009'], 'NBC-{YY}-###', 2026)).toBe('NBC-26-010');
   });
 
   it('accepts a plausible date of birth only', () => {
