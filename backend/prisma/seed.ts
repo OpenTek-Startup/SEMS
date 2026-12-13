@@ -59,9 +59,56 @@ import { DEFAULT_PERIODS, type PeriodInput } from '../src/modules/timetable/time
 import { addMonths, dueDate, firstStart, invoiceNumber, invoiceSeq, monthlyPrice } from '../src/modules/platform/billing-rules';
 import { planName } from '../src/modules/platform/platform-rules';
 
+// ------------------------------------------------------------ connection
+//
+// Neon puts an idle database to sleep; the first connections while it wakes,
+// or during a short network drop, can be closed by the server (P1017
+// "Server has closed the connection"). The seed waits for the database, and
+// retries any query whose connection was lost (never other errors). Every
+// step of the seed skips what already exists, so running it again is safe.
+
+const CONNECTION_CODES = new Set(['P1001', 'P1002', 'P1017', 'P2024']);
+const RETRY_DELAYS_MS = [1000, 2000, 4000, 8000];
+
+function connectionLost(err: unknown): boolean {
+  if (typeof err !== 'object' || err === null) return false;
+  const e = err as { code?: unknown; message?: unknown; meta?: { driverAdapterError?: unknown } };
+  if (typeof e.code === 'string' && CONNECTION_CODES.has(e.code)) return true;
+  const text = `${String(e.message ?? '')} ${String(e.meta?.driverAdapterError ?? '')}`;
+  return /ConnectionClosed|Connection terminated|Server has closed the connection|ECONNRESET|ETIMEDOUT|EPIPE|ENOTFOUND|EAI_AGAIN/i.test(text);
+}
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+async function withRetry<T>(what: string, run: () => Promise<T>): Promise<T> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await run();
+    } catch (err) {
+      if (!connectionLost(err) || attempt >= RETRY_DELAYS_MS.length) throw err;
+      console.warn(`  The database connection dropped (${what}); trying again in ${RETRY_DELAYS_MS[attempt] / 1000} s (${attempt + 2}/${RETRY_DELAYS_MS.length + 1})…`);
+      await sleep(RETRY_DELAYS_MS[attempt]);
+    }
+  }
+}
+
 const prisma = new PrismaClient({
   adapter: new PrismaPg({ connectionString: process.env.DATABASE_URL! }),
+}).$extends({
+  query: {
+    $allModels: {
+      $allOperations({ model, operation, args, query }) {
+        return withRetry(`${model}.${operation}`, () => query(args));
+      },
+    },
+  },
 });
+
+/** Wakes the database before the seed starts (an idle Neon database can take a few seconds). */
+async function wakeDatabase() {
+  console.log('Connecting to the database…');
+  await withRetry('connect', () => prisma.$queryRaw`SELECT 1`);
+}
 
 // ------------------------------------------------------------ catalogues
 
@@ -1816,6 +1863,7 @@ async function seedAnalytics(tenantId: string) {
 }
 
 async function main() {
+  await wakeDatabase();
   const password = process.env.SEED_DEFAULT_PASSWORD ?? randomBytes(9).toString('base64url');
   const passwordHash = await hash(password);
   const createdAccounts: string[] = [];
