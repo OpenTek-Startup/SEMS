@@ -8,7 +8,11 @@ import {
   useCreateDepartmentMutation,
   useDeleteDepartmentMutation,
   useGetDepartmentsQuery,
+  useAddCertificationMutation,
+  useGetCertificationsQuery,
   useGetEndingContractsQuery,
+  useGetExpiringCertificationsQuery,
+  useRemoveCertificationMutation,
   useSetContractMutation,
   useUpdateDepartmentMutation,
   type ContractType,
@@ -16,6 +20,7 @@ import {
 } from "@/lib/api/hrApi";
 import { useGetStaffQuery, type StaffMember } from "@/lib/api/staffApi";
 import { PERMISSIONS, useCan } from "@/lib/auth/permissions";
+import { useReveal } from "@/lib/ui/useReveal";
 import { Notice, dangerButton, formatDay, smallButton, smallPrimaryButton, type Message } from "@/components/academic/academicUi";
 
 const inputClass =
@@ -43,6 +48,7 @@ export function ContractForm({ member, onDone }: { member: StaffMember; onDone: 
     end: member.contract?.end ?? "",
   });
   const [message, setMessage] = useState<Message>(null);
+  const reveal = useReveal<HTMLFormElement>();
   const permanent = form.type === "permanent";
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -59,7 +65,7 @@ export function ContractForm({ member, onDone }: { member: StaffMember; onDone: 
   }
 
   return (
-    <form onSubmit={submit} className="mt-6 rounded-xl border border-line bg-white p-5">
+    <form ref={reveal} onSubmit={submit} className="mt-6 scroll-mt-4 rounded-xl border border-line bg-white p-5">
       <h2 className="font-semibold">Department and contract · {member.fullName}</h2>
       <div className="mt-3 grid gap-3 sm:grid-cols-4">
         <label className={labelClass}>
@@ -113,11 +119,12 @@ export function ContractForm({ member, onDone }: { member: StaffMember; onDone: 
   );
 }
 
-/** Contracts of active staff ending within 60 days, or already ended. */
+/** Contracts of active staff ending within 60 days, or already ended, and certifications expiring. */
 export function EndingContracts() {
   const ending = useGetEndingContractsQuery(60);
+  const certs = useGetExpiringCertificationsQuery(60).data ?? [];
   const list = ending.data?.contracts ?? [];
-  if (!ending.data || list.length === 0) return null;
+  if (!ending.data || (list.length === 0 && certs.length === 0)) return null;
   return (
     <section aria-labelledby="ending-title" className="mt-6 rounded-xl border border-warn/40 bg-warn-bg p-5">
       <h2 id="ending-title" className="font-semibold text-warn">
@@ -139,6 +146,122 @@ export function EndingContracts() {
           </li>
         ))}
       </ul>
+      {certs.length > 0 && (
+        <>
+          <h3 className="mt-4 text-sm font-semibold">Certifications to renew</h3>
+          <ul className="mt-2 space-y-1 text-sm">
+            {certs.map((c) => (
+              <li key={c.id}>
+                <strong>{c.staff.fullName}</strong> · {c.title} ·{" "}
+                <span className={c.daysLeft < 0 ? "font-semibold text-err" : ""}>
+                  {c.daysLeft < 0 ? `expired ${formatDay(c.expiresOn)}` : `expires ${formatDay(c.expiresOn)} (in ${c.daysLeft} day${c.daysLeft === 1 ? "" : "s"})`}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+    </section>
+  );
+}
+
+/**
+ * Qualifications on a staff dossier (FR-ID-05): teaching diploma, first aid,
+ * licence… with who issued them, when, and until when.
+ */
+export function CertificationsPanel({ member, onDone }: { member: StaffMember; onDone: () => void }) {
+  const canEdit = useCan(PERMISSIONS.staffEdit);
+  const certs = useGetCertificationsQuery(member.id);
+  const [add, adding] = useAddCertificationMutation();
+  const [remove] = useRemoveCertificationMutation();
+  const [form, setForm] = useState({ title: "", issuer: "", reference: "", issuedOn: "", expiresOn: "" });
+  const [message, setMessage] = useState<Message>(null);
+  const reveal = useReveal<HTMLElement>();
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    try {
+      await add({
+        staffId: member.id,
+        body: { title: form.title, issuer: form.issuer, reference: form.reference.trim() || null, issuedOn: form.issuedOn, expiresOn: form.expiresOn || null },
+      }).unwrap();
+      setForm({ title: "", issuer: "", reference: "", issuedOn: "", expiresOn: "" });
+      setMessage({ kind: "ok", text: "Certification added." });
+    } catch (err) {
+      setMessage({ kind: "error", text: apiErrorMessage(err) });
+    }
+  }
+
+  async function drop(id: string, title: string) {
+    if (!window.confirm(`Remove "${title}" from ${member.fullName}'s file?`)) return;
+    try {
+      await remove(id).unwrap();
+      setMessage({ kind: "ok", text: `${title} removed.` });
+    } catch (err) {
+      setMessage({ kind: "error", text: apiErrorMessage(err) });
+    }
+  }
+
+  return (
+    <section ref={reveal} aria-label={`Certifications of ${member.fullName}`} className="mt-6 scroll-mt-4 rounded-xl border border-line bg-white p-5">
+      <div className="flex items-center justify-between gap-2">
+        <h2 className="font-semibold">Certifications · {member.fullName}</h2>
+        <button type="button" className={smallButton} onClick={onDone}>
+          Close
+        </button>
+      </div>
+      {certs.data && certs.data.length === 0 && <p className="mt-2 text-sm text-muted">No certification recorded yet.</p>}
+      {(certs.data ?? []).length > 0 && (
+        <ul className="mt-3 divide-y divide-line text-sm">
+          {certs.data!.map((c) => (
+            <li key={c.id} className="flex flex-wrap items-start justify-between gap-2 py-2">
+              <span>
+                <strong>{c.title}</strong> · {c.issuer}
+                {c.reference && <span className="font-mono text-xs text-muted"> · {c.reference}</span>}
+                <span className="block text-xs text-muted">
+                  Issued {formatDay(c.issuedOn)}
+                  {c.expiresOn ? (c.expired ? ` · expired ${formatDay(c.expiresOn)}` : ` · valid until ${formatDay(c.expiresOn)}`) : " · does not expire"}
+                </span>
+              </span>
+              {canEdit && (
+                <button type="button" className={dangerButton} onClick={() => void drop(c.id, c.title)}>
+                  Remove
+                </button>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      {canEdit && (
+        <form onSubmit={submit} className="mt-4 grid gap-3 rounded-lg border border-line p-4 sm:grid-cols-3">
+          <label className={`${labelClass} sm:col-span-2`}>
+            Certification
+            <input className={inputClass} required maxLength={120} placeholder="Teaching diploma (DIPES II)" value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} />
+          </label>
+          <label className={labelClass}>
+            Issued by
+            <input className={inputClass} required maxLength={120} placeholder="ENS Yaoundé" value={form.issuer} onChange={(e) => setForm({ ...form, issuer: e.target.value })} />
+          </label>
+          <label className={labelClass}>
+            Reference (optional)
+            <input className={inputClass} maxLength={60} value={form.reference} onChange={(e) => setForm({ ...form, reference: e.target.value })} />
+          </label>
+          <label className={labelClass}>
+            Issued on
+            <input type="date" className={inputClass} required value={form.issuedOn} onChange={(e) => setForm({ ...form, issuedOn: e.target.value })} />
+          </label>
+          <label className={labelClass}>
+            Expires on (if it does)
+            <input type="date" className={inputClass} value={form.expiresOn} onChange={(e) => setForm({ ...form, expiresOn: e.target.value })} />
+          </label>
+          <div className="sm:col-span-3">
+            <button type="submit" className={smallPrimaryButton} disabled={adding.isLoading}>
+              Add the certification
+            </button>
+          </div>
+        </form>
+      )}
+      <Notice message={message} />
     </section>
   );
 }

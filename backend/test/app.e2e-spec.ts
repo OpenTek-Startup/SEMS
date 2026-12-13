@@ -71,6 +71,9 @@ describe('YESE API (e2e)', () => {
       supportSession: fakeDb.supportSessions.ops,
       academicYear: fakeDb.academicYears.ops,
       enrollment: fakeDb.enrollments.ops,
+      studentDocument: fakeDb.studentDocuments.ops,
+      creditMovement: fakeDb.creditMovements.ops,
+      platformInvoice: fakeDb.platformInvoices.ops,
     };
     unscoped.$transaction = (fn: (tx: Record<string, any>) => Promise<unknown>) => fn(unscoped);
 
@@ -249,7 +252,8 @@ describe('YESE API (e2e)', () => {
     beforeEach(() => {
       fakeDb.reset();
       // Copies: a test may suspend a school, the next one starts fresh.
-      fakeDb.tenants = [{ ...NORTHFIELD }, { ...SUNRISE }];
+      // 500 message credits each, as the credits migration gives existing schools.
+      fakeDb.tenants = [{ ...NORTHFIELD, messageCredits: 500 }, { ...SUNRISE, messageCredits: 500 }];
       fakeDb.roles = [
         { id: ROLE_ADMIN, tenantId: NORTHFIELD.id, name: 'Administrator', archetype: 'admin', permissions: ADMIN_PERMISSIONS },
         {
@@ -637,6 +641,64 @@ describe('YESE API (e2e)', () => {
           'Administrator',
           'Staff / Teacher',
         ]);
+      });
+
+      it('custom roles (FR-ID-01): built from active modules only, base roles fixed, no giving away what one does not hold, removal only when nobody holds it', async () => {
+        fakeDb.permissions = ['core.user.view', 'core.user.manage', 'core.role.manage', 'core.audit.view', 'student.record.view', 'payroll.run.approve'].map((code, i) => ({
+          id: `e0000000-0000-4000-8000-00000000000${i}`,
+          code,
+          description: `About ${code}`,
+        }));
+        const admin = await headersFor('admin@northfield.school');
+        const teacher = await headersFor('teacher@northfield.school');
+
+        // The catalogue: only modules the school has on (payroll is off here).
+        const catalogue = (await http().get('/api/roles/permissions').set(admin).expect(200)).body.data as { module: { code: string }; permissions: { code: string }[] }[];
+        const codes = catalogue.flatMap((g) => g.permissions.map((p) => p.code));
+        expect(codes).toEqual(expect.arrayContaining(['core.audit.view', 'student.record.view']));
+        expect(codes).not.toContain('payroll.run.approve');
+        await http().get('/api/roles/permissions').set(teacher).expect(403);
+
+        // Create.
+        expect((await http().post('/api/roles').set(admin).send({ name: 'Discipline Master', permissions: ['payroll.run.approve'] }).expect(400)).body.error.code).toBe('PERMISSION_UNKNOWN');
+        expect((await http().post('/api/roles').set(admin).send({ name: 'Student', permissions: ['core.audit.view'] }).expect(400)).body.error.code).toBe('ROLE_INVALID');
+        await http().post('/api/roles').set(teacher).send({ name: 'Discipline Master', permissions: ['core.audit.view'] }).expect(403);
+        const created = (await http().post('/api/roles').set(admin).send({ name: 'Discipline Master', description: 'Follows conduct', permissions: ['student.record.view', 'core.audit.view'] }).expect(201)).body.data as {
+          id: string;
+          name: string;
+          isSystem: boolean;
+          permissions: string[];
+          users: number;
+        }[];
+        const dm = created.find((r) => r.name === 'Discipline Master')!;
+        expect(dm).toMatchObject({ isSystem: false, permissions: ['core.audit.view', 'student.record.view'], users: 0 });
+        expect((await http().post('/api/roles').set(admin).send({ name: 'discipline master', permissions: ['core.audit.view'] }).expect(409)).body.error.code).toBe('ROLE_EXISTS');
+
+        // Base roles cannot be changed or removed.
+        expect((await http().put(`/api/roles/${ROLE_ADMIN}`).set(admin).send({ name: 'Boss', permissions: ['core.audit.view'] }).expect(409)).body.error.code).toBe('BASE_ROLE');
+        expect((await http().delete(`/api/roles/${ROLE_TEACHER}`).set(admin).expect(409)).body.error.code).toBe('BASE_ROLE');
+
+        // Given to the teacher, the new permissions apply at once.
+        await http().put(`/api/users/${userId('teacher@northfield.school')}/roles`).set(admin).send({ roleIds: [ROLE_TEACHER, dm.id] }).expect(200);
+        const me = (await http().get('/api/auth/me').set(teacher).expect(200)).body.data as { permissions: string[] };
+        expect(me.permissions).toContain('core.audit.view');
+        expect((await http().delete(`/api/roles/${dm.id}`).set(admin).expect(409)).body.error.code).toBe('ROLE_IN_USE');
+
+        // A role manager cannot hand out what they do not hold.
+        const clerk = ((await http().post('/api/roles').set(admin).send({ name: 'Role Clerk', permissions: ['core.role.manage', 'core.user.view'] }).expect(201)).body.data as { id: string; name: string }[]).find(
+          (r) => r.name === 'Role Clerk',
+        )!;
+        await http().put(`/api/users/${userId('teacher@northfield.school')}/roles`).set(admin).send({ roleIds: [ROLE_TEACHER, clerk.id] }).expect(200);
+        expect((await http().post('/api/roles').set(teacher).send({ name: 'Auditor', permissions: ['core.audit.view'] }).expect(403)).body.error.code).toBe('NOT_YOURS_TO_GIVE');
+
+        // Change, then remove once nobody holds it.
+        const changed = (await http().put(`/api/roles/${dm.id}`).set(admin).send({ name: 'Conduct Officer', permissions: ['student.record.view'] }).expect(200)).body.data as { id: string; name: string; permissions: string[] }[];
+        expect(changed.find((r) => r.id === dm.id)).toMatchObject({ name: 'Conduct Officer', permissions: ['student.record.view'] });
+        await http().delete(`/api/roles/${dm.id}`).set(admin).expect(200);
+        expect(fakeDb.roles.find((r) => r.id === dm.id)).toBeUndefined();
+        const updated = fakeDb.audit.find((a) => a.action === 'core.role.updated')!;
+        expect(updated.detail).toEqual({ name: 'Conduct Officer', renamedFrom: 'Discipline Master', added: [], removed: ['core.audit.view'] });
+        expect(fakeDb.actions()).toEqual(expect.arrayContaining(['core.role.created', 'core.role.updated', 'core.role.deleted']));
       });
 
       it('creates a user with a one-time password that must be changed', async () => {
@@ -1062,6 +1124,10 @@ describe('YESE API (e2e)', () => {
         expect(admin).toEqual({ email: 'head@hillside.school', firstName: 'Ama', lastName: 'Tabi' });
         expect(temporaryPassword).toMatch(/^[A-Za-z0-9]{4}-[A-Za-z0-9]{4}-[A-Za-z0-9]{4}$/);
 
+        // It starts with 500 message credits, on its ledger (FR-PL-04).
+        expect(fakeDb.tenants.find((t) => t.id === school.id)!.messageCredits).toBe(500);
+        expect(fakeDb.creditMovements.rows.filter((m) => m.tenantId === school.id).map((m) => [m.kind, m.balanceAfter])).toEqual([['opening', 500]]);
+
         const roles = fakeDb.roles.filter((r) => r.tenantId === school.id);
         expect(roles.map((r) => r.name).sort()).toEqual(['Administrator', 'Parent', 'Staff / Teacher', 'Student']);
         // Everything but the parent portal, which the Parent role gets.
@@ -1126,6 +1192,85 @@ describe('YESE API (e2e)', () => {
 
         await http().patch(`/api/platform/schools/${OTHER_ID}/status`).set(sa).send({ status: 'active' }).expect(404);
         await http().patch(`/api/platform/schools/${SUNRISE.id}/status`).set(sa).send({ status: 'closed' }).expect(400);
+      });
+
+      it('billing cycles: invoices each period once, paid with a reference or voided with a reason (FR-PL-02)', async () => {
+        const sa = await superAdmin();
+        const north = fakeDb.tenants.find((t) => t.id === NORTHFIELD.id) as unknown as Record<string, unknown>;
+        const sun = fakeDb.tenants.find((t) => t.id === SUNRISE.id) as unknown as Record<string, unknown>;
+        // Northfield (Standard, 50 000 a month) was last invoiced up to two months ago; Sunrise is on trial.
+        const now = new Date();
+        const from = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 2, Math.min(now.getUTCDate(), 28)));
+        Object.assign(north, { plan: 'standard', billingCycle: 'monthly', billedUntil: from });
+        Object.assign(sun, { plan: 'trial' });
+
+        const { token } = await signIn('admin@northfield.school');
+        const admin = { 'X-Tenant': 'northfield', Authorization: `Bearer ${token}` };
+        await http().post('/api/platform/billing/run').set(admin).expect(403);
+
+        const run = (await http().post('/api/platform/billing/run').set(sa).expect(200)).body.data;
+        expect(run.issued.map((i: any) => [i.school, i.amount])).toEqual([
+          [NORTHFIELD.name, 50000],
+          [NORTHFIELD.name, 50000],
+          [NORTHFIELD.name, 50000],
+        ]);
+        expect(run.issued[0].periodStart).toBe(from.toISOString().slice(0, 10));
+        expect(run.issued.map((i: any) => i.number)).toEqual([1, 2, 3].map((n) => `YESE-${now.getUTCFullYear()}-0000${n}`));
+        // Trial: the period passes without an invoice.
+        expect(fakeDb.platformInvoices.rows.filter((r) => r.tenantId === SUNRISE.id)).toHaveLength(0);
+        expect(sun.billedUntil).toBeInstanceOf(Date);
+
+        // Running again bills nothing; a run that raced another one is refused by the database, not billed twice.
+        expect((await http().post('/api/platform/billing/run').set(sa).expect(200)).body.data.issued).toEqual([]);
+        const until = north.billedUntil;
+        north.billedUntil = from;
+        expect((await http().post('/api/platform/billing/run').set(sa).expect(200)).body.data).toMatchObject({ issued: [], busy: [NORTHFIELD.name] });
+        north.billedUntil = until;
+        expect(fakeDb.platformInvoices.rows).toHaveLength(3);
+
+        const overview = (await http().get('/api/platform/billing').set(sa).expect(200)).body.data;
+        expect(overview.totals.open).toEqual({ count: 3, amount: 150000 });
+        expect(overview.totals.overdue.count).toBeGreaterThanOrEqual(1);
+        expect(overview.schools.find((x: any) => x.school.id === NORTHFIELD.id)).toMatchObject({ planName: 'Standard', cycle: 'monthly', monthly: 50000, price: null });
+
+        // Billing settings: a known cycle, a whole price.
+        await http().put(`/api/platform/schools/${NORTHFIELD.id}/billing`).set(sa).send({ cycle: 'weekly' }).expect(400);
+        expect((await http().put(`/api/platform/schools/${NORTHFIELD.id}/billing`).set(sa).send({ cycle: 'quarterly', price: -5 }).expect(400)).body.error.code).toBe('PRICE_INVALID');
+        expect((await http().put(`/api/platform/schools/${NORTHFIELD.id}/billing`).set(sa).send({ cycle: 'quarterly', price: 40000 }).expect(200)).body.data).toMatchObject({
+          cycle: 'quarterly',
+          price: 40000,
+          periodAmount: 120000,
+        });
+
+        // Paid with the payment's reference; never twice; not in the future.
+        const [first, second] = (await http().get('/api/platform/invoices').set(sa).expect(200)).body.data.sort((a: any, b: any) => a.number.localeCompare(b.number));
+        expect(first).toMatchObject({ status: 'open', overdue: true, school: { slug: 'northfield' }, issuedByName: expect.any(String) });
+        expect((await http().post(`/api/platform/invoices/${first.id}/pay`).set(sa).send({ reference: 'x' }).expect(400)).body.error.code).toBe('REFERENCE_REQUIRED');
+        expect((await http().post(`/api/platform/invoices/${first.id}/pay`).set(sa).send({ reference: 'BANK-TRF-0091', paidOn: '2999-01-01' }).expect(400)).body.error.code).toBe('DATE_INVALID');
+        expect((await http().post(`/api/platform/invoices/${first.id}/pay`).set(sa).send({ reference: ' BANK-TRF-0091 ' }).expect(200)).body.data).toMatchObject({ status: 'paid', paymentReference: 'BANK-TRF-0091', overdue: false });
+        expect((await http().post(`/api/platform/invoices/${first.id}/pay`).set(sa).send({ reference: 'BANK-TRF-0091' }).expect(409)).body.error.code).toBe('INVOICE_NOT_OPEN');
+
+        // Voided with a reason; a paid invoice is never voided.
+        expect((await http().post(`/api/platform/invoices/${first.id}/void`).set(sa).send({ reason: 'Charged on the wrong plan' }).expect(409)).body.error.code).toBe('INVOICE_PAID');
+        expect((await http().post(`/api/platform/invoices/${second.id}/void`).set(sa).send({ reason: 'wrong' }).expect(400)).body.error.code).toBe('REASON_REQUIRED');
+        expect((await http().post(`/api/platform/invoices/${second.id}/void`).set(sa).send({ reason: 'School closed for the strike month' }).expect(200)).body.data).toMatchObject({ status: 'void' });
+        expect((await http().get('/api/platform/invoices?status=void').set(sa).expect(200)).body.data.map((i: any) => i.number)).toEqual([second.number]);
+
+        // A custom plan without a price is not invoiced and is reported.
+        Object.assign(sun, { plan: 'custom', billingPrice: null, billedUntil: from });
+        expect((await http().post('/api/platform/billing/run').set(sa).expect(200)).body.data.noPrice).toEqual([SUNRISE.name]);
+
+        // The school reads its own subscription with the settings permission.
+        await http().get('/api/school/subscription').set(admin).expect(403);
+        const role = fakeDb.roles.find((r) => r.id === ROLE_ADMIN)!;
+        role.permissions = [...role.permissions, 'core.settings.manage'];
+        const mine = (await http().get('/api/school/subscription').set(admin).expect(200)).body.data;
+        expect(mine).toMatchObject({ planName: 'Standard', cycleName: 'Quarterly', currency: 'XAF', open: { count: 1, amount: 50000 } });
+        expect(mine.invoices.map((i: any) => i.status).sort()).toEqual(['open', 'paid', 'void']);
+        expect(mine.invoices[0]).not.toHaveProperty('school');
+        await http().get('/api/platform/invoices').set(admin).expect(403);
+
+        expect(fakeDb.actions()).toEqual(expect.arrayContaining(['tenant.invoice.issued', 'tenant.billing.changed', 'tenant.invoice.paid', 'tenant.invoice.voided']));
       });
     });
 
@@ -2687,6 +2832,87 @@ describe('YESE API (e2e)', () => {
         expect(r.students[0].subjects.map((l: any) => l.coefficient)).toEqual([1, 1]);
       });
 
+      it('mobile money (FR-FN-03): a parent pays fees from the portal; one receipt per approval; the callback only says "look again"', async () => {
+        fakeDb.modules.push({ code: 'finance', name: 'Finance', category: 'business', dependsOn: ['student'] });
+        fakeDb.activate(NORTHFIELD.id, ['finance']);
+        app.get(ModuleRegistryService).invalidateAll();
+        for (const role of fakeDb.roles) {
+          if (role.archetype === 'admin') {
+            role.permissions = [...role.permissions, 'finance.fees.manage', 'finance.payment.record', 'finance.report.view', 'finance.mobile_money.manage'];
+          }
+        }
+        const ROLE_PARENT = 'a0000000-0000-4000-8000-000000000071';
+        fakeDb.roles.push({ id: ROLE_PARENT, tenantId: NORTHFIELD.id, name: 'Parent', archetype: 'parent', permissions: ['student.portal.view'] });
+        const mother = fakeDb.addUser({ tenantId: NORTHFIELD.id, email: 'mother@northfield.school', firstName: 'Grace', lastName: 'Abena', passwordHash }, [ROLE_PARENT]);
+        const s = await school();
+        const a = s.a;
+        fakeDb.guardianLinks.rows.push({ id: '88888888-8888-4888-8888-888888888871', tenantId: NORTHFIELD.id, userId: mother.id, studentId: s.ada.id, relationship: 'Mother' });
+        const mum = api(await as('mother@northfield.school'));
+        const teacher = api(await as('teacher@northfield.school'));
+        await a.post('/finance/fees', { name: 'Tuition', amount: 50000 }).expect(201);
+        const ask = (body: object) => mum.post('/mobile-money/requests', { studentId: s.ada.id, operator: 'mtn', ...body });
+        // Approved by the simulated payer: as if time had passed.
+        const later = (id: string, seconds: number) => {
+          const row = fakeDb.mobileMoneyRequests.rows.find((r) => r.id === id)!;
+          row.createdAt = new Date(row.createdAt.getTime() - seconds * 1000);
+          row.checkedAt = null;
+        };
+
+        // Off until the school sets it up; keys never come back.
+        expect((await ask({ amount: 20000, phone: '677123456' }).expect(409)).body.error.code).toBe('MOMO_OFF');
+        await teacher.put('/mobile-money/account', { provider: 'simulator', environment: 'sandbox', enabled: true, portal: true }).expect(403);
+        expect((await a.put('/mobile-money/account', { provider: 'mtn_momo', environment: 'sandbox', enabled: true, portal: true }).expect(400)).body.error.code).toBe('KEYS_REQUIRED');
+        const keys = { apiUser: 'c72025f5-5cd1-4630-99e4-8ba4722fad56', apiKey: 'b0b8f9a3c2e74b5d9e01', subscriptionKey: 'f1e2d3c4b5a69788' };
+        const saved = (await a.put('/mobile-money/account', { provider: 'mtn_momo', environment: 'sandbox', enabled: false, portal: true, ...keys }).expect(200)).body.data;
+        expect(saved).toMatchObject({ provider: 'mtn_momo', keysSet: true, keyHint: '…ad56', enabled: false });
+        expect(JSON.stringify(saved)).not.toContain(keys.apiKey);
+        expect(JSON.stringify(fakeDb.mobileMoneyAccounts.rows)).not.toContain(keys.apiKey);
+        expect(JSON.stringify(fakeDb.audit)).not.toContain(keys.apiKey);
+        await a.put('/mobile-money/account', { provider: 'simulator', environment: 'sandbox', enabled: true, portal: true }).expect(200);
+
+        // The mother sees what she owes and pays part of it.
+        const options = (await mum.get(`/mobile-money/options?studentId=${s.ada.id}`).expect(200)).body.data;
+        expect(options).toMatchObject({ open: true, balance: 50000, max: 50000, simulated: true, pending: null });
+        expect((await teacher.get(`/mobile-money/options?studentId=${s.ada.id}`).expect(403)).body.error.code).toBe('NOT_YOUR_STUDENT');
+        expect((await ask({ amount: 60000, phone: '677123456' }).expect(409)).body.error.code).toBe('OVERPAYMENT');
+        expect((await ask({ amount: 20000, phone: '222 23 45 67' }).expect(400)).body.error.code).toBe('MOMO_NUMBER');
+        const started = (await ask({ amount: 20000, phone: '+237 677 12 34 56' }).expect(201)).body.data;
+        expect(started).toMatchObject({ status: 'pending', amount: 20000, payer: '677 •• •• 56', requestedVia: 'portal', operatorLabel: 'MTN Mobile Money', receipt: null });
+        expect((await ask({ amount: 5000, phone: '677123456' }).expect(409)).body.error.code).toBe('MOMO_PENDING');
+        await teacher.get(`/mobile-money/requests/${started.id}`).expect(403);
+
+        later(started.id, 10);
+        const paid = (await mum.get(`/mobile-money/requests/${started.id}`).expect(200)).body.data;
+        expect(paid).toMatchObject({ status: 'successful', receipt: { receiptNumber: 'RC-2026-00001' } });
+        expect((await a.get(`/finance/statement?studentId=${s.ada.id}`).expect(200)).body.data.balance).toBe(30000);
+        const payment = fakeDb.payments.rows[0];
+        expect(payment).toMatchObject({ method: 'mobile_money', amount: 20000, recordedByName: 'MTN Mobile Money (677 •• •• 56)' });
+
+        // The provider calls back (no sign-in, no school header): nothing is paid twice.
+        expect((await http().post(`/api/public/mobile-money/callback/northfield/${started.id}`).send({ status: 'SUCCESSFUL', amount: '999999' }).expect(200)).body.data).toEqual({ received: true });
+        await http().put(`/api/public/mobile-money/callback/nowhere/${started.id}`).expect(200);
+        await mum.get(`/mobile-money/requests/${started.id}`).expect(200);
+        expect(fakeDb.payments.rows).toHaveLength(1);
+
+        // Declined on the phone: no receipt; the bursar starts one at the desk.
+        const declined = (await ask({ amount: 5000, phone: '677123400' }).expect(201)).body.data;
+        later(declined.id, 1);
+        expect((await mum.get(`/mobile-money/requests/${declined.id}`).expect(200)).body.data).toMatchObject({ status: 'failed', failureReason: 'The payer declined.', receipt: null });
+        const desk = (await a.post('/mobile-money/requests', { studentId: s.ada.id, amount: 30000, phone: '699112233', operator: 'orange' }).expect(201)).body.data;
+        expect(desk).toMatchObject({ requestedVia: 'desk', operatorLabel: 'Orange Money' });
+        later(desk.id, 10);
+        expect((await a.post('/mobile-money/requests/check').expect(200)).body.data).toEqual({ checked: 1, changed: 1 });
+        const list = (await a.get('/mobile-money/requests').expect(200)).body.data;
+        expect(list.totals).toEqual({ received: 50000, pending: 0, count: { successful: 2, pending: 0, failed: 1, expired: 0 } });
+        expect((await a.get(`/finance/statement?studentId=${s.ada.id}`).expect(200)).body.data.balance).toBe(0);
+        await mum.get('/mobile-money/requests').expect(403);
+
+        // The portal can be closed: then only the bursar starts requests.
+        await a.put('/mobile-money/account', { provider: 'simulator', environment: 'sandbox', enabled: true, portal: false }).expect(200);
+        expect((await mum.get(`/mobile-money/options?studentId=${s.ada.id}`).expect(200)).body.data.open).toBe(false);
+        expect(fakeDb.actions()).toEqual(expect.arrayContaining(['finance.momo.account', 'finance.momo.requested', 'finance.momo.successful', 'finance.momo.failed', 'finance.payment.recorded']));
+      });
+
       it('finance: fee items per class, payments with numbered receipts, voids (never deletes), balances, collections', async () => {
         fakeDb.modules.push({ code: 'finance', name: 'Finance', category: 'business', dependsOn: ['student'] });
         fakeDb.activate(NORTHFIELD.id, ['finance']);
@@ -2914,7 +3140,7 @@ describe('YESE API (e2e)', () => {
 
       it('student file (FR-ST-01): background and emergency contacts for the school; the health record only with its permission, readings audited without content', async () => {
         for (const role of fakeDb.roles) {
-          if (role.archetype === 'admin') role.permissions = [...role.permissions, 'student.health.view', 'student.health.edit'];
+          if (role.archetype === 'admin') role.permissions = [...role.permissions, 'student.health.view', 'student.health.edit', 'core.settings.manage'];
           if (role.id === ROLE_TEACHER) role.permissions = [...role.permissions, 'student.record.view'];
         }
         const s = await school();
@@ -2949,6 +3175,14 @@ describe('YESE API (e2e)', () => {
         expect((await s.a.put(`/students/${s.ada.id}/health`, { bloodGroup: 'C' }).expect(400)).body.error.code).toBe('HEALTH_INVALID');
         const healthy = (await s.a.put(`/students/${s.ada.id}/health`, { bloodGroup: 'o+', allergies: 'Peanuts' }).expect(200)).body.data;
         expect(healthy.health).toMatchObject({ bloodGroup: 'O+', allergies: 'Peanuts', conditions: null, updatedBy: 'M. Ndzana' });
+        // Matricule template (FR-ID-03): new students follow the school's pattern; the old matricules stay.
+        expect((await s.a.get('/school/matricule-template').expect(200)).body.data.template).toBe('STU-####');
+        expect((await s.a.put('/school/matricule-template', { template: 'NBC/{MM}/##' }).expect(400)).body.error.code).toBe('TEMPLATE_INVALID');
+        await teacher.put('/school/matricule-template', { template: 'NBC/{YYYY}/####' }).expect(403);
+        expect((await s.a.put('/school/matricule-template', { template: 'nbc/{yyyy}/####' }).expect(200)).body.data).toEqual({ template: 'NBC/{YYYY}/####', next: 'NBC/2026/0001' });
+        const fresh = (await s.a.post('/students', { firstName: 'Nina', lastName: 'Fon', gender: 'female' }).expect(201)).body.data;
+        expect(fresh.matricule).toBe('NBC/2026/0001');
+
         const changed = fakeDb.audit.find((x) => x.action === 'student.health.updated')!;
         expect(changed.detail).toEqual({ fields: ['bloodGroup', 'allergies'] });
         expect(JSON.stringify(fakeDb.audit)).not.toContain('Peanuts');
@@ -2960,6 +3194,51 @@ describe('YESE API (e2e)', () => {
         const readings = fakeDb.audit.filter((x) => x.action === 'student.health.viewed');
         await s.a.get(`/students/${s.ada.id}/file`).expect(200);
         expect(fakeDb.audit.filter((x) => x.action === 'student.health.viewed').length).toBe(readings.length + 1);
+      });
+
+      it('student documents (FR-ID-03): PDF/PNG/JPEG checked by their bytes, medical ones private, counted against the plan storage (FR-PL-02)', async () => {
+        for (const role of fakeDb.roles) {
+          if (role.archetype === 'admin') role.permissions = [...role.permissions, 'student.health.view', 'student.health.edit'];
+        }
+        const s = await school();
+        const tokenOf = async (email: string) => (await signIn(email, 'northfield')).token;
+        const admin = { 'X-Tenant': 'northfield', Authorization: `Bearer ${await tokenOf('admin@northfield.school')}` };
+        const teacherH = { 'X-Tenant': 'northfield', Authorization: `Bearer ${await tokenOf('teacher@northfield.school')}` };
+        const url = (q = '') => `/api/students/${s.ada.id}/documents${q}`;
+        const pdf = Buffer.concat([Buffer.from('%PDF-1.7\n'), Buffer.alloc(1500, 32)]);
+        const upload = (h: object, kind: string, name: string, type: string, body: Buffer) =>
+          http().post(url(`?kind=${kind}&name=${encodeURIComponent(name)}`)).set(h).set('Content-Type', type).send(body);
+
+        expect((await upload(admin, 'birth_certificate', 'cert.pdf', 'application/pdf', Buffer.from('<html><script>x</script>')).expect(415)).body.error.code).toBe('DOCUMENT_TYPE');
+        expect((await upload(admin, 'selfie', 'a.pdf', 'application/pdf', pdf).expect(400)).body.error.code).toBe('DOCUMENT_KIND');
+        await upload(teacherH, 'birth_certificate', 'cert.pdf', 'application/pdf', pdf).expect(403);
+        const added = (await upload(admin, 'birth_certificate', '..\\scans\\Birth Certificate.PDF', 'application/pdf', pdf).expect(201)).body.data;
+        expect(added.documents[0]).toMatchObject({ kind: 'birth_certificate', fileName: 'Birth Certificate.pdf', contentType: 'application/pdf', sizeBytes: pdf.length });
+        expect(added.storage).toEqual({ used: pdf.length, quota: 5 * 1024 ** 3 });
+        await upload(admin, 'medical', 'Asthma plan.pdf', 'application/pdf', pdf).expect(201);
+
+        // The teacher sees the birth certificate, not the medical document.
+        const seen = (await http().get(url()).set(teacherH).expect(200)).body.data;
+        expect(seen.documents.map((d: any) => d.kind)).toEqual(['birth_certificate']);
+        expect(seen.hiddenMedical).toBe(1);
+        const medical = fakeDb.studentDocuments.rows.find((r) => r.kind === 'medical')!;
+        await http().get(url(`/${medical.id}`)).set(teacherH).expect(404);
+
+        // Download: the same bytes, as an attachment.
+        const file = await http().get(url(`/${medical.id}`)).set(admin).buffer(true).parse((res, cb) => {
+          const chunks: Buffer[] = [];
+          res.on('data', (c: Buffer) => chunks.push(c));
+          res.on('end', () => cb(null, Buffer.concat(chunks)));
+        }).expect(200);
+        expect(file.headers['content-type']).toBe('application/pdf');
+        expect(file.headers['content-disposition']).toContain('attachment;');
+        expect(Buffer.compare(file.body as Buffer, pdf)).toBe(0);
+
+        await http().delete(url(`/${medical.id}`)).set(teacherH).expect(403);
+        await http().delete(url(`/${medical.id}`)).set(admin).expect(200);
+        const audit = fakeDb.audit.filter((a) => a.action.startsWith('student.document.'));
+        expect(audit.map((a) => a.action)).toEqual(['student.document.added', 'student.document.added', 'student.document.viewed', 'student.document.removed']);
+        expect(JSON.stringify(audit.filter((a) => a.detail?.kind === 'medical'))).not.toContain('Asthma');
       });
 
       it('clubs and teams (FR-ST-04): capacity, one captain at a time, the patron runs their club, leaving keeps the history', async () => {
@@ -3050,6 +3329,16 @@ describe('YESE API (e2e)', () => {
         const arts = (await s.a.post('/hr/departments', { name: 'Arts' }).expect(201)).body.data.find((d: any) => d.name === 'Arts');
         await s.a.del(`/hr/departments/${arts.id}`).expect(200);
         expect(fakeDb.actions()).toEqual(expect.arrayContaining(['staff.department.created', 'staff.contract.updated', 'staff.department.deleted']));
+
+        // Certifications (FR-ID-05): on the dossier; those that expire are listed for renewal.
+        expect((await s.a.post(`/hr/staff/${paul.id}/certifications`, { title: 'First aid', issuer: 'Red Cross', issuedOn: day(3) }).expect(400)).body.error.code).toBe('CERTIFICATION_INVALID');
+        await s.a.post(`/hr/staff/${paul.id}/certifications`, { title: 'Teaching diploma (DIPES II)', issuer: 'ENS Yaounde', reference: 'DIP-2019-114', issuedOn: '2019-07-15' }).expect(201);
+        const certs = (await s.a.post(`/hr/staff/${paul.id}/certifications`, { title: 'First aid', issuer: 'Red Cross', issuedOn: day(-700), expiresOn: day(25) }).expect(201)).body.data;
+        expect(certs.map((c: any) => c.title)).toEqual(['First aid', 'Teaching diploma (DIPES II)']);
+        const expiring = (await s.a.get('/hr/certifications/expiring').expect(200)).body.data;
+        expect(expiring).toEqual([expect.objectContaining({ title: 'First aid', daysLeft: 25, staff: expect.objectContaining({ fullName: 'Mbu Paul' }) })]);
+        expect((await s.a.del(`/hr/certifications/${certs[0].id}`).expect(200)).body.data).toHaveLength(1);
+        expect(fakeDb.actions()).toEqual(expect.arrayContaining(['staff.certification.added', 'staff.certification.removed']));
       });
 
       it('plans and student quotas (FR-PL-02): the Super Admin sets the plan; enrollment stops at the quota', async () => {
@@ -3738,6 +4027,22 @@ describe('YESE API (e2e)', () => {
           'syllabus.topic.covered',
           'syllabus.topic.uncovered',
         ]);
+        // The student portal's tracker (FR-CM-05): only the student's own class.
+        fakeDb.roles.push({ id: 'a0000000-0000-4000-8000-000000000099', tenantId: NORTHFIELD.id, name: 'Student', archetype: 'student', permissions: ['student.self.view'] });
+        const made = (await a.post('/students/logins', { sectionId: s.f1a.id }).expect(201)).body.data.created;
+        const first = await signIn(made[0].email, 'northfield', made[0].temporaryPassword);
+        const h = { 'X-Tenant': 'northfield', Authorization: `Bearer ${first.token}` };
+        await http().post('/api/auth/change-password').set(h).send({ currentPassword: made[0].temporaryPassword, newPassword: 'Studies2026x' }).expect(200);
+        const pupil = api({ 'X-Tenant': 'northfield', Authorization: `Bearer ${(await signIn(made[0].email, 'northfield', 'Studies2026x')).token}` });
+        const tracker = (await pupil.get('/syllabus/my-class').expect(200)).body.data;
+        expect(tracker.section).toEqual({ id: s.f1a.id, label: 'Form 1 A' });
+        expect(tracker.subjects.map((x: any) => x.subject.code)).toEqual(['MATH']);
+        const maths = tracker.subjects[0];
+        expect(maths.topics).toHaveLength(3);
+        expect(maths.topics.filter((t: any) => t.coveredOn).length).toBe(maths.progress.covered);
+        expect(maths.topics.find((t: any) => t.title === algebra.title).coveredOn).toBeNull();
+        await teacher.get('/syllabus/my-class').expect(403);
+
         const sunrise = api(await as('admin@sunrise.school', 'sunrise'));
         expect((await sunrise.get('/syllabus/mine').expect(403)).body.error.code).toBe('MODULE_INACTIVE');
       });
@@ -4226,6 +4531,35 @@ describe('YESE API (e2e)', () => {
           expect((await mum.post('/notifications/mine/read-all').expect(200)).body.data.unread).toBe(0);
           await teacher.get('/notifications/broadcasts').expect(403);
           expect((await a.get('/notifications/broadcasts').expect(200)).body.data).toHaveLength(3);
+
+          // Message credits (FR-PL-04): each SMS cost one credit, e-mail nothing, all on the ledger.
+          const used = fakeDb.creditMovements.rows.filter((m) => m.kind === 'usage').reduce((t, m) => t - (m.amount as number), 0);
+          expect(used).toBeGreaterThanOrEqual(1); // at least the SMS to Samuel's guardian
+          const credits = (await a.get('/notifications/credits').expect(200)).body.data;
+          expect(credits).toMatchObject({ balance: 500 - used, low: false, costs: { whatsapp: 1, sms: 1, email: 0 } });
+          expect(credits.movements[0]).toMatchObject({ kind: 'usage', balanceAfter: 500 - used });
+
+          // Without credit, WhatsApp and SMS are not tried: the reason is on the delivery.
+          fakeDb.tenants.find((x) => x.id === NORTHFIELD.id)!.messageCredits = 0;
+          const register3 = '99999999-9999-4999-8999-999999999997';
+          fakeDb.attendanceRegisters.rows.push({ id: register3, tenantId: NORTHFIELD.id, sectionId: s.f1b.id, academicYearId: s.year.id, day: new Date('2026-12-09T00:00:00Z'), takenByUserId: mother.id, takenByName: 'R. Fon' });
+          fakeDb.attendanceRecords.rows.push({ id: '99999999-9999-4999-8999-999999999998', tenantId: NORTHFIELD.id, registerId: register3, studentId: s.eto.id, status: 'absent', note: null });
+          out.length = 0;
+          const broke = (await a.post('/notifications/absence-alerts', { day: '2026-12-09' }).expect(201)).body.data;
+          expect(broke).toMatchObject({ failed: 1, credits: { used: 0, left: 0, low: true } });
+          expect(out).toEqual([]);
+          const noCredit = (await a.get(`/notifications/broadcasts/${broke.id}`).expect(200)).body.data;
+          expect(noCredit.deliveries[0].attempts.map((x: any) => x.error)).toEqual([expect.stringContaining('No message credit'), expect.stringContaining('No message credit')]);
+
+          // The Super Admin tops up (with the payment reference) or corrects (with a reason).
+          const sa = { Authorization: `Bearer ${(await signIn('superadmin@yese.local', null)).token}` };
+          expect((await http().post(`/api/platform/schools/${NORTHFIELD.id}/credits`).set(sa).send({ kind: 'top_up', amount: 200 }).expect(400)).body.error.code).toBe('CREDIT_REFERENCE');
+          await a.post(`/platform/schools/${NORTHFIELD.id}/credits`, { kind: 'top_up', amount: 200, reference: 'MOMO-778812' }).expect(403);
+          expect((await http().post(`/api/platform/schools/${NORTHFIELD.id}/credits`).set(sa).send({ kind: 'top_up', amount: 200, reference: 'MOMO-778812' }).expect(201)).body.data).toMatchObject({ balance: 200, low: false });
+          expect((await http().post(`/api/platform/schools/${NORTHFIELD.id}/credits`).set(sa).send({ kind: 'adjustment', amount: -300, note: 'Correction of a double top-up' }).expect(400)).body.error.code).toBe('CREDIT_AMOUNT');
+          const all = (await http().get('/api/platform/credits').set(sa).expect(200)).body.data;
+          expect(all.find((x: any) => x.school.id === NORTHFIELD.id)).toMatchObject({ balance: 200 });
+          expect(fakeDb.actions()).toContain('tenant.credits.topped_up');
         } finally {
           for (const c of ['whatsapp', 'sms', 'email'] as const) channels.use(c, null);
         }

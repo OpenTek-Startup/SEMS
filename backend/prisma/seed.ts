@@ -56,10 +56,59 @@ import { BASE_ROLES, PARENT_PERMISSIONS, STUDENT_PERMISSIONS, TEACHER_PERMISSION
 import { needsLogin, studentLogin } from '../src/modules/students/student-accounts-rules';
 import { computePayslip, EXAMPLE_DEDUCTIONS, unpaidDaysOf, workingDaysOf } from '../src/modules/payroll/payroll-rules';
 import { DEFAULT_PERIODS, type PeriodInput } from '../src/modules/timetable/timetable-rules';
+import { addMonths, dueDate, firstStart, invoiceNumber, invoiceSeq, monthlyPrice } from '../src/modules/platform/billing-rules';
+import { planName } from '../src/modules/platform/platform-rules';
+
+// ------------------------------------------------------------ connection
+//
+// Neon puts an idle database to sleep; the first connections while it wakes,
+// or during a short network drop, can be closed by the server (P1017
+// "Server has closed the connection"). The seed waits for the database, and
+// retries any query whose connection was lost (never other errors). Every
+// step of the seed skips what already exists, so running it again is safe.
+
+const CONNECTION_CODES = new Set(['P1001', 'P1002', 'P1017', 'P2024']);
+const RETRY_DELAYS_MS = [1000, 2000, 4000, 8000];
+
+function connectionLost(err: unknown): boolean {
+  if (typeof err !== 'object' || err === null) return false;
+  const e = err as { code?: unknown; message?: unknown; meta?: { driverAdapterError?: unknown } };
+  if (typeof e.code === 'string' && CONNECTION_CODES.has(e.code)) return true;
+  const text = `${String(e.message ?? '')} ${String(e.meta?.driverAdapterError ?? '')}`;
+  return /ConnectionClosed|Connection terminated|Server has closed the connection|ECONNRESET|ETIMEDOUT|EPIPE|ENOTFOUND|EAI_AGAIN/i.test(text);
+}
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+async function withRetry<T>(what: string, run: () => Promise<T>): Promise<T> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await run();
+    } catch (err) {
+      if (!connectionLost(err) || attempt >= RETRY_DELAYS_MS.length) throw err;
+      console.warn(`  The database connection dropped (${what}); trying again in ${RETRY_DELAYS_MS[attempt] / 1000} s (${attempt + 2}/${RETRY_DELAYS_MS.length + 1})…`);
+      await sleep(RETRY_DELAYS_MS[attempt]);
+    }
+  }
+}
 
 const prisma = new PrismaClient({
   adapter: new PrismaPg({ connectionString: process.env.DATABASE_URL! }),
+}).$extends({
+  query: {
+    $allModels: {
+      $allOperations({ model, operation, args, query }) {
+        return withRetry(`${model}.${operation}`, () => query(args));
+      },
+    },
+  },
 });
+
+/** Wakes the database before the seed starts (an idle Neon database can take a few seconds). */
+async function wakeDatabase() {
+  console.log('Connecting to the database…');
+  await withRetry('connect', () => prisma.$queryRaw`SELECT 1`);
+}
 
 // ------------------------------------------------------------ catalogues
 
@@ -171,6 +220,7 @@ const PERMISSIONS: Record<string, string> = {
   'results.transcript.issue': 'Issue and void official transcripts',
   'finance.fees.manage': 'Manage fee structures',
   'finance.payment.record': 'Record payments',
+  'finance.mobile_money.manage': "Set up the school's Mobile Money account (provider and keys)",
   'finance.payment.void': 'Void or reverse payments',
   'finance.report.view': 'View finance reports',
   'finance.reduction.manage': 'Grant and revoke scholarships and bursaries; set the sibling discount',
@@ -201,6 +251,7 @@ const BURSAR_PERMISSIONS = [
   'finance.report.view',
   'finance.reduction.manage',
   'finance.invoice.issue',
+  'finance.mobile_money.manage',
   'budget.expense.record',
   'budget.report.view',
   'inventory.sale.record',
@@ -1437,7 +1488,7 @@ async function seedHr(tenantId: string) {
   if (await prisma.department.findFirst({ where: { tenantId }, select: { id: true } })) return;
   const staff = await prisma.staffMember.findMany({
     where: { tenantId, status: 'active' },
-    select: { id: true, category: true, hireDate: true, teacherAssignments: { select: { subject: { select: { code: true } } }, take: 1 } },
+    select: { id: true, category: true, hireDate: true, assignments: { select: { subject: { select: { code: true } } }, take: 1 } },
     orderBy: { staffNumber: 'asc' },
   });
   if (staff.length === 0) return;
@@ -1451,7 +1502,7 @@ async function seedHr(tenantId: string) {
   const newest = [...teachers].sort((a, b) => (b.hireDate?.getTime() ?? 0) - (a.hireDate?.getTime() ?? 0))[0];
   const heads = new Map<string, string>();
   for (const s of staff) {
-    const code = s.teacherAssignments[0]?.subject.code ?? '';
+    const code = s.assignments[0]?.subject.code ?? '';
     const departmentId = s.category !== 'teaching' ? administration : SCIENCE.has(code) ? sciences : languages;
     if (!heads.has(departmentId)) heads.set(departmentId, s.id);
     const start = s.hireDate ?? new Date(today.getTime() - 365 * 86_400_000);
@@ -1467,6 +1518,71 @@ async function seedHr(tenantId: string) {
     });
   }
   for (const [departmentId, headStaffId] of heads) await prisma.department.update({ where: { id: departmentId }, data: { headStaffId } });
+}
+
+/**
+ * Billing (FR-PL-02) at the demo schools: last month's invoice, already paid,
+ * so the platform's next billing run (or "Run billing now") issues this
+ * month's. Skipped when the school has any invoice.
+ */
+async function seedBilling(tenantId: string) {
+  if (await prisma.platformInvoice.findFirst({ where: { tenantId }, select: { id: true } })) return;
+  const t = await prisma.tenant.findUniqueOrThrow({ where: { id: tenantId }, select: { plan: true, billingPrice: true } });
+  const monthly = monthlyPrice(t.plan, t.billingPrice);
+  if (!monthly) return;
+  const thisMonth = firstStart(new Date());
+  const start = addMonths(thisMonth, -1);
+  const year = new Date().getUTCFullYear();
+  const numbers = await prisma.platformInvoice.findMany({ where: { number: { startsWith: `YESE-${year}-` } }, select: { number: true } });
+  const seq = numbers.reduce((m, n) => Math.max(m, invoiceSeq(n.number)), 0) + 1;
+  await prisma.platformInvoice.create({
+    data: {
+      tenantId,
+      number: invoiceNumber(year, seq),
+      plan: t.plan,
+      planName: planName(t.plan),
+      cycle: 'monthly',
+      periodStart: start,
+      periodEnd: thisMonth,
+      amount: monthly,
+      status: 'paid',
+      dueOn: dueDate(start),
+      paidOn: dueDate(start),
+      paymentReference: 'DEMO-TRANSFER-001',
+      issuedByName: 'YESE billing',
+      settledByName: 'YESE',
+    },
+  });
+  await prisma.tenant.update({ where: { id: tenantId }, data: { billingCycle: 'monthly', billedUntil: thisMonth } });
+}
+
+/**
+ * Message credits (FR-PL-04): every school starts with 500, written on its
+ * ledger as an opening balance. Skipped once the school has any movement.
+ */
+async function seedCredits(tenantId: string) {
+  if (await prisma.creditMovement.findFirst({ where: { tenantId }, select: { id: true } })) return;
+  const tenant = await prisma.tenant.update({ where: { id: tenantId }, data: { messageCredits: { increment: 500 } }, select: { messageCredits: true } });
+  await prisma.creditMovement.create({ data: { tenantId, kind: 'opening', amount: 500, balanceAfter: tenant.messageCredits, note: 'Opening balance', byName: 'YESE' } });
+}
+
+/**
+ * Certifications at the demo schools (FR-ID-05): the first teacher's
+ * teaching diploma, and a first-aid certificate of another expiring within
+ * six weeks, so "Certifications to renew" shows it. Skipped when any exist.
+ */
+async function seedCertifications(tenantId: string, recordedByName: string) {
+  if (await prisma.staffCertification.findFirst({ where: { tenantId }, select: { id: true } })) return;
+  const teachers = await prisma.staffMember.findMany({ where: { tenantId, status: 'active', category: 'teaching' }, select: { id: true }, orderBy: { staffNumber: 'asc' }, take: 2 });
+  if (teachers.length === 0) return;
+  const today = new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth(), new Date().getUTCDate()));
+  await prisma.staffCertification.create({
+    data: { tenantId, staffMemberId: teachers[0].id, title: 'Teaching diploma (DIPES II)', issuer: 'ENS Yaoundé', reference: 'DIP-2015-0412', issuedOn: new Date(Date.UTC(2015, 6, 15)), recordedByName },
+  });
+  const other = teachers[1] ?? teachers[0];
+  await prisma.staffCertification.create({
+    data: { tenantId, staffMemberId: other.id, title: 'First aid', issuer: 'Cameroon Red Cross', issuedOn: new Date(today.getTime() - 690 * 86_400_000), expiresOn: new Date(today.getTime() + 40 * 86_400_000), recordedByName },
+  });
 }
 
 /**
@@ -1494,6 +1610,18 @@ async function seedClubs(tenantId: string) {
   };
   await club('Football team', 'team', 'Wednesdays 15:00, school field', 22, patron?.id ?? null, students.slice(0, 5).map((s) => s.id), 'captain');
   await club('Debate society', 'society', 'Fridays 14:30, Hall B', null, null, students.slice(4, 8).map((s) => s.id), 'president');
+}
+
+/**
+ * Mobile Money at the demo schools (FR-FN-03): the simulator, switched on for
+ * the portal, so parents can try paying fees (no money moves; numbers ending
+ * in 00 are declined, in 99 never answered). Never overwrites a real setup.
+ */
+async function seedMobileMoney(tenantId: string, adminName: string) {
+  if (await prisma.mobileMoneyAccount.findFirst({ where: { tenantId }, select: { id: true } })) return;
+  await prisma.mobileMoneyAccount.create({
+    data: { tenantId, provider: 'simulator', environment: 'sandbox', enabled: true, portal: true, updatedByName: adminName },
+  });
 }
 
 /**
@@ -1735,6 +1863,7 @@ async function seedAnalytics(tenantId: string) {
 }
 
 async function main() {
+  await wakeDatabase();
   const password = process.env.SEED_DEFAULT_PASSWORD ?? randomBytes(9).toString('base64url');
   const passwordHash = await hash(password);
   const createdAccounts: string[] = [];
@@ -1986,9 +2115,13 @@ async function main() {
     if (TIMETABLE_DEMO.includes(s.slug)) await seedNotifications(tenant.id);
     if (TIMETABLE_DEMO.includes(s.slug)) await seedHomework(tenant.id);
     if (TIMETABLE_DEMO.includes(s.slug)) await seedHr(tenant.id);
+    if (TIMETABLE_DEMO.includes(s.slug)) await seedCertifications(tenant.id, `${s.adminFirst} ${s.adminLast}`);
+    if (TIMETABLE_DEMO.includes(s.slug)) await seedBilling(tenant.id);
     if (TIMETABLE_DEMO.includes(s.slug)) await seedClubs(tenant.id);
+    if (TIMETABLE_DEMO.includes(s.slug)) await seedMobileMoney(tenant.id, `${s.adminFirst} ${s.adminLast}`);
     if (TIMETABLE_DEMO.includes(s.slug)) await seedStudentLogins(tenant.id, s.slug, s.type, passwordHash, createdAccounts);
     await seedAnalytics(tenant.id);
+    await seedCredits(tenant.id);
   }
 
   // 5. Audit

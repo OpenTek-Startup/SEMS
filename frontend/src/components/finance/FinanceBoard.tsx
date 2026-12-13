@@ -27,12 +27,14 @@ import { useTier } from "@/lib/tiers";
 import { Notice, smallButton, smallPrimaryButton, dangerButton, type Message } from "@/components/academic/academicUi";
 import { AwardsTab } from "./AwardsTab";
 import { InvoicesTab } from "./InvoicesTab";
+import MobileMoneyPay from "./MobileMoneyPay";
+import { MobileMoneyTab } from "./MobileMoneyTab";
 import { FeeLines, StudentAwards } from "./StudentAwards";
 
 const inputClass =
   "mt-1 h-10 w-full rounded-lg border border-line bg-white px-3 text-sm text-ink outline-none focus:border-brand focus:ring-2 focus:ring-brand/20";
 
-type Tab = "balances" | "fees" | "awards" | "invoices" | "collections";
+type Tab = "balances" | "fees" | "awards" | "invoices" | "collections" | "momo";
 
 /** Today as "YYYY-MM-DD" in the user's time zone. */
 function localToday(): string {
@@ -94,6 +96,7 @@ export default function FinanceBoard() {
     { id: "awards", label: "Scholarships & siblings" },
     { id: "invoices", label: "Invoices" },
     { id: "collections", label: "Collections" },
+    { id: "momo", label: "Mobile Money" },
   ];
 
   return (
@@ -135,6 +138,7 @@ export default function FinanceBoard() {
               {tab === "awards" && <AwardsTab canManage={canReduce} />}
               {tab === "invoices" && <InvoicesTab canIssue={canInvoice} />}
               {tab === "collections" && <CollectionsTab />}
+              {tab === "momo" && <MobileMoneyTab />}
             </div>
           </>
         )}
@@ -360,6 +364,7 @@ function StudentPanel(props: { studentId: string; canRecord: boolean; canVoid: b
               }}
             />
           )}
+          {props.canRecord && s.section && s.balance > 0 && <MobileMoneyPay studentId={s.student.id} desk />}
           {props.canVoid && s.payments.some((p) => !p.voided) && <VoidForm payments={s.payments.filter((p) => !p.voided)} onDone={setMessage} />}
         </>
       )}

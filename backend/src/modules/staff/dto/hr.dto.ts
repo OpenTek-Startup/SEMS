@@ -43,3 +43,26 @@ export class EndingQueryDto {
   @Max(365)
   within?: number;
 }
+
+export class CertificationDto {
+  @IsString()
+  @MaxLength(120)
+  title: string;
+
+  @IsString()
+  @MaxLength(120)
+  issuer: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(60)
+  reference?: string | null;
+
+  @Matches(DAY, { message: 'issuedOn must be a date such as 2019-07-15.' })
+  issuedOn: string;
+
+  @IsOptional()
+  @ValidateIf((_o: CertificationDto, v: unknown) => v !== null)
+  @Matches(DAY, { message: 'expiresOn must be a date such as 2029-07-15.' })
+  expiresOn?: string | null;
+}

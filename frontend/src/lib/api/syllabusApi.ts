@@ -13,6 +13,17 @@ export interface Progress {
   pace: Pace;
 }
 
+/** The student portal's syllabus tracker (FR-CM-05). */
+export interface MyClassSyllabus {
+  section: { id: string; label: string } | null;
+  today: string;
+  subjects: {
+    subject: { id: string; code: string; name: string };
+    progress: Progress;
+    topics: { title: string; plannedDate: string | null; coveredOn: string | null }[];
+  }[];
+}
+
 export interface Topic {
   id: string;
   position: number;
@@ -117,6 +128,10 @@ export const syllabusApi = base.injectEndpoints({
       providesTags: ["Syllabus"],
     }),
     /** The report as CSV text, to save as a file. */
+    getMyClassSyllabus: build.query<MyClassSyllabus, void>({
+      query: () => "/syllabus/my-class",
+      transformResponse: unwrap<MyClassSyllabus>,
+    }),
     downloadProgressCsv: build.mutation<string, { termId?: string }>({
       query: (p) => ({ url: `/syllabus/report.csv?${qs(p)}`, responseHandler: (r: Response) => r.text() }),
     }),
@@ -134,5 +149,6 @@ export const {
   useUncoverTopicMutation,
   useGetProgressReportQuery,
   useGetMySyllabusQuery,
+  useGetMyClassSyllabusQuery,
   useDownloadProgressCsvMutation,
 } = syllabusApi;

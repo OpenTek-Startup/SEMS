@@ -17,7 +17,8 @@ import { PERMISSIONS, useCan } from "@/lib/auth/permissions";
 import { useActiveModules } from "@/lib/modules/useModules";
 import { useAppSelector } from "@/store/hooks";
 import { useGetDepartmentsQuery } from "@/lib/api/hrApi";
-import { ContractForm, DepartmentsPanel, EndingContracts, contractSummary } from "@/components/staff/HrPanels";
+import { CertificationsPanel, ContractForm, DepartmentsPanel, EndingContracts, contractSummary } from "@/components/staff/HrPanels";
+import { useReveal } from "@/lib/ui/useReveal";
 import { fieldClass, labelClass, primaryButtonClass, secondaryButtonClass } from "@/components/ui/styles";
 
 const CATEGORY_LABEL: Record<StaffCategory, string> = {
@@ -40,7 +41,7 @@ function useDebounced<T>(value: T, ms = 300): T {
   return settled;
 }
 
-type Panel = { kind: "create" } | { kind: "edit"; member: StaffMember } | { kind: "contract"; member: StaffMember } | null;
+type Panel = { kind: "create" } | { kind: "edit"; member: StaffMember } | { kind: "contract"; member: StaffMember } | { kind: "certs"; member: StaffMember } | null;
 
 /** /staff — staff records of the school (module "staff", needs staff.record.view). */
 export default function StaffDirectory() {
@@ -129,7 +130,8 @@ export default function StaffDirectory() {
         </div>
 
         {panel?.kind === "contract" && <ContractForm key={`c-${panel.member.id}`} member={panel.member} onDone={() => setPanel(null)} />}
-        {panel && panel.kind !== "contract" && (
+        {panel?.kind === "certs" && <CertificationsPanel key={`k-${panel.member.id}`} member={panel.member} onDone={() => setPanel(null)} />}
+        {panel && (panel.kind === "create" || panel.kind === "edit") && (
           <StaffForm
             key={panel.kind === "edit" ? panel.member.id : "new"}
             member={panel.kind === "edit" ? panel.member : null}
@@ -256,6 +258,9 @@ export default function StaffDirectory() {
                           <button type="button" onClick={() => setPanel({ kind: "contract", member: m })} className={secondaryButtonClass}>
                             Contract
                           </button>
+                          <button type="button" onClick={() => setPanel({ kind: "certs", member: m })} className={secondaryButtonClass}>
+                            Certifications
+                          </button>
                           <button type="button" onClick={() => void toggleStatus(m)} className={secondaryButtonClass}>
                             {m.status === "active" ? "Has left" : "Reactivate"}
                           </button>
@@ -293,6 +298,7 @@ function StaffForm(props: { member: StaffMember | null; onDone: () => void }) {
   const [hireDate, setHireDate] = useState(m?.hireDate ?? "");
   const [userId, setUserId] = useState(m?.account?.id ?? "");
   const [error, setError] = useState<string | null>(null);
+  const reveal = useReveal<HTMLFormElement>();
 
   const accounts = useGetLinkableAccountsQuery();
   const [createStaff, create] = useCreateStaffMutation();
@@ -333,7 +339,7 @@ function StaffForm(props: { member: StaffMember | null; onDone: () => void }) {
   ];
 
   return (
-    <form onSubmit={onSubmit} className="mt-6 rounded-xl border border-line bg-white p-5" noValidate>
+    <form ref={reveal} onSubmit={onSubmit} className="mt-6 scroll-mt-4 rounded-xl border border-line bg-white p-5" noValidate>
       <h2 className="font-semibold">{m ? `Edit ${m.fullName}` : "Add a staff member"}</h2>
 
       <div className="mt-4 grid gap-4 sm:grid-cols-3">

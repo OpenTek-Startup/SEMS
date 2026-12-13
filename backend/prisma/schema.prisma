@@ -121,6 +121,16 @@ model Tenant {
   /// People with finance, budget, payroll or financial-report permissions must
   /// use a second factor (NFR 7.1); until they set it up those permissions are withheld.
   financeMfa Boolean        @default(true) @map("finance_mfa")
+  /// The school's matricule pattern, e.g. NBC/{YYYY}/#### (FR-ID-03); null: STU-####
+  matriculeTemplate String? @map("matricule_template")
+  /// WhatsApp and SMS credits (FR-PL-04); e-mail is free
+  messageCredits Int @default(0) @map("message_credits")
+  /// Billing (FR-PL-02): monthly, quarterly or yearly
+  billingCycle String @default("monthly") @map("billing_cycle")
+  /// The school's own monthly price in XAF; null = its plan's price
+  billingPrice Int? @map("billing_price")
+  /// First day not yet invoiced; null = not billed yet (the next run starts today)
+  billedUntil DateTime? @map("billed_until") @db.Date
   /// The school's changes to its tier's grading profile (scale, pass mark,
   /// weighting, ranks, grade bands); null or {} = the tier's default. See results/grading.ts.
   grading   Json?
@@ -163,6 +173,12 @@ model Tenant {
   clubs               Club[]
   clubMemberships     ClubMembership[]
   departments         Department[]
+  mobileMoneyAccount  MobileMoneyAccount?
+  staffCertifications StaffCertification[]
+  studentDocuments    StudentDocument[]
+  creditMovements     CreditMovement[]
+  platformInvoices    PlatformInvoice[]
+  mobileMoneyRequests MobileMoneyRequest[]
   feeItems            FeeItem[]
   payments            Payment[]
   timetablePeriods    TimetablePeriod[]
@@ -583,6 +599,7 @@ model StaffMember {
   department  Department?         @relation("members", fields: [departmentId], references: [id], onDelete: SetNull)
   headOf      Department[]        @relation("head")
   patronOf    Club[]
+  certifications StaffCertification[]
 
   @@unique([tenantId, staffNumber])
   @@index([tenantId])
@@ -676,6 +693,8 @@ model Student {
   health            StudentHealth?
   emergencyContacts EmergencyContact[]
   clubMemberships   ClubMembership[]
+  documents         StudentDocument[]
+  mobileMoneyRequests MobileMoneyRequest[]
   guardians    GuardianLink[]
   user         User?        @relation(fields: [userId], references: [id], onDelete: SetNull)
 
@@ -1108,6 +1127,7 @@ model Payment {
   tenant       Tenant       @relation(fields: [tenantId], references: [id], onDelete: Restrict)
   academicYear AcademicYear @relation(fields: [academicYearId], references: [id], onDelete: Restrict)
   student      Student      @relation(fields: [studentId], references: [id], onDelete: Restrict)
+  mobileMoney  MobileMoneyRequest?
 
   @@unique([tenantId, receiptNumber])
   @@index([tenantId, paidOn])
@@ -1956,4 +1976,177 @@ model AssignmentSubmission {
   @@index([tenantId])
   @@index([studentId])
   @@map("assignment_submissions")
+}
+
+/// A school's Mobile Money account (SRS FR-FN-03): which provider collects
+/// for it and its keys, sealed with DATA_KEY (never sent back to a browser).
+model MobileMoneyAccount {
+  id            String   @id @default(uuid()) @db.Uuid
+  tenantId      String   @unique @map("tenant_id") @db.Uuid
+  /// simulator | mtn_momo
+  provider      String
+  /// sandbox | production
+  environment   String   @default("sandbox")
+  enabled       Boolean  @default(false)
+  /// parents and students may pay from the portal (otherwise only the bursar starts requests)
+  portal        Boolean  @default(true)
+  /// the provider's keys as JSON, sealed (AES-256-GCM)
+  sealedKeys    String?  @map("sealed_keys")
+  /// last characters of the API user, to recognise the keys without showing them
+  keyHint       String?  @map("key_hint")
+  updatedByName String   @map("updated_by_name")
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt     DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+
+  @@map("mobile_money_accounts")
+}
+
+/// One request to pay school fees by Mobile Money. Its id is the reference
+/// sent to the provider. Settled into exactly one Payment (paymentId unique);
+/// never deleted. One pending request per student at a time (checked by the service).
+model MobileMoneyRequest {
+  id                String    @id @default(uuid()) @db.Uuid
+  tenantId          String    @map("tenant_id") @db.Uuid
+  studentId         String    @map("student_id") @db.Uuid
+  academicYearId    String    @map("academic_year_id") @db.Uuid
+  amount            Int
+  /// mtn | orange
+  operator          String
+  provider          String
+  environment       String
+  /// 2376XXXXXXXX
+  payerNumber       String    @map("payer_number")
+  /// pending | successful | failed | expired
+  status            String    @default("pending")
+  transactionId     String?   @map("transaction_id")
+  failureReason     String?   @map("failure_reason")
+  requestedByUserId String    @map("requested_by_user_id") @db.Uuid
+  requestedByName   String    @map("requested_by_name")
+  /// portal | desk
+  requestedVia      String    @map("requested_via")
+  paymentId         String?   @unique @map("payment_id") @db.Uuid
+  /// set while a receipt is being made, so two checks never make two
+  settlingAt        DateTime? @map("settling_at") @db.Timestamptz(3)
+  checkedAt         DateTime? @map("checked_at") @db.Timestamptz(3)
+  completedAt       DateTime? @map("completed_at") @db.Timestamptz(3)
+  createdAt         DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt         DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant  Tenant   @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  student Student  @relation(fields: [studentId], references: [id], onDelete: Restrict)
+  payment Payment? @relation(fields: [paymentId], references: [id], onDelete: Restrict)
+
+  @@index([tenantId, status])
+  @@index([tenantId, createdAt])
+  @@index([studentId])
+  @@map("mobile_money_requests")
+}
+
+/// A qualification on a staff dossier (SRS FR-ID-05): teaching diploma,
+/// first aid, licence... Those that expire are listed for renewal.
+model StaffCertification {
+  id            String    @id @default(uuid()) @db.Uuid
+  tenantId      String    @map("tenant_id") @db.Uuid
+  staffMemberId String    @map("staff_member_id") @db.Uuid
+  title         String
+  issuer        String
+  reference     String?
+  issuedOn      DateTime  @map("issued_on") @db.Date
+  expiresOn     DateTime? @map("expires_on") @db.Date
+  recordedByName String   @map("recorded_by_name")
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  tenant      Tenant      @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  staffMember StaffMember @relation(fields: [staffMemberId], references: [id], onDelete: Restrict)
+
+  @@index([tenantId])
+  @@index([staffMemberId])
+  @@map("staff_certifications")
+}
+
+/// A document in the student dossier (SRS FR-ID-03): birth certificate,
+/// photo, previous report... PDF, PNG or JPEG of at most 3 MB, checked by
+/// its first bytes. Counts against the school's storage (FR-PL-02).
+/// Medical documents follow the health record's permissions.
+model StudentDocument {
+  id             String   @id @default(uuid()) @db.Uuid
+  tenantId       String   @map("tenant_id") @db.Uuid
+  studentId      String   @map("student_id") @db.Uuid
+  kind           String
+  fileName       String   @map("file_name")
+  contentType    String   @map("content_type")
+  sizeBytes      Int      @map("size_bytes")
+  /// SHA-256 of the content, to show it was not altered
+  sha256         String
+  content        Bytes
+  uploadedById   String   @map("uploaded_by_id") @db.Uuid
+  uploadedByName String   @map("uploaded_by_name")
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  tenant  Tenant  @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  student Student @relation(fields: [studentId], references: [id], onDelete: Restrict)
+
+  @@index([tenantId])
+  @@index([studentId])
+  @@map("student_documents")
+}
+
+/// Every change of a school's message credits (FR-PL-04): top-ups and
+/// adjustments by the Super Admin, and what each send used. Never changed or
+/// deleted; the balance after each movement is kept.
+model CreditMovement {
+  id           String   @id @default(uuid()) @db.Uuid
+  tenantId     String   @map("tenant_id") @db.Uuid
+  /// opening | top_up | adjustment | usage
+  kind         String
+  /// credits added (positive) or used (negative)
+  amount       Int
+  balanceAfter Int      @map("balance_after")
+  reference    String?
+  note         String?
+  broadcastId  String?  @map("broadcast_id") @db.Uuid
+  byName       String   @map("by_name")
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+
+  @@index([tenantId, createdAt])
+  @@map("credit_movements")
+}
+
+/// What YESE invoices a school for its plan, one billing period each (FR-PL-02).
+/// Never deleted: paid with the payment reference, or voided with a reason.
+model PlatformInvoice {
+  id               String    @id @default(uuid()) @db.Uuid
+  tenantId         String    @map("tenant_id") @db.Uuid
+  /// YESE-2027-00042, numbered across the platform per calendar year
+  number           String    @unique
+  plan             String
+  planName         String    @map("plan_name")
+  /// monthly | quarterly | yearly
+  cycle            String
+  periodStart      DateTime  @map("period_start") @db.Date
+  /// first day of the next period
+  periodEnd        DateTime  @map("period_end") @db.Date
+  /// XAF
+  amount           Int
+  /// open | paid | void
+  status           String    @default("open")
+  dueOn            DateTime  @map("due_on") @db.Date
+  paidOn           DateTime? @map("paid_on") @db.Date
+  paymentReference String?   @map("payment_reference")
+  voidReason       String?   @map("void_reason")
+  issuedByName     String    @map("issued_by_name")
+  settledByName    String?   @map("settled_by_name")
+  createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt        DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+
+  /// one invoice per school and period, so two runs at once cannot bill twice
+  @@unique([tenantId, periodStart])
+  @@index([status, dueOn])
+  @@map("platform_invoices")
 }

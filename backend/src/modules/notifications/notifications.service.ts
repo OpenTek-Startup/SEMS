@@ -7,6 +7,7 @@ import { currentTenant, currentTenantId } from '../../core/tenancy/tenant-contex
 import { TenantPrismaService } from '../../core/tenancy/tenant-prisma.service';
 import { formatDay, parseDay, type Problem } from '../academic/academic-rules';
 import { FinanceService } from '../finance/finance.service';
+import { affordable, CREDIT_COST, LOW_CREDIT, NO_CREDIT, usage } from './credit-rules';
 import { NotificationChannels } from './notification-channels';
 import {
   absenceText,
@@ -180,6 +181,29 @@ export class NotificationsService {
 
   // ---------------------------------------------------------------- send
 
+  /** The school's message credits and their latest movements (FR-PL-04). */
+  async credits() {
+    const tenantId = this.requireSchool();
+    const [tenant, movements] = await Promise.all([
+      this.db.tenant.findUnique({ where: { id: tenantId }, select: { messageCredits: true } }) as Promise<{ messageCredits: number } | null>,
+      this.db.creditMovement.findMany({
+        select: { id: true, kind: true, amount: true, balanceAfter: true, reference: true, note: true, byName: true, createdAt: true },
+        orderBy: { createdAt: 'desc' },
+        take: 30,
+      }) as Promise<{ id: string; kind: string; amount: number; balanceAfter: number; reference: string | null; note: string | null; byName: string; createdAt: Date }[]>,
+    ]);
+    const balance = tenant?.messageCredits ?? 0;
+    return {
+      balance,
+      low: balance < LOW_CREDIT,
+      costs: CREDIT_COST,
+      movements: [...movements]
+        .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+        .slice(0, 30)
+        .map((m) => ({ ...m, createdAt: new Date(m.createdAt).toISOString() })),
+    };
+  }
+
   /** The outside channels set up on this server. */
   status() {
     const configured = this.channels.configured();
@@ -308,6 +332,9 @@ export class NotificationsService {
     })) as BroadcastRow;
     const configured = this.channels.configured();
     const outside = isHighPriority(what.category);
+    // WhatsApp and SMS spend the school's credits (FR-PL-04); without credit they are skipped for the next channel.
+    let balance = ((await this.db.tenant.findUnique({ where: { id: tenantId }, select: { messageCredits: true } })) as { messageCredits: number } | null)?.messageCredits ?? 0;
+    const delivered: (Channel | null)[] = [];
     let sent = 0;
     let failed = 0;
     for (const r of todo) {
@@ -318,9 +345,12 @@ export class NotificationsService {
       let used: Channel | null = null;
       const outcome = await dispatch(tryList, async (channel) => {
         used = channel;
+        if (!affordable(channel, balance)) throw new Error(NO_CREDIT);
         const to = channel === 'email' ? r.contact.email! : r.contact.phone!;
         await this.channels.send(channel, to, r.title, outgoing(r.title, r.body));
+        balance -= CREDIT_COST[channel];
       });
+      delivered.push(outcome.channel);
       if (outcome.status === 'sent') sent += 1;
       if (outcome.status === 'failed') failed += 1;
       const channel = outcome.channel ?? used;
@@ -341,6 +371,23 @@ export class NotificationsService {
       });
     }
     await this.db.notificationBroadcast.update({ where: { id: broadcast.id }, data: { sent, failed } });
+    const spent = usage(delivered);
+    let creditsLeft = balance;
+    if (spent.total > 0) {
+      const after = (await this.db.tenant.update({ where: { id: tenantId }, data: { messageCredits: { decrement: spent.total } }, select: { messageCredits: true } })) as { messageCredits: number };
+      creditsLeft = after.messageCredits;
+      await this.db.creditMovement.create({
+        data: {
+          tenantId,
+          kind: 'usage',
+          amount: -spent.total,
+          balanceAfter: creditsLeft,
+          note: `${what.title}: ${spent.whatsapp} WhatsApp, ${spent.sms} SMS`,
+          broadcastId: broadcast.id,
+          byName: me ? nameOf(me) : 'Unknown',
+        },
+      });
+    }
     await this.audit.record({
       action: 'notifications.sent',
       tenantId,
@@ -350,7 +397,7 @@ export class NotificationsService {
       detail: { category: what.category, audience: what.audience, recipients: todo.length, sent, failed, skipped },
       ipAddress: ip,
     });
-    return { ...broadcastView({ ...broadcast, sent, failed }), skipped };
+    return { ...broadcastView({ ...broadcast, sent, failed }), skipped, credits: { used: spent.total, left: creditsLeft, low: creditsLeft < LOW_CREDIT } };
   }
 
   /** The school's users with what kind they are and how to reach them. */

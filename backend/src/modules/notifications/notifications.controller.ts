@@ -42,6 +42,12 @@ export class NotificationsController {
     return this.notifications.markRead(auth, id);
   }
 
+  @Get('credits')
+  @RequirePermission(NOTIFY_LOG)
+  credits() {
+    return this.notifications.credits();
+  }
+
   @Get('channels')
   @RequirePermission(NOTIFY_LOG)
   channels() {

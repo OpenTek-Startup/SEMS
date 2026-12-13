@@ -81,15 +81,25 @@ export interface Plan {
   name: string;
   /** most students with an active enrollment in one academic year; null = no limit; custom: set per school */
   studentQuota: number | null;
+  /** storage for documents, in bytes; null = no limit */
+  storageBytes: number | null;
 }
 
+const GB = 1024 ** 3;
+
 export const PLANS: readonly Plan[] = [
-  { code: 'trial', name: 'Trial', studentQuota: 50 },
-  { code: 'starter', name: 'Starter', studentQuota: 300 },
-  { code: 'standard', name: 'Standard', studentQuota: 1000 },
-  { code: 'premium', name: 'Premium', studentQuota: null },
-  { code: 'custom', name: 'Custom', studentQuota: null },
+  { code: 'trial', name: 'Trial', studentQuota: 50, storageBytes: 200 * 1024 ** 2 },
+  { code: 'starter', name: 'Starter', studentQuota: 300, storageBytes: 2 * GB },
+  { code: 'standard', name: 'Standard', studentQuota: 1000, storageBytes: 5 * GB },
+  { code: 'premium', name: 'Premium', studentQuota: null, storageBytes: null },
+  { code: 'custom', name: 'Custom', studentQuota: null, storageBytes: 5 * GB },
 ];
+
+/** The storage a plan gives (FR-PL-02); unknown plans get the standard one. */
+export function storageOf(plan: string | null | undefined): number | null {
+  const p = PLANS.find((x) => x.code === plan) ?? PLANS.find((x) => x.code === 'standard')!;
+  return p.storageBytes;
+}
 
 export const MAX_QUOTA = 100_000;
 

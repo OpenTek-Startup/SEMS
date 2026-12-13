@@ -4,7 +4,9 @@ import type { AuthContext } from '../../core/auth/auth.types';
 import { CurrentAuth, SuperAdminOnly } from '../../core/auth/decorators';
 import { ModuleRegistryService } from '../../core/modules/module-registry.service';
 import { CreateSchoolDto, SetModuleActiveDto, SetSchoolStatusDto } from './dto/platform.dto';
-import { SchoolUsersQueryDto, SetPlanDto, StartSupportDto } from './dto/support.dto';
+import { BillingSettingsDto, InvoicesQueryDto, SettleInvoiceDto, VoidInvoiceDto } from './dto/billing.dto';
+import { CreditMovementDto, SchoolUsersQueryDto, SetPlanDto, StartSupportDto } from './dto/support.dto';
+import { BillingService } from './billing.service';
 import { PlatformService } from './platform.service';
 import { SupportService } from './support.service';
 
@@ -24,6 +26,12 @@ const ip = (req: Request) => req.ip ?? null;
  *   POST  /platform/schools/:id/support           { userId, reason, minutes, allowChanges? } -> one-time ticket
  *   GET   /platform/support                       the latest support sessions
  *   POST  /platform/support/:id/end               end one now
+ *   GET   /platform/billing                       every school's billing and what it owes (FR-PL-02)
+ *   POST  /platform/billing/run                   invoice the periods that have started
+ *   PUT   /platform/schools/:id/billing           { cycle, price? }
+ *   GET   /platform/invoices?status=              open | overdue | paid | void | all
+ *   POST  /platform/invoices/:id/pay              { reference, paidOn? }
+ *   POST  /platform/invoices/:id/void             { reason }
  */
 @SuperAdminOnly()
 @Controller('platform')
@@ -32,7 +40,42 @@ export class PlatformController {
     private readonly registry: ModuleRegistryService,
     private readonly platform: PlatformService,
     private readonly support: SupportService,
+    private readonly billing: BillingService,
   ) {}
+
+  /** Billing cycles (FR-PL-02). */
+  @Get('billing')
+  billingOverview() {
+    return this.billing.overview(new Date());
+  }
+
+  @Post('billing/run')
+  @HttpCode(HttpStatus.OK)
+  runBilling(@CurrentAuth() auth: AuthContext, @Req() req: Request) {
+    return this.billing.runBy(auth, ip(req), new Date());
+  }
+
+  @Put('schools/:id/billing')
+  setBilling(@CurrentAuth() auth: AuthContext, @Param('id', ParseUUIDPipe) tenantId: string, @Body() dto: BillingSettingsDto, @Req() req: Request) {
+    return this.billing.setSettings(auth, tenantId, dto, ip(req), new Date());
+  }
+
+  @Get('invoices')
+  invoices(@Query() query: InvoicesQueryDto) {
+    return this.billing.invoices(new Date(), query.status ?? 'all');
+  }
+
+  @Post('invoices/:id/pay')
+  @HttpCode(HttpStatus.OK)
+  pay(@CurrentAuth() auth: AuthContext, @Param('id', ParseUUIDPipe) id: string, @Body() dto: SettleInvoiceDto, @Req() req: Request) {
+    return this.billing.settle(auth, id, dto, ip(req), new Date());
+  }
+
+  @Post('invoices/:id/void')
+  @HttpCode(HttpStatus.OK)
+  voidInvoice(@CurrentAuth() auth: AuthContext, @Param('id', ParseUUIDPipe) id: string, @Body() dto: VoidInvoiceDto, @Req() req: Request) {
+    return this.billing.void(auth, id, dto, ip(req), new Date());
+  }
 
   @Get('plans')
   plans() {
@@ -47,6 +90,17 @@ export class PlatformController {
   @Put('schools/:id/plan')
   setPlan(@CurrentAuth() auth: AuthContext, @Param('id', ParseUUIDPipe) tenantId: string, @Body() dto: SetPlanDto, @Req() req: Request) {
     return this.support.setPlan(auth, tenantId, dto, ip(req));
+  }
+
+  /** Message credits (FR-PL-04): every school's balance; a top-up or adjustment. */
+  @Get('credits')
+  credits() {
+    return this.support.credits();
+  }
+
+  @Post('schools/:id/credits')
+  addCredits(@CurrentAuth() auth: AuthContext, @Param('id', ParseUUIDPipe) tenantId: string, @Body() dto: CreditMovementDto, @Req() req: Request) {
+    return this.support.addCredits(auth, tenantId, dto, ip(req));
   }
 
   @Get('schools/:id/users')

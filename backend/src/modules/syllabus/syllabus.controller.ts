@@ -92,4 +92,11 @@ export class SyllabusController {
   mine(@CurrentAuth() auth: AuthContext) {
     return this.syllabus.mine(auth);
   }
+
+  /** The student portal: the signed-in student's class, subject by subject (FR-CM-05). */
+  @Get('my-class')
+  @RequirePermission('student.self.view')
+  myClass(@CurrentAuth() auth: AuthContext) {
+    return this.syllabus.myClass(auth);
+  }
 }

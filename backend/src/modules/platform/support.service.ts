@@ -3,8 +3,9 @@ import { AuditService } from '../../core/audit/audit.service';
 import { hashToken, newRefreshToken } from '../../core/auth/auth-rules';
 import type { AuthContext } from '../../core/auth/auth.types';
 import { PrismaService } from '../../prisma/prisma.service';
-import type { SetPlanDto, StartSupportDto } from './dto/support.dto';
-import { checkSupportRequest, PLANS, planName, resolvePlan, SUPPORT_TICKET_SECONDS } from './platform-rules';
+import type { CreditMovementDto, SetPlanDto, StartSupportDto } from './dto/support.dto';
+import { checkMovement, LOW_CREDIT } from '../notifications/credit-rules';
+import { checkSupportRequest, PLANS, planName, resolvePlan, SUPPORT_TICKET_SECONDS, storageOf } from './platform-rules';
 
 export interface SupportSessionView {
   id: string;
@@ -77,7 +78,51 @@ export class SupportService {
   private async usageOf(tenantId: string, plan: string, studentQuota: number | null) {
     const year = await this.prisma.academicYear.findFirst({ where: { tenantId, isCurrent: true }, select: { id: true, name: true } });
     const enrolled = year ? await this.prisma.enrollment.count({ where: { tenantId, academicYearId: year.id, status: 'active' } }) : 0;
-    return { plan, planName: planName(plan), studentQuota, enrolled, year: year ? year.name : null };
+    const files = (await this.prisma.studentDocument.findMany({ where: { tenantId }, select: { sizeBytes: true } })) as { sizeBytes: number }[];
+    const storageUsed = files.reduce((t, f) => t + f.sizeBytes, 0);
+    return { plan, planName: planName(plan), studentQuota, enrolled, year: year ? year.name : null, storageUsed, storageQuota: storageOf(plan) };
+  }
+
+  // ------------------------------------------------- message credits (FR-PL-04)
+
+  /** Every school's message credit balance. */
+  async credits() {
+    const tenants = (await this.prisma.tenant.findMany({ select: { id: true, slug: true, name: true, messageCredits: true }, orderBy: { name: 'asc' } })) as {
+      id: string;
+      slug: string;
+      name: string;
+      messageCredits: number | null;
+    }[];
+    return tenants.map((t) => ({ school: { id: t.id, slug: t.slug, name: t.name }, balance: t.messageCredits ?? 0, low: (t.messageCredits ?? 0) < LOW_CREDIT }));
+  }
+
+  /** A top-up (with the payment's reference) or an adjustment (with a reason), on the school's ledger and in its audit log. */
+  async addCredits(actor: AuthContext, tenantId: string, dto: CreditMovementDto, ip: string | null) {
+    const tenant = (await this.prisma.tenant.findUnique({ where: { id: tenantId }, select: { id: true, slug: true, name: true, messageCredits: true } })) as {
+      id: string;
+      slug: string;
+      name: string;
+      messageCredits: number | null;
+    } | null;
+    if (!tenant) throw new NotFoundException({ code: 'SCHOOL_NOT_FOUND', message: 'No such school.' });
+    const checked = checkMovement(dto, tenant.messageCredits ?? 0);
+    if (!checked.ok) throw new BadRequestException(checked.problem);
+    const m = checked.value;
+    const me = (await this.prisma.user.findUnique({ where: { id: actor.userId }, select: { firstName: true, lastName: true } })) as { firstName: string; lastName: string } | null;
+    const after = (await this.prisma.tenant.update({ where: { id: tenantId }, data: { messageCredits: { increment: m.amount } }, select: { messageCredits: true } })) as { messageCredits: number };
+    await this.prisma.creditMovement.create({
+      data: { tenantId, kind: m.kind, amount: m.amount, balanceAfter: after.messageCredits, reference: m.reference, note: m.note, byName: me ? `${me.firstName} ${me.lastName}` : 'YESE' },
+    });
+    await this.audit.record({
+      action: m.kind === 'top_up' ? 'tenant.credits.topped_up' : 'tenant.credits.adjusted',
+      tenantId,
+      actorUserId: actor.userId,
+      entity: 'tenant',
+      entityId: tenantId,
+      detail: { amount: m.amount, balanceAfter: after.messageCredits, reference: m.reference, note: m.note },
+      ipAddress: ip,
+    });
+    return { school: { id: tenant.id, slug: tenant.slug, name: tenant.name }, balance: after.messageCredits, low: after.messageCredits < LOW_CREDIT };
   }
 
   // --------------------------------------------------------------- support

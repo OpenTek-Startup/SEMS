@@ -20,6 +20,20 @@ export interface SchoolRole {
   archetype: RoleArchetype | null;
   isSystem: boolean;
   permissions: string[];
+  /** how many people hold the role */
+  users?: number;
+}
+
+/** What a custom role can be given, grouped by module (active modules only). */
+export interface PermissionGroup {
+  module: { code: string; name: string };
+  permissions: { code: string; description: string | null }[];
+}
+
+export interface RoleInput {
+  name: string;
+  description: string | null;
+  permissions: string[];
 }
 
 /** Returned once after creating a user or resetting a password. */
@@ -49,6 +63,26 @@ export const usersApi = usersBase.injectEndpoints({
       transformResponse: (response: ApiSuccess<SchoolRole[]>) => response.data,
       providesTags: ["Role"],
     }),
+    getPermissionCatalogue: build.query<PermissionGroup[], void>({
+      query: () => "/roles/permissions",
+      transformResponse: (response: ApiSuccess<PermissionGroup[]>) => response.data,
+      providesTags: ["Role"],
+    }),
+    createRole: build.mutation<SchoolRole[], RoleInput>({
+      query: (body) => ({ url: "/roles", method: "POST", body }),
+      transformResponse: (response: ApiSuccess<SchoolRole[]>) => response.data,
+      invalidatesTags: ["Role"],
+    }),
+    updateRole: build.mutation<SchoolRole[], { id: string; body: RoleInput }>({
+      query: ({ id, body }) => ({ url: `/roles/${id}`, method: "PUT", body }),
+      transformResponse: (response: ApiSuccess<SchoolRole[]>) => response.data,
+      invalidatesTags: ["Role", "User"],
+    }),
+    deleteRole: build.mutation<SchoolRole[], string>({
+      query: (id) => ({ url: `/roles/${id}`, method: "DELETE" }),
+      transformResponse: (response: ApiSuccess<SchoolRole[]>) => response.data,
+      invalidatesTags: ["Role"],
+    }),
     createUser: build.mutation<UserWithTemporaryPassword, CreateUserRequest>({
       query: (body) => ({ url: "/users", method: "POST", body }),
       transformResponse: (response: ApiSuccess<UserWithTemporaryPassword>) => response.data,
@@ -62,7 +96,7 @@ export const usersApi = usersBase.injectEndpoints({
     setUserRoles: build.mutation<SchoolUser, { id: string; roleIds: string[] }>({
       query: ({ id, roleIds }) => ({ url: `/users/${id}/roles`, method: "PUT", body: { roleIds } }),
       transformResponse: (response: ApiSuccess<SchoolUser>) => response.data,
-      invalidatesTags: ["User"],
+      invalidatesTags: ["User", "Role"],
     }),
     resetUserPassword: build.mutation<UserWithTemporaryPassword, { id: string }>({
       query: ({ id }) => ({ url: `/users/${id}/reset-password`, method: "POST" }),
@@ -75,6 +109,10 @@ export const usersApi = usersBase.injectEndpoints({
 export const {
   useGetUsersQuery,
   useGetRolesQuery,
+  useGetPermissionCatalogueQuery,
+  useCreateRoleMutation,
+  useUpdateRoleMutation,
+  useDeleteRoleMutation,
   useCreateUserMutation,
   useSetUserStatusMutation,
   useSetUserRolesMutation,

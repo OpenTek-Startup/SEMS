@@ -92,12 +92,12 @@ export const staffAttendanceApi = base.injectEndpoints({
       transformResponse: unwrap<DayRecord>,
       invalidatesTags: ["StaffAttendance"],
     }),
-    getRegister: build.query<RegisterDay, string | undefined>({
+    getStaffRegister: build.query<RegisterDay, string | undefined>({
       query: (date) => (date ? `/staff-attendance/day?date=${date}` : "/staff-attendance/day"),
       transformResponse: unwrap<RegisterDay>,
       providesTags: ["StaffAttendance"],
     }),
-    saveRegister: build.mutation<RegisterDay, { date: string; lines: RegisterLine[] }>({
+    saveStaffRegister: build.mutation<RegisterDay, { date: string; lines: RegisterLine[] }>({
       query: (body) => ({ url: "/staff-attendance/day", method: "PUT", body }),
       transformResponse: unwrap<RegisterDay>,
       invalidatesTags: ["StaffAttendance"],
@@ -124,8 +124,8 @@ export const {
   useGetMyAttendanceQuery,
   useCheckInMutation,
   useCheckOutMutation,
-  useGetRegisterQuery,
-  useSaveRegisterMutation,
+  useGetStaffRegisterQuery,
+  useSaveStaffRegisterMutation,
   useGetAttendanceReportQuery,
   useGetAttendancePolicyQuery,
   useSaveAttendancePolicyMutation,

@@ -29,6 +29,8 @@ export interface SendResult extends Broadcast {
   skipped: number;
   /** students nobody could be told about (absence alerts, fee reminders) */
   unreachable?: string[];
+  /** message credits this send used and what is left (FR-PL-04) */
+  credits?: { used: number; left: number; low: boolean };
 }
 
 export interface Delivery {
@@ -38,6 +40,14 @@ export interface Delivery {
   channel: string | null;
   address: string | null;
   attempts: { channel: string; ok: boolean; error: string | null }[];
+}
+
+/** The school's message credits (FR-PL-04). */
+export interface Credits {
+  balance: number;
+  low: boolean;
+  costs: Record<"whatsapp" | "sms" | "email", number>;
+  movements: { id: string; kind: "opening" | "top_up" | "adjustment" | "usage"; amount: number; balanceAfter: number; reference: string | null; note: string | null; byName: string; createdAt: string }[];
 }
 
 const base = baseApi.enhanceEndpoints({ addTagTypes: ["Bell", "Broadcasts"] });
@@ -59,6 +69,11 @@ export const notificationsApi = base.injectEndpoints({
     getChannels: build.query<{ channels: { channel: string; configured: boolean }[] }, void>({
       query: () => "/notifications/channels",
       transformResponse: unwrap<{ channels: { channel: string; configured: boolean }[] }>,
+    }),
+    getCredits: build.query<Credits, void>({
+      query: () => "/notifications/credits",
+      transformResponse: unwrap<Credits>,
+      providesTags: ["Broadcasts"],
     }),
     getBroadcasts: build.query<Broadcast[], void>({
       query: () => "/notifications/broadcasts",
@@ -91,6 +106,7 @@ export const {
   useGetMyNotificationsQuery,
   useMarkNotificationsReadMutation,
   useGetChannelsQuery,
+  useGetCreditsQuery,
   useGetBroadcastsQuery,
   useGetBroadcastQuery,
   useSendBroadcastMutation,

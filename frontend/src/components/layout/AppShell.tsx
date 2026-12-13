@@ -75,9 +75,16 @@ const GROUPS: { label: string; items: NavItem[] }[] = [
       { href: "/users", label: "Users & roles", permission: PERMISSIONS.userView },
       { href: "/notifications", label: "Notifications", permission: PERMISSIONS.notifyLog, module: "notifications" },
       { href: "/audit", label: "Audit log", permission: PERMISSIONS.auditView },
+      { href: "/subscription", label: "Subscription", permission: PERMISSIONS.settingsManage },
     ],
   },
-  { label: "Platform", items: [{ href: "/platform", label: "Schools & modules", permission: "superAdmin" }] },
+  {
+    label: "Platform",
+    items: [
+      { href: "/platform", label: "Schools & modules", permission: "superAdmin" },
+      { href: "/platform/billing", label: "Billing", permission: "superAdmin" },
+    ],
+  },
 ];
 
 /** "Northfield Bilingual College" -> "NBC" (at most 3 letters). */
@@ -134,13 +141,19 @@ export default function AppShell({ children }: { children: ReactNode }) {
     ? [dashboard.data.year.name, dashboard.data.term?.name].filter(Boolean).join(" · ")
     : null;
 
+  // The most specific entry wins: /platform/billing marks Billing, not Schools & modules.
+  const current = groups
+    .flatMap((g) => g.items.map((i) => i.href))
+    .filter((href) => pathname === href || pathname.startsWith(`${href}/`))
+    .sort((a, b) => b.length - a.length)[0];
+
   const menu = (
     <nav aria-label="Main" className="flex flex-1 flex-col overflow-y-auto px-3 pb-4">
       {groups.map((g) => (
         <div key={g.label}>
           <p className="mt-4 mb-1.5 px-3 text-xs font-semibold uppercase tracking-[0.08em] text-muted">{g.label}</p>
           {g.items.map((item) => {
-            const active = pathname === item.href || pathname.startsWith(`${item.href}/`);
+            const active = item.href === current;
             return (
               <Link
                 key={item.href}

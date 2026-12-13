@@ -1,3 +1,4 @@
+import { moduleOfPermission } from '../src/core/modules/module-rules';
 import { randomUUID } from 'node:crypto';
 import { currentTenantId } from '../src/core/tenancy/tenant-context';
 import { scopeArgs } from '../src/core/tenancy/tenant-scope';
@@ -12,6 +13,7 @@ type Row = Record<string, any>;
 
 function matches(row: Row, where: Row = {}): boolean {
   return Object.entries(where).every(([key, expected]) => {
+    if (key === 'OR') return (expected as Row[]).some((w) => matches(row, w));
     const actual = row[key];
     if (expected === null) return actual === null || actual === undefined;
     if (expected instanceof Date) return actual?.getTime() === expected.getTime();
@@ -22,9 +24,11 @@ function matches(row: Row, where: Row = {}): boolean {
       if ('in' in expected) checks.push((expected.in as unknown[]).includes(actual));
       if ('notIn' in expected) checks.push(!(expected.notIn as unknown[]).includes(actual));
       if ('not' in expected) checks.push(actual !== expected.not);
-      if ('gte' in expected) checks.push(actual >= expected.gte);
-      if ('lt' in expected) checks.push(actual < expected.lt);
-      if ('lte' in expected) checks.push(actual <= expected.lte);
+      // Like SQL: null is never greater or smaller than anything.
+      const some = actual !== null && actual !== undefined;
+      if ('gte' in expected) checks.push(some && actual >= expected.gte);
+      if ('lt' in expected) checks.push(some && actual < expected.lt);
+      if ('lte' in expected) checks.push(some && actual <= expected.lte);
       if ('has' in expected) checks.push(Array.isArray(actual) && actual.includes(expected.has));
       if ('startsWith' in expected) checks.push(typeof actual === 'string' && actual.startsWith(expected.startsWith));
       return checks.length > 0 && checks.every(Boolean);
@@ -39,6 +43,8 @@ export interface FakeTenant {
   name: string;
   type?: string;
   status?: string;
+  messageCredits?: number;
+  plan?: string;
 }
 
 export interface FakeRole {
@@ -47,6 +53,7 @@ export interface FakeRole {
   name: string;
   archetype: string | null;
   permissions: string[];
+  description?: string | null;
 }
 
 interface FakeUserRole {
@@ -72,11 +79,18 @@ export class FakeTable {
     private readonly defaults: Row = {},
     /** stamped: fill createdAt / updatedAt like @default(now()) and @updatedAt */
     private readonly stamped = false,
+    /** unique: column sets that must be unique (@unique / @@unique); a clash throws P2002 like Prisma */
+    private readonly unique: string[][] = [],
   ) {}
 
   private fresh(data: Row): Row {
     const stamps = this.stamped ? { createdAt: new Date(), updatedAt: new Date() } : {};
-    return this.withId ? { id: randomUUID(), ...this.defaults, ...stamps, ...data } : { ...this.defaults, ...stamps, ...data };
+    const row: Row = this.withId ? { id: randomUUID(), ...this.defaults, ...stamps, ...data } : { ...this.defaults, ...stamps, ...data };
+    const same = (a: unknown, b: unknown) => (a instanceof Date && b instanceof Date ? a.getTime() === b.getTime() : a === b);
+    for (const cols of this.unique) {
+      if (this.rows.some((r) => cols.every((c) => same(r[c], row[c])))) throw Object.assign(new Error(`Unique constraint failed on ${cols.join(', ')}`), { code: 'P2002', meta: { target: cols } });
+    }
+    return row;
   }
 
   private find(where: Row = {}): Row {
@@ -196,6 +210,14 @@ export class FakeAuthDb {
   readonly clubs = new FakeTable(true, { description: null, meets: null, capacity: null, patronId: null, active: true }, true);
   readonly clubMemberships = new FakeTable(true, { role: 'member', leftOn: null, leftReason: null }, true);
   readonly departments = new FakeTable(true, { headStaffId: null }, true);
+  readonly studentDocuments = new FakeTable(true, {}, true);
+  readonly creditMovements = new FakeTable(true, { reference: null, note: null, broadcastId: null }, true);
+  readonly platformInvoices = new FakeTable(true, { status: 'open', paidOn: null, paymentReference: null, voidReason: null, settledByName: null }, true, [['number'], ['tenantId', 'periodStart']]);
+  readonly staffCertifications = new FakeTable(true, { reference: null, expiresOn: null }, true);
+  readonly mobileMoneyAccounts = new FakeTable(true, { environment: 'sandbox', enabled: false, portal: true, sealedKeys: null, keyHint: null }, true);
+  readonly mobileMoneyRequests = new FakeTable(true, {
+    status: 'pending', transactionId: null, failureReason: null, paymentId: null, settlingAt: null, checkedAt: null, completedAt: null,
+  }, true);
   /** Finance */
   readonly feeItems = new FakeTable(true, { classId: null, dueDate: null }, true);
   readonly payments = new FakeTable(true, { reference: null, voidedAt: null, voidedByName: null, voidReason: null }, true);
@@ -314,6 +336,12 @@ export class FakeAuthDb {
       this.clubs,
       this.clubMemberships,
       this.departments,
+      this.mobileMoneyAccounts,
+      this.staffCertifications,
+      this.studentDocuments,
+      this.creditMovements,
+      this.platformInvoices,
+      this.mobileMoneyRequests,
       this.supportSessions,
       this.siblingDiscounts,
       this.invoices,
@@ -402,7 +430,7 @@ export class FakeAuthDb {
   private roleView(role: FakeRole) {
     return {
       ...role,
-      description: null,
+      description: role.description ?? null,
       isSystem: role.archetype !== null,
       permissions: role.permissions.map((code) => ({ permission: { code } })),
     };
@@ -449,14 +477,35 @@ export class FakeAuthDb {
         name: data.name,
         archetype: data.archetype ?? null,
         permissions: [],
+        description: data.description ?? null,
       };
       this.roles.push(role);
       return this.roleView(role);
     },
+    update: async ({ where, data }: Row) => {
+      const role = this.roles.find((r) => matches(r, where));
+      if (!role) throw new Error('role not found');
+      if (data.name !== undefined) role.name = data.name;
+      if (data.description !== undefined) role.description = data.description;
+      return this.roleView(role);
+    },
+    delete: async ({ where }: Row) => {
+      const role = this.roles.find((r) => matches(r, where));
+      if (!role) throw new Error('role not found');
+      this.roles = this.roles.filter((r) => r !== role);
+      return this.roleView(role);
+    },
   };
 
+  /** The catalogue, with the module each permission belongs to (by its code). */
   readonly permission = {
-    findMany: async () => this.permissions.map((p) => ({ ...p })),
+    findMany: async ({ where }: Row = {}) =>
+      this.permissions
+        .filter((p) => !where?.code?.in || (where.code.in as string[]).includes(p.code))
+        .map((p) => {
+          const code = moduleOfPermission(p.code);
+          return { ...p, description: p.description ?? null, module: { code, name: this.modules.find((m) => m.code === code)?.name ?? code } };
+        }),
   };
 
   /** Grants are stored on the fake role as permission codes. */
@@ -470,9 +519,20 @@ export class FakeAuthDb {
       }
       return { count: rows.length };
     },
+    deleteMany: async ({ where }: Row = {}) => {
+      const role = this.roles.find((r) => r.id === where?.roleId);
+      const count = role?.permissions.length ?? 0;
+      if (role) role.permissions = [];
+      return { count };
+    },
+    findMany: async ({ where }: Row = {}) => {
+      const role = this.roles.find((r) => r.id === where?.roleId);
+      return (role?.permissions ?? []).map((code) => ({ permission: { code } }));
+    },
   };
 
   readonly userRole = {
+    findMany: async ({ where }: Row = {}) => this.userRoles.filter((ur) => matches(ur as unknown as Row, where)).map((ur) => ({ ...ur })),
     create: async ({ data }: Row) => {
       this.userRoles.push({ ...(data as FakeUserRole) });
       return { ...data };
@@ -533,9 +593,13 @@ export class FakeAuthDb {
       return { ...tenant };
     },
     update: async ({ where, data }: Row) => {
-      const tenant = this.tenants.find((t) => matches(t, where));
+      const tenant = this.tenants.find((t) => matches(t, where)) as Row | undefined;
       if (!tenant) throw new Error('tenant not found');
-      Object.assign(tenant, data);
+      for (const [k, v] of Object.entries(data as Row)) {
+        // Prisma's atomic number updates.
+        if (v && typeof v === 'object' && ('increment' in v || 'decrement' in v)) tenant[k] = (Number(tenant[k]) || 0) + (Number(v.increment) || 0) - (Number(v.decrement) || 0);
+        else tenant[k] = v;
+      }
       return { ...tenant };
     },
   };
@@ -599,6 +663,8 @@ export class FakeAuthDb {
       user: this.user,
       role: this.role,
       userRole: this.userRole,
+      permission: this.permission,
+      rolePermission: this.rolePermission,
       session: this.session,
       auditLog: this.auditLog,
       academicYear: this.academicYears.ops,
@@ -628,6 +694,12 @@ export class FakeAuthDb {
       club: this.clubs.ops,
       clubMembership: this.clubMemberships.ops,
       department: this.departments.ops,
+      mobileMoneyAccount: this.mobileMoneyAccounts.ops,
+      staffCertification: this.staffCertifications.ops,
+      studentDocument: this.studentDocuments.ops,
+      creditMovement: this.creditMovements.ops,
+      platformInvoice: this.platformInvoices.ops,
+      mobileMoneyRequest: this.mobileMoneyRequests.ops,
       siblingDiscount: this.siblingDiscounts.ops,
       invoice: this.invoices.ops,
       timetablePeriod: this.timetablePeriods.ops,

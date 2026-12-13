@@ -7,6 +7,7 @@ import { ModuleRegistryService, type SchoolModules } from '../../core/modules/mo
 import { BASE_ROLES, PARENT_PERMISSIONS, STUDENT_PERMISSIONS, TEACHER_PERMISSIONS } from '../../core/tenancy/school-template';
 import { TenantDirectory } from '../../core/tenancy/tenant-directory.service';
 import { PrismaService } from '../../prisma/prisma.service';
+import { OPENING_CREDITS } from '../notifications/credit-rules';
 import { generateTemporaryPassword } from '../users/user-rules';
 import type { CreateSchoolDto } from './dto/platform.dto';
 import { checkSlug, cleanText, normalizeSlug, permissionIdsFor } from './platform-rules';
@@ -66,7 +67,10 @@ export class PlatformService {
     let created: { tenantId: string; adminId: string };
     try {
       created = await this.prisma.$transaction(async (tx) => {
-        const tenant = await tx.tenant.create({ data: { slug, name, type: dto.type }, select: { id: true } });
+        const tenant = await tx.tenant.create({ data: { slug, name, type: dto.type, messageCredits: OPENING_CREDITS }, select: { id: true } });
+        await tx.creditMovement.create({
+          data: { tenantId: tenant.id, kind: 'opening', amount: OPENING_CREDITS, balanceAfter: OPENING_CREDITS, note: 'Opening balance', byName: 'YESE' },
+        });
 
         const roleIds = new Map<string, string>();
         for (const r of BASE_ROLES) {

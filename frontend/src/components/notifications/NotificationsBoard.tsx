@@ -6,6 +6,7 @@ import {
   useGetBroadcastQuery,
   useGetBroadcastsQuery,
   useGetChannelsQuery,
+  useGetCreditsQuery,
   useSendAbsenceAlertsMutation,
   useSendBroadcastMutation,
   useSendFeeRemindersMutation,
@@ -34,6 +35,11 @@ function summary(r: SendResult): string {
   let text = `${parts.join("")}: ${out.join(", ")}.`;
   if (r.skipped) text += ` ${r.skipped} already had this alert.`;
   if (r.unreachable?.length) text += ` No guardian contact for: ${r.unreachable.join(", ")}.`;
+  if (r.credits) {
+    text += ` ${r.credits.used} message credit${r.credits.used === 1 ? "" : "s"} used, ${r.credits.left} left.`;
+    if (r.credits.left === 0) text += " No credit left: WhatsApp and SMS are skipped until YESE support tops up.";
+    else if (r.credits.low) text += " Credit is running low: ask YESE support to top up.";
+  }
   return text;
 }
 
@@ -73,6 +79,8 @@ export default function NotificationsBoard() {
             channel before fails.
           </p>
         </div>
+
+        <CreditsCard />
 
         {channels.data && (
           <div className="flex flex-wrap gap-2">
@@ -295,5 +303,53 @@ function Deliveries({ id }: { id: string }) {
         </table>
       </div>
     </div>
+  );
+}
+
+const MOVEMENT: Record<string, string> = { opening: "Opening balance", top_up: "Top-up", adjustment: "Correction", usage: "Sent" };
+
+/** The school's WhatsApp and SMS credits (FR-PL-04): balance, what each costs, the latest movements. */
+function CreditsCard() {
+  const credits = useGetCreditsQuery().data;
+  if (!credits) return null;
+  return (
+    <section aria-labelledby="credits-title" className={`rounded-xl border p-5 ${credits.low ? "border-warn/40 bg-warn-bg" : "border-line bg-white"}`}>
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <h2 id="credits-title" className="font-semibold">
+          Message credits: {credits.balance.toLocaleString("en-GB")}
+        </h2>
+        <span className="text-xs text-muted">
+          WhatsApp {credits.costs.whatsapp} credit · SMS {credits.costs.sms} credit · e-mail free
+        </span>
+      </div>
+      {credits.low && (
+        <p className="mt-1 text-sm text-warn">
+          {credits.balance === 0 ? "No credit left: WhatsApp and SMS are skipped and messages go by e-mail only." : "Credit is running low."} Ask YESE support to top up.
+        </p>
+      )}
+      {credits.movements.length > 0 && (
+        <details className="mt-3">
+          <summary className="cursor-pointer text-sm font-medium">Latest movements</summary>
+          <ul className="mt-2 space-y-1 text-sm">
+            {credits.movements.map((m) => (
+              <li key={m.id} className="flex flex-wrap justify-between gap-2">
+                <span>
+                  {MOVEMENT[m.kind] ?? m.kind}
+                  {m.note && <span className="text-muted"> · {m.note}</span>}
+                  {m.reference && <span className="font-mono text-xs text-muted"> · {m.reference}</span>}
+                  <span className="block text-xs text-muted">
+                    {new Date(m.createdAt).toLocaleString()} · {m.byName}
+                  </span>
+                </span>
+                <span className={`font-mono ${m.amount < 0 ? "text-err" : "text-ok"}`}>
+                  {m.amount > 0 ? "+" : ""}
+                  {m.amount} → {m.balanceAfter}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+    </section>
   );
 }
