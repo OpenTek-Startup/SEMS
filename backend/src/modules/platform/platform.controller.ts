@@ -4,7 +4,7 @@ import type { AuthContext } from '../../core/auth/auth.types';
 import { CurrentAuth, SuperAdminOnly } from '../../core/auth/decorators';
 import { ModuleRegistryService } from '../../core/modules/module-registry.service';
 import { CreateSchoolDto, SetModuleActiveDto, SetSchoolStatusDto } from './dto/platform.dto';
-import { SchoolUsersQueryDto, SetPlanDto, StartSupportDto } from './dto/support.dto';
+import { CreditMovementDto, SchoolUsersQueryDto, SetPlanDto, StartSupportDto } from './dto/support.dto';
 import { PlatformService } from './platform.service';
 import { SupportService } from './support.service';
 
@@ -47,6 +47,17 @@ export class PlatformController {
   @Put('schools/:id/plan')
   setPlan(@CurrentAuth() auth: AuthContext, @Param('id', ParseUUIDPipe) tenantId: string, @Body() dto: SetPlanDto, @Req() req: Request) {
     return this.support.setPlan(auth, tenantId, dto, ip(req));
+  }
+
+  /** Message credits (FR-PL-04): every school's balance; a top-up or adjustment. */
+  @Get('credits')
+  credits() {
+    return this.support.credits();
+  }
+
+  @Post('schools/:id/credits')
+  addCredits(@CurrentAuth() auth: AuthContext, @Param('id', ParseUUIDPipe) tenantId: string, @Body() dto: CreditMovementDto, @Req() req: Request) {
+    return this.support.addCredits(auth, tenantId, dto, ip(req));
   }
 
   @Get('schools/:id/users')

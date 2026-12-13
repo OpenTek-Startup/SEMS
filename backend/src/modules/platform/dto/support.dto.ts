@@ -40,3 +40,22 @@ export class SetPlanDto {
   @Max(MAX_QUOTA)
   studentQuota?: number | null;
 }
+
+/** A message credit movement recorded by the Super Admin (FR-PL-04). */
+export class CreditMovementDto {
+  @IsIn(['top_up', 'adjustment'], { message: 'kind must be top_up or adjustment.' })
+  kind: string;
+
+  @IsInt({ message: 'The amount is a whole number of credits.' })
+  amount: number;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(80)
+  reference?: string | null;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(300)
+  note?: string | null;
+}

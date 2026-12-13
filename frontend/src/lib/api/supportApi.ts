@@ -22,6 +22,13 @@ export interface SchoolUsage {
   storageQuota?: number | null;
 }
 
+/** A school's message credits (FR-PL-04). */
+export interface SchoolCredits {
+  school: { id: string; slug: string; name: string };
+  balance: number;
+  low: boolean;
+}
+
 export interface SupportSession {
   id: string;
   school: { id: string; slug: string; name: string };
@@ -71,6 +78,16 @@ export const supportApi = base.injectEndpoints({
     getPlans: build.query<Plan[], void>({
       query: () => "/platform/plans",
       transformResponse: unwrap<Plan[]>,
+    }),
+    getPlatformCredits: build.query<SchoolCredits[], void>({
+      query: () => "/platform/credits",
+      transformResponse: (r: ApiSuccess<SchoolCredits[]>) => r.data,
+      providesTags: ["Platform"],
+    }),
+    addCredits: build.mutation<SchoolCredits, { schoolId: string; kind: "top_up" | "adjustment"; amount: number; reference: string | null; note: string | null }>({
+      query: ({ schoolId, ...body }) => ({ url: `/platform/schools/${schoolId}/credits`, method: "POST", body }),
+      transformResponse: (r: ApiSuccess<SchoolCredits>) => r.data,
+      invalidatesTags: ["Platform"],
     }),
     getUsage: build.query<SchoolUsage[], void>({
       query: () => "/platform/usage",
@@ -139,6 +156,8 @@ export const supportApi = base.injectEndpoints({
 export const {
   useGetPlansQuery,
   useGetUsageQuery,
+  useGetPlatformCreditsQuery,
+  useAddCreditsMutation,
   useSetPlanMutation,
   useGetSchoolPeopleQuery,
   useStartSupportMutation,

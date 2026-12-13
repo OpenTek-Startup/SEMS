@@ -43,6 +43,8 @@ export interface FakeTenant {
   name: string;
   type?: string;
   status?: string;
+  messageCredits?: number;
+  plan?: string;
 }
 
 export interface FakeRole {
@@ -202,6 +204,7 @@ export class FakeAuthDb {
   readonly clubMemberships = new FakeTable(true, { role: 'member', leftOn: null, leftReason: null }, true);
   readonly departments = new FakeTable(true, { headStaffId: null }, true);
   readonly studentDocuments = new FakeTable(true, {}, true);
+  readonly creditMovements = new FakeTable(true, { reference: null, note: null, broadcastId: null }, true);
   readonly staffCertifications = new FakeTable(true, { reference: null, expiresOn: null }, true);
   readonly mobileMoneyAccounts = new FakeTable(true, { environment: 'sandbox', enabled: false, portal: true, sealedKeys: null, keyHint: null }, true);
   readonly mobileMoneyRequests = new FakeTable(true, {
@@ -328,6 +331,7 @@ export class FakeAuthDb {
       this.mobileMoneyAccounts,
       this.staffCertifications,
       this.studentDocuments,
+      this.creditMovements,
       this.mobileMoneyRequests,
       this.supportSessions,
       this.siblingDiscounts,
@@ -580,9 +584,13 @@ export class FakeAuthDb {
       return { ...tenant };
     },
     update: async ({ where, data }: Row) => {
-      const tenant = this.tenants.find((t) => matches(t, where));
+      const tenant = this.tenants.find((t) => matches(t, where)) as Row | undefined;
       if (!tenant) throw new Error('tenant not found');
-      Object.assign(tenant, data);
+      for (const [k, v] of Object.entries(data as Row)) {
+        // Prisma's atomic number updates.
+        if (v && typeof v === 'object' && ('increment' in v || 'decrement' in v)) tenant[k] = (Number(tenant[k]) || 0) + (Number(v.increment) || 0) - (Number(v.decrement) || 0);
+        else tenant[k] = v;
+      }
       return { ...tenant };
     },
   };
@@ -680,6 +688,7 @@ export class FakeAuthDb {
       mobileMoneyAccount: this.mobileMoneyAccounts.ops,
       staffCertification: this.staffCertifications.ops,
       studentDocument: this.studentDocuments.ops,
+      creditMovement: this.creditMovements.ops,
       mobileMoneyRequest: this.mobileMoneyRequests.ops,
       siblingDiscount: this.siblingDiscounts.ops,
       invoice: this.invoices.ops,

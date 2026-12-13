@@ -72,6 +72,7 @@ describe('YESE API (e2e)', () => {
       academicYear: fakeDb.academicYears.ops,
       enrollment: fakeDb.enrollments.ops,
       studentDocument: fakeDb.studentDocuments.ops,
+      creditMovement: fakeDb.creditMovements.ops,
     };
     unscoped.$transaction = (fn: (tx: Record<string, any>) => Promise<unknown>) => fn(unscoped);
 
@@ -250,7 +251,8 @@ describe('YESE API (e2e)', () => {
     beforeEach(() => {
       fakeDb.reset();
       // Copies: a test may suspend a school, the next one starts fresh.
-      fakeDb.tenants = [{ ...NORTHFIELD }, { ...SUNRISE }];
+      // 500 message credits each, as the credits migration gives existing schools.
+      fakeDb.tenants = [{ ...NORTHFIELD, messageCredits: 500 }, { ...SUNRISE, messageCredits: 500 }];
       fakeDb.roles = [
         { id: ROLE_ADMIN, tenantId: NORTHFIELD.id, name: 'Administrator', archetype: 'admin', permissions: ADMIN_PERMISSIONS },
         {
@@ -1120,6 +1122,10 @@ describe('YESE API (e2e)', () => {
         expect(school).toMatchObject({ slug: 'hillside', name: 'Hillside College', type: 'secondary', status: 'active', activeModules: ['core'] });
         expect(admin).toEqual({ email: 'head@hillside.school', firstName: 'Ama', lastName: 'Tabi' });
         expect(temporaryPassword).toMatch(/^[A-Za-z0-9]{4}-[A-Za-z0-9]{4}-[A-Za-z0-9]{4}$/);
+
+        // It starts with 500 message credits, on its ledger (FR-PL-04).
+        expect(fakeDb.tenants.find((t) => t.id === school.id)!.messageCredits).toBe(500);
+        expect(fakeDb.creditMovements.rows.filter((m) => m.tenantId === school.id).map((m) => [m.kind, m.balanceAfter])).toEqual([['opening', 500]]);
 
         const roles = fakeDb.roles.filter((r) => r.tenantId === school.id);
         expect(roles.map((r) => r.name).sort()).toEqual(['Administrator', 'Parent', 'Staff / Teacher', 'Student']);
@@ -4445,6 +4451,35 @@ describe('YESE API (e2e)', () => {
           expect((await mum.post('/notifications/mine/read-all').expect(200)).body.data.unread).toBe(0);
           await teacher.get('/notifications/broadcasts').expect(403);
           expect((await a.get('/notifications/broadcasts').expect(200)).body.data).toHaveLength(3);
+
+          // Message credits (FR-PL-04): each SMS cost one credit, e-mail nothing, all on the ledger.
+          const used = fakeDb.creditMovements.rows.filter((m) => m.kind === 'usage').reduce((t, m) => t - (m.amount as number), 0);
+          expect(used).toBeGreaterThanOrEqual(1); // at least the SMS to Samuel's guardian
+          const credits = (await a.get('/notifications/credits').expect(200)).body.data;
+          expect(credits).toMatchObject({ balance: 500 - used, low: false, costs: { whatsapp: 1, sms: 1, email: 0 } });
+          expect(credits.movements[0]).toMatchObject({ kind: 'usage', balanceAfter: 500 - used });
+
+          // Without credit, WhatsApp and SMS are not tried: the reason is on the delivery.
+          fakeDb.tenants.find((x) => x.id === NORTHFIELD.id)!.messageCredits = 0;
+          const register3 = '99999999-9999-4999-8999-999999999997';
+          fakeDb.attendanceRegisters.rows.push({ id: register3, tenantId: NORTHFIELD.id, sectionId: s.f1b.id, academicYearId: s.year.id, day: new Date('2026-12-09T00:00:00Z'), takenByUserId: mother.id, takenByName: 'R. Fon' });
+          fakeDb.attendanceRecords.rows.push({ id: '99999999-9999-4999-8999-999999999998', tenantId: NORTHFIELD.id, registerId: register3, studentId: s.eto.id, status: 'absent', note: null });
+          out.length = 0;
+          const broke = (await a.post('/notifications/absence-alerts', { day: '2026-12-09' }).expect(201)).body.data;
+          expect(broke).toMatchObject({ failed: 1, credits: { used: 0, left: 0, low: true } });
+          expect(out).toEqual([]);
+          const noCredit = (await a.get(`/notifications/broadcasts/${broke.id}`).expect(200)).body.data;
+          expect(noCredit.deliveries[0].attempts.map((x: any) => x.error)).toEqual([expect.stringContaining('No message credit'), expect.stringContaining('No message credit')]);
+
+          // The Super Admin tops up (with the payment reference) or corrects (with a reason).
+          const sa = { Authorization: `Bearer ${(await signIn('superadmin@yese.local', null)).token}` };
+          expect((await http().post(`/api/platform/schools/${NORTHFIELD.id}/credits`).set(sa).send({ kind: 'top_up', amount: 200 }).expect(400)).body.error.code).toBe('CREDIT_REFERENCE');
+          await a.post(`/platform/schools/${NORTHFIELD.id}/credits`, { kind: 'top_up', amount: 200, reference: 'MOMO-778812' }).expect(403);
+          expect((await http().post(`/api/platform/schools/${NORTHFIELD.id}/credits`).set(sa).send({ kind: 'top_up', amount: 200, reference: 'MOMO-778812' }).expect(201)).body.data).toMatchObject({ balance: 200, low: false });
+          expect((await http().post(`/api/platform/schools/${NORTHFIELD.id}/credits`).set(sa).send({ kind: 'adjustment', amount: -300, note: 'Correction of a double top-up' }).expect(400)).body.error.code).toBe('CREDIT_AMOUNT');
+          const all = (await http().get('/api/platform/credits').set(sa).expect(200)).body.data;
+          expect(all.find((x: any) => x.school.id === NORTHFIELD.id)).toMatchObject({ balance: 200 });
+          expect(fakeDb.actions()).toContain('tenant.credits.topped_up');
         } finally {
           for (const c of ['whatsapp', 'sms', 'email'] as const) channels.use(c, null);
         }

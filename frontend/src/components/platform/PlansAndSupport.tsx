@@ -10,6 +10,8 @@ import {
   useGetSchoolPeopleQuery,
   useGetSupportSessionsQuery,
   useGetUsageQuery,
+  useGetPlatformCreditsQuery,
+  useAddCreditsMutation,
   useSetPlanMutation,
   useStartSupportMutation,
   type PlanCode,
@@ -88,6 +90,8 @@ export default function PlansAndSupport() {
         </div>
         {entering && <EnterForm school={entering} onClose={() => setEntering(null)} />}
       </section>
+
+      <CreditsPanel />
 
       <section className="mt-6 rounded-xl border border-line bg-white p-5">
         <h2 className="font-semibold">Support sessions</h2>
@@ -268,5 +272,71 @@ function EnterForm({ school, onClose }: { school: SchoolUsage; onClose: () => vo
         </button>
       </div>
     </form>
+  );
+}
+
+/**
+ * Message credits of every school (FR-PL-04): a top-up needs the payment's
+ * reference; a correction needs a reason. Both go on the school's ledger and
+ * in its audit log.
+ */
+function CreditsPanel() {
+  const credits = useGetPlatformCreditsQuery();
+  const [add, adding] = useAddCreditsMutation();
+  const [open, setOpen] = useState<string | null>(null);
+  const [form, setForm] = useState({ kind: "top_up" as "top_up" | "adjustment", amount: "", reference: "", note: "" });
+  const [message, setMessage] = useState<{ kind: "ok" | "error"; text: string } | null>(null);
+
+  async function submit(event: FormEvent<HTMLFormElement>, schoolId: string, name: string) {
+    event.preventDefault();
+    try {
+      const r = await add({ schoolId, kind: form.kind, amount: Number(form.amount), reference: form.reference.trim() || null, note: form.note.trim() || null }).unwrap();
+      setOpen(null);
+      setForm({ kind: "top_up", amount: "", reference: "", note: "" });
+      setMessage({ kind: "ok", text: `${name} now has ${r.balance.toLocaleString("en-GB")} credits.` });
+    } catch (err) {
+      setMessage({ kind: "error", text: apiErrorMessage(err) });
+    }
+  }
+
+  return (
+    <section className="mt-6 rounded-xl border border-line bg-white p-5">
+      <h2 className="font-semibold">Message credits</h2>
+      <p className="mt-1 text-sm text-muted">One credit per WhatsApp or SMS message; e-mail is free. Without credit a school&apos;s messages go by e-mail only.</p>
+      {message && <p className={`mt-2 text-sm ${message.kind === "error" ? "text-err" : "text-ok"}`}>{message.text}</p>}
+      <ul className="mt-3 divide-y divide-line text-sm">
+        {(credits.data ?? []).map((c) => (
+          <li key={c.school.id} className="py-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span>
+                {c.school.name}
+                <span className={`ml-2 font-mono ${c.low ? "font-semibold text-err" : ""}`}>{c.balance.toLocaleString("en-GB")}</span>
+                {c.low && <span className="ml-1 text-xs text-err">low</span>}
+              </span>
+              <button type="button" className={buttonClass} onClick={() => setOpen(open === c.school.id ? null : c.school.id)}>
+                {open === c.school.id ? "Cancel" : "Top up or correct"}
+              </button>
+            </div>
+            {open === c.school.id && (
+              <form onSubmit={(e) => void submit(e, c.school.id, c.school.name)} className="mt-2 flex flex-wrap items-end gap-2">
+                <select className="h-9 rounded-lg border border-line bg-white px-2 text-sm" value={form.kind} onChange={(e) => setForm({ ...form, kind: e.target.value as "top_up" | "adjustment" })} aria-label="Kind">
+                  <option value="top_up">Top-up</option>
+                  <option value="adjustment">Correction</option>
+                </select>
+                <input className="h-9 w-28 rounded-lg border border-line px-2 text-sm" type="number" step={1} placeholder="Credits" value={form.amount} onChange={(e) => setForm({ ...form, amount: e.target.value })} aria-label="Credits" required />
+                {form.kind === "top_up" ? (
+                  <input className="h-9 w-48 rounded-lg border border-line px-2 text-sm" placeholder="Payment reference" maxLength={80} value={form.reference} onChange={(e) => setForm({ ...form, reference: e.target.value })} aria-label="Payment reference" required />
+                ) : (
+                  <input className="h-9 w-64 rounded-lg border border-line px-2 text-sm" placeholder="Reason (10+ characters)" maxLength={300} value={form.note} onChange={(e) => setForm({ ...form, note: e.target.value })} aria-label="Reason" required />
+                )}
+                <button type="submit" className={buttonClass} disabled={adding.isLoading}>
+                  Save
+                </button>
+              </form>
+            )}
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }

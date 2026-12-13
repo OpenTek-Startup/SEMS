@@ -1472,6 +1472,16 @@ async function seedHr(tenantId: string) {
 }
 
 /**
+ * Message credits (FR-PL-04): every school starts with 500, written on its
+ * ledger as an opening balance. Skipped once the school has any movement.
+ */
+async function seedCredits(tenantId: string) {
+  if (await prisma.creditMovement.findFirst({ where: { tenantId }, select: { id: true } })) return;
+  const tenant = await prisma.tenant.update({ where: { id: tenantId }, data: { messageCredits: { increment: 500 } }, select: { messageCredits: true } });
+  await prisma.creditMovement.create({ data: { tenantId, kind: 'opening', amount: 500, balanceAfter: tenant.messageCredits, note: 'Opening balance', byName: 'YESE' } });
+}
+
+/**
  * Certifications at the demo schools (FR-ID-05): the first teacher's
  * teaching diploma, and a first-aid certificate of another expiring within
  * six weeks, so "Certifications to renew" shows it. Skipped when any exist.
@@ -2024,6 +2034,7 @@ async function main() {
     if (TIMETABLE_DEMO.includes(s.slug)) await seedMobileMoney(tenant.id, `${s.adminFirst} ${s.adminLast}`);
     if (TIMETABLE_DEMO.includes(s.slug)) await seedStudentLogins(tenant.id, s.slug, s.type, passwordHash, createdAccounts);
     await seedAnalytics(tenant.id);
+    await seedCredits(tenant.id);
   }
 
   // 5. Audit

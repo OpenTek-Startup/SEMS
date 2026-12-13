@@ -55,6 +55,7 @@ export const TENANT_OWNED_MODELS = new Set<string>([
   'MobileMoneyRequest',
   'StaffCertification',
   'StudentDocument',
+  'CreditMovement',
   'SubjectPrerequisite',
   // Finance
   'FeeItem',
