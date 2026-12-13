@@ -29,6 +29,8 @@ export interface SendResult extends Broadcast {
   skipped: number;
   /** students nobody could be told about (absence alerts, fee reminders) */
   unreachable?: string[];
+  /** message credits this send used and what is left (FR-PL-04) */
+  credits?: { used: number; left: number; low: boolean };
 }
 
 export interface Delivery {

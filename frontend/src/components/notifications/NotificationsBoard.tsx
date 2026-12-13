@@ -35,6 +35,11 @@ function summary(r: SendResult): string {
   let text = `${parts.join("")}: ${out.join(", ")}.`;
   if (r.skipped) text += ` ${r.skipped} already had this alert.`;
   if (r.unreachable?.length) text += ` No guardian contact for: ${r.unreachable.join(", ")}.`;
+  if (r.credits) {
+    text += ` ${r.credits.used} message credit${r.credits.used === 1 ? "" : "s"} used, ${r.credits.left} left.`;
+    if (r.credits.left === 0) text += " No credit left: WhatsApp and SMS are skipped until YESE support tops up.";
+    else if (r.credits.low) text += " Credit is running low: ask YESE support to top up.";
+  }
   return text;
 }
 
