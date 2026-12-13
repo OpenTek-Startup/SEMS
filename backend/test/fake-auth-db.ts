@@ -1,3 +1,4 @@
+import { moduleOfPermission } from '../src/core/modules/module-rules';
 import { randomUUID } from 'node:crypto';
 import { currentTenantId } from '../src/core/tenancy/tenant-context';
 import { scopeArgs } from '../src/core/tenancy/tenant-scope';
@@ -50,6 +51,7 @@ export interface FakeRole {
   name: string;
   archetype: string | null;
   permissions: string[];
+  description?: string | null;
 }
 
 interface FakeUserRole {
@@ -411,7 +413,7 @@ export class FakeAuthDb {
   private roleView(role: FakeRole) {
     return {
       ...role,
-      description: null,
+      description: role.description ?? null,
       isSystem: role.archetype !== null,
       permissions: role.permissions.map((code) => ({ permission: { code } })),
     };
@@ -458,14 +460,35 @@ export class FakeAuthDb {
         name: data.name,
         archetype: data.archetype ?? null,
         permissions: [],
+        description: data.description ?? null,
       };
       this.roles.push(role);
       return this.roleView(role);
     },
+    update: async ({ where, data }: Row) => {
+      const role = this.roles.find((r) => matches(r, where));
+      if (!role) throw new Error('role not found');
+      if (data.name !== undefined) role.name = data.name;
+      if (data.description !== undefined) role.description = data.description;
+      return this.roleView(role);
+    },
+    delete: async ({ where }: Row) => {
+      const role = this.roles.find((r) => matches(r, where));
+      if (!role) throw new Error('role not found');
+      this.roles = this.roles.filter((r) => r !== role);
+      return this.roleView(role);
+    },
   };
 
+  /** The catalogue, with the module each permission belongs to (by its code). */
   readonly permission = {
-    findMany: async () => this.permissions.map((p) => ({ ...p })),
+    findMany: async ({ where }: Row = {}) =>
+      this.permissions
+        .filter((p) => !where?.code?.in || (where.code.in as string[]).includes(p.code))
+        .map((p) => {
+          const code = moduleOfPermission(p.code);
+          return { ...p, description: p.description ?? null, module: { code, name: this.modules.find((m) => m.code === code)?.name ?? code } };
+        }),
   };
 
   /** Grants are stored on the fake role as permission codes. */
@@ -479,9 +502,20 @@ export class FakeAuthDb {
       }
       return { count: rows.length };
     },
+    deleteMany: async ({ where }: Row = {}) => {
+      const role = this.roles.find((r) => r.id === where?.roleId);
+      const count = role?.permissions.length ?? 0;
+      if (role) role.permissions = [];
+      return { count };
+    },
+    findMany: async ({ where }: Row = {}) => {
+      const role = this.roles.find((r) => r.id === where?.roleId);
+      return (role?.permissions ?? []).map((code) => ({ permission: { code } }));
+    },
   };
 
   readonly userRole = {
+    findMany: async ({ where }: Row = {}) => this.userRoles.filter((ur) => matches(ur as unknown as Row, where)).map((ur) => ({ ...ur })),
     create: async ({ data }: Row) => {
       this.userRoles.push({ ...(data as FakeUserRole) });
       return { ...data };
@@ -608,6 +642,8 @@ export class FakeAuthDb {
       user: this.user,
       role: this.role,
       userRole: this.userRole,
+      permission: this.permission,
+      rolePermission: this.rolePermission,
       session: this.session,
       auditLog: this.auditLog,
       academicYear: this.academicYears.ops,

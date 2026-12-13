@@ -15,6 +15,7 @@ import {
 import { PERMISSIONS, useCan } from "@/lib/auth/permissions";
 import { useAppSelector } from "@/store/hooks";
 import OneTimePasswordNotice, { type OneTimePassword } from "@/components/ui/OneTimePasswordNotice";
+import RolesPanel from "@/components/users/RolesPanel";
 import {
   fieldClass,
   labelClass,
@@ -176,6 +177,8 @@ export default function UsersAdmin() {
             </table>
           )}
         </section>
+
+        {canManageRoles && <RolesPanel />}
       </main>
     </div>
   );

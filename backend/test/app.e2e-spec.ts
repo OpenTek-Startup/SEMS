@@ -639,6 +639,64 @@ describe('YESE API (e2e)', () => {
         ]);
       });
 
+      it('custom roles (FR-ID-01): built from active modules only, base roles fixed, no giving away what one does not hold, removal only when nobody holds it', async () => {
+        fakeDb.permissions = ['core.user.view', 'core.user.manage', 'core.role.manage', 'core.audit.view', 'student.record.view', 'payroll.run.approve'].map((code, i) => ({
+          id: `e0000000-0000-4000-8000-00000000000${i}`,
+          code,
+          description: `About ${code}`,
+        }));
+        const admin = await headersFor('admin@northfield.school');
+        const teacher = await headersFor('teacher@northfield.school');
+
+        // The catalogue: only modules the school has on (payroll is off here).
+        const catalogue = (await http().get('/api/roles/permissions').set(admin).expect(200)).body.data as { module: { code: string }; permissions: { code: string }[] }[];
+        const codes = catalogue.flatMap((g) => g.permissions.map((p) => p.code));
+        expect(codes).toEqual(expect.arrayContaining(['core.audit.view', 'student.record.view']));
+        expect(codes).not.toContain('payroll.run.approve');
+        await http().get('/api/roles/permissions').set(teacher).expect(403);
+
+        // Create.
+        expect((await http().post('/api/roles').set(admin).send({ name: 'Discipline Master', permissions: ['payroll.run.approve'] }).expect(400)).body.error.code).toBe('PERMISSION_UNKNOWN');
+        expect((await http().post('/api/roles').set(admin).send({ name: 'Student', permissions: ['core.audit.view'] }).expect(400)).body.error.code).toBe('ROLE_INVALID');
+        await http().post('/api/roles').set(teacher).send({ name: 'Discipline Master', permissions: ['core.audit.view'] }).expect(403);
+        const created = (await http().post('/api/roles').set(admin).send({ name: 'Discipline Master', description: 'Follows conduct', permissions: ['student.record.view', 'core.audit.view'] }).expect(201)).body.data as {
+          id: string;
+          name: string;
+          isSystem: boolean;
+          permissions: string[];
+          users: number;
+        }[];
+        const dm = created.find((r) => r.name === 'Discipline Master')!;
+        expect(dm).toMatchObject({ isSystem: false, permissions: ['core.audit.view', 'student.record.view'], users: 0 });
+        expect((await http().post('/api/roles').set(admin).send({ name: 'discipline master', permissions: ['core.audit.view'] }).expect(409)).body.error.code).toBe('ROLE_EXISTS');
+
+        // Base roles cannot be changed or removed.
+        expect((await http().put(`/api/roles/${ROLE_ADMIN}`).set(admin).send({ name: 'Boss', permissions: ['core.audit.view'] }).expect(409)).body.error.code).toBe('BASE_ROLE');
+        expect((await http().delete(`/api/roles/${ROLE_TEACHER}`).set(admin).expect(409)).body.error.code).toBe('BASE_ROLE');
+
+        // Given to the teacher, the new permissions apply at once.
+        await http().put(`/api/users/${userId('teacher@northfield.school')}/roles`).set(admin).send({ roleIds: [ROLE_TEACHER, dm.id] }).expect(200);
+        const me = (await http().get('/api/auth/me').set(teacher).expect(200)).body.data as { permissions: string[] };
+        expect(me.permissions).toContain('core.audit.view');
+        expect((await http().delete(`/api/roles/${dm.id}`).set(admin).expect(409)).body.error.code).toBe('ROLE_IN_USE');
+
+        // A role manager cannot hand out what they do not hold.
+        const clerk = ((await http().post('/api/roles').set(admin).send({ name: 'Role Clerk', permissions: ['core.role.manage', 'core.user.view'] }).expect(201)).body.data as { id: string; name: string }[]).find(
+          (r) => r.name === 'Role Clerk',
+        )!;
+        await http().put(`/api/users/${userId('teacher@northfield.school')}/roles`).set(admin).send({ roleIds: [ROLE_TEACHER, clerk.id] }).expect(200);
+        expect((await http().post('/api/roles').set(teacher).send({ name: 'Auditor', permissions: ['core.audit.view'] }).expect(403)).body.error.code).toBe('NOT_YOURS_TO_GIVE');
+
+        // Change, then remove once nobody holds it.
+        const changed = (await http().put(`/api/roles/${dm.id}`).set(admin).send({ name: 'Conduct Officer', permissions: ['student.record.view'] }).expect(200)).body.data as { id: string; name: string; permissions: string[] }[];
+        expect(changed.find((r) => r.id === dm.id)).toMatchObject({ name: 'Conduct Officer', permissions: ['student.record.view'] });
+        await http().delete(`/api/roles/${dm.id}`).set(admin).expect(200);
+        expect(fakeDb.roles.find((r) => r.id === dm.id)).toBeUndefined();
+        const updated = fakeDb.audit.find((a) => a.action === 'core.role.updated')!;
+        expect(updated.detail).toEqual({ name: 'Conduct Officer', renamedFrom: 'Discipline Master', added: [], removed: ['core.audit.view'] });
+        expect(fakeDb.actions()).toEqual(expect.arrayContaining(['core.role.created', 'core.role.updated', 'core.role.deleted']));
+      });
+
       it('creates a user with a one-time password that must be changed', async () => {
         const admin = await headersFor('admin@northfield.school');
 
