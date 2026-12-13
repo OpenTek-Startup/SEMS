@@ -1441,7 +1441,7 @@ async function seedHr(tenantId: string) {
   if (await prisma.department.findFirst({ where: { tenantId }, select: { id: true } })) return;
   const staff = await prisma.staffMember.findMany({
     where: { tenantId, status: 'active' },
-    select: { id: true, category: true, hireDate: true, teacherAssignments: { select: { subject: { select: { code: true } } }, take: 1 } },
+    select: { id: true, category: true, hireDate: true, assignments: { select: { subject: { select: { code: true } } }, take: 1 } },
     orderBy: { staffNumber: 'asc' },
   });
   if (staff.length === 0) return;
@@ -1455,7 +1455,7 @@ async function seedHr(tenantId: string) {
   const newest = [...teachers].sort((a, b) => (b.hireDate?.getTime() ?? 0) - (a.hireDate?.getTime() ?? 0))[0];
   const heads = new Map<string, string>();
   for (const s of staff) {
-    const code = s.teacherAssignments[0]?.subject.code ?? '';
+    const code = s.assignments[0]?.subject.code ?? '';
     const departmentId = s.category !== 'teaching' ? administration : SCIENCE.has(code) ? sciences : languages;
     if (!heads.has(departmentId)) heads.set(departmentId, s.id);
     const start = s.hireDate ?? new Date(today.getTime() - 365 * 86_400_000);
