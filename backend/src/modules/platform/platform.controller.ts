@@ -1,5 +1,5 @@
-import { Body, Controller, Get, HttpCode, HttpStatus, Param, ParseUUIDPipe, Patch, Post, Put, Query, Req } from '@nestjs/common';
-import type { Request } from 'express';
+import { Body, Controller, Get, HttpCode, HttpStatus, Param, ParseUUIDPipe, Patch, Post, Put, Query, Req, Res } from '@nestjs/common';
+import type { Request, Response } from 'express';
 import type { AuthContext } from '../../core/auth/auth.types';
 import { CurrentAuth, SuperAdminOnly } from '../../core/auth/decorators';
 import { ModuleRegistryService } from '../../core/modules/module-registry.service';
@@ -9,6 +9,7 @@ import { CreditMovementDto, SchoolUsersQueryDto, SetPlanDto, StartSupportDto } f
 import { BillingService } from './billing.service';
 import { PlatformService } from './platform.service';
 import { SupportService } from './support.service';
+import { sendPackage, TenantExportService } from './tenant-export.service';
 
 const ip = (req: Request) => req.ip ?? null;
 
@@ -41,7 +42,14 @@ export class PlatformController {
     private readonly platform: PlatformService,
     private readonly support: SupportService,
     private readonly billing: BillingService,
+    private readonly exporter: TenantExportService,
   ) {}
+
+  /** A school's data package (backup, move, end of contract), without secrets or confidential data. */
+  @Get('schools/:id/export')
+  async exportSchool(@CurrentAuth() auth: AuthContext, @Param('id', ParseUUIDPipe) tenantId: string, @Req() req: Request, @Res() res: Response) {
+    sendPackage(res, await this.exporter.build(tenantId, auth, 'platform', ip(req)));
+  }
 
   /** Billing cycles (FR-PL-02). */
   @Get('billing')

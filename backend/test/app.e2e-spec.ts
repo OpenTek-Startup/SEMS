@@ -74,6 +74,8 @@ describe('YESE API (e2e)', () => {
       studentDocument: fakeDb.studentDocuments.ops,
       creditMovement: fakeDb.creditMovements.ops,
       platformInvoice: fakeDb.platformInvoices.ops,
+      student: fakeDb.students.ops,
+      studentHealth: fakeDb.studentHealth.ops,
     };
     unscoped.$transaction = (fn: (tx: Record<string, any>) => Promise<unknown>) => fn(unscoped);
 
@@ -1298,6 +1300,42 @@ describe('YESE API (e2e)', () => {
         expect(north.autoSuspendPausedUntil).toBeInstanceOf(Date);
         expect((await http().post('/api/platform/billing/run').set(sa).expect(200)).body.data.suspended).toEqual([]);
         expect(north.status).toBe('active');
+      });
+
+      it('school data export: everything the school owns, never secrets; confidential data only for the school', async () => {
+        const sa = await superAdmin();
+        const now = new Date();
+        fakeDb.studentHealth.rows.push({ id: '99999999-9999-4999-8999-99999999bb01', tenantId: NORTHFIELD.id, studentId: '99999999-9999-4999-8999-99999999bb02', allergies: 'Peanuts', updatedByName: 'M. Ndzana', createdAt: now, updatedAt: now });
+        fakeDb.studentHealth.rows.push({ id: '99999999-9999-4999-8999-99999999bb03', tenantId: SUNRISE.id, studentId: '99999999-9999-4999-8999-99999999bb04', allergies: 'Penicillin', updatedByName: 'X', createdAt: now, updatedAt: now });
+
+        // The Super Admin's package: no secrets, no confidential data, only this school's rows.
+        const res = await http().get(`/api/platform/schools/${NORTHFIELD.id}/export`).set(sa).expect(200);
+        expect(res.headers['content-disposition']).toContain(`yese-northfield-${now.toISOString().slice(0, 10)}.json`);
+        const pkg = res.body;
+        expect(pkg).toMatchObject({ format: 'yese-school-export', version: 1, confidentialIncluded: false, school: { slug: 'northfield' } });
+        expect(pkg.data.User.length).toBeGreaterThan(0);
+        expect(pkg.data.User.every((u: any) => u.tenantId === NORTHFIELD.id)).toBe(true);
+        expect(pkg.data.Session).toBeUndefined();
+        expect(res.text).not.toContain('passwordHash');
+        expect(res.text).not.toContain(passwordHash);
+        expect(pkg.data.StudentHealth).toEqual([]);
+        expect(pkg.withheld.join(' ')).toContain('Health records');
+        await http().get('/api/platform/schools/99999999-9999-4999-8999-99999999bb09/export').set(sa).expect(404);
+
+        // The school's own package, by its management: confidential data included (they may see health records)...
+        for (const role of fakeDb.roles) {
+          if (role.archetype === 'admin') role.permissions = [...role.permissions, 'student.health.view', 'core.settings.manage'];
+        }
+        const { token } = await signIn('admin@northfield.school');
+        const admin = { 'X-Tenant': 'northfield', Authorization: `Bearer ${token}` };
+        await http().get(`/api/platform/schools/${NORTHFIELD.id}/export`).set(admin).expect(403);
+        const own = (await http().get('/api/school/export').set(admin).expect(200)).body;
+        expect(own).toMatchObject({ confidentialIncluded: true });
+        expect(own.data.StudentHealth.map((h: any) => h.allergies)).toEqual(['Peanuts']);
+        // ...not by a teacher.
+        const teacherToken = (await signIn('teacher@northfield.school')).token;
+        await http().get('/api/school/export').set({ 'X-Tenant': 'northfield', Authorization: `Bearer ${teacherToken}` }).expect(403);
+        expect(fakeDb.audit.filter((e) => e.action === 'tenant.exported').map((e) => (e.detail as any).by)).toEqual(['platform', 'school']);
       });
     });
 

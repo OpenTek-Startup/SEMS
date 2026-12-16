@@ -1,6 +1,8 @@
 "use client";
 
-import { day, money, useGetMySubscriptionQuery } from "@/lib/api/billingApi";
+import { useState } from "react";
+import { apiErrorMessage } from "@/lib/api/baseApi";
+import { day, money, packageName, saveDownload, useExportMySchoolDataMutation, useGetMySubscriptionQuery } from "@/lib/api/billingApi";
 import { PERMISSIONS, useCan } from "@/lib/auth/permissions";
 import { Badge } from "@/components/academic/academicUi";
 
@@ -45,6 +47,8 @@ export default function MySubscription() {
               />
               <Fact label="Next invoice" value={sub.data.billedUntil ? day(sub.data.billedUntil) : "Not scheduled yet"} />
             </section>
+
+            <SchoolData slug={sub.data.school.slug} />
 
             <section className="rounded-xl border border-line bg-white p-5">
               <h2 className="font-semibold">Invoices</h2>
@@ -97,5 +101,39 @@ function Fact({ label, value }: { label: string; value: string }) {
       <p className="text-xs text-muted">{label}</p>
       <p className="mt-1 font-semibold">{value}</p>
     </div>
+  );
+}
+
+/** Download everything the school holds in YESE as one JSON file (portability, own backup). */
+function SchoolData({ slug }: { slug: string }) {
+  const [exportData, exporting] = useExportMySchoolDataMutation();
+  const [message, setMessage] = useState<{ kind: "ok" | "error"; text: string } | null>(null);
+
+  async function download() {
+    setMessage(null);
+    try {
+      saveDownload(await exportData().unwrap(), packageName(slug));
+      setMessage({ kind: "ok", text: "Downloaded. Keep the file somewhere safe: it holds personal data of your students, parents and staff." });
+    } catch (err) {
+      setMessage({ kind: "error", text: apiErrorMessage(err) });
+    }
+  }
+
+  return (
+    <section className="rounded-xl border border-line bg-white p-5">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="max-w-2xl">
+          <h2 className="font-semibold">Your school&apos;s data</h2>
+          <p className="mt-1 text-sm text-muted">
+            Everything your school holds in YESE (students, classes, marks, fees, staff…) as one JSON file. Passwords and sign-in secrets are never in it;
+            health records are included only if you may see them. Document files are listed, not included.
+          </p>
+        </div>
+        <button type="button" onClick={() => void download()} disabled={exporting.isLoading} className="rounded-lg border border-line bg-white px-3 py-1.5 text-sm font-medium hover:bg-ground disabled:opacity-60">
+          {exporting.isLoading ? "Preparing…" : "Download all data"}
+        </button>
+      </div>
+      {message && <p className={`mt-2 text-sm ${message.kind === "error" ? "text-err" : "text-ok"}`}>{message.text}</p>}
+    </section>
   );
 }

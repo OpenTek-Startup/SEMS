@@ -118,6 +118,13 @@ export const billingApi = base.injectEndpoints({
       transformResponse: (r: ApiSuccess<PlatformInvoice>) => r.data,
       invalidatesTags: ["Billing"],
     }),
+    /** A school's data package (JSON), as an object URL to download. */
+    exportSchoolData: build.mutation<string, string>({
+      query: (schoolId) => ({ url: `/platform/schools/${schoolId}/export`, responseHandler: async (res: Response) => (res.ok ? URL.createObjectURL(await res.blob()) : res.json()) }),
+    }),
+    exportMySchoolData: build.mutation<string, void>({
+      query: () => ({ url: "/school/export", responseHandler: async (res: Response) => (res.ok ? URL.createObjectURL(await res.blob()) : res.json()) }),
+    }),
     getMySubscription: build.query<MySubscription, void>({
       query: () => "/school/subscription",
       transformResponse: (r: ApiSuccess<MySubscription>) => r.data,
@@ -134,9 +141,23 @@ export const {
   usePayPlatformInvoiceMutation,
   useVoidPlatformInvoiceMutation,
   useGetMySubscriptionQuery,
+  useExportSchoolDataMutation,
+  useExportMySchoolDataMutation,
 } = billingApi;
 
 /** 50000 -> "50 000 XAF" */
 export const money = (amount: number, currency = "XAF") => `${amount.toLocaleString("fr-FR").replace(/ | /g, " ")} ${currency}`;
 
 export const day = (iso: string) => new Date(`${iso}T00:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+
+/** Saves a downloaded package (object URL) under a file name, then frees it. */
+export function saveDownload(href: string, fileName: string) {
+  const a = document.createElement("a");
+  a.href = href;
+  a.download = fileName;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(href), 10_000);
+}
+
+/** yese-northfield-2026-12-16.json */
+export const packageName = (slug: string) => `yese-${slug}-${new Date().toISOString().slice(0, 10)}.json`;
