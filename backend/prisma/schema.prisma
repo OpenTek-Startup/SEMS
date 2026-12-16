@@ -236,6 +236,8 @@ model User {
   firstName          String     @map("first_name")
   lastName           String     @map("last_name")
   status             UserStatus @default(active)
+  /// Why a disabled account is disabled: left_school (the student left; enrolling again switches it back on) or manual (by an administrator: only an administrator switches it back on)
+  disabledReason     String?    @map("disabled_reason")
   isSuperAdmin       Boolean    @default(false) @map("is_super_admin")
   mustChangePassword Boolean    @default(false) @map("must_change_password")
   lastLoginAt        DateTime?  @map("last_login_at") @db.Timestamptz(3)

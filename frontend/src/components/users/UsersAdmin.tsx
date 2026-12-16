@@ -224,6 +224,11 @@ function UserRow(props: {
           >
             {disabled ? "Disabled" : "Active"}
           </span>
+          {disabled && (
+            <p className="mt-1 text-xs text-muted">
+              {user.disabledReason === "left_school" ? "Left the school: enrolling again switches it on" : "By an administrator"}
+            </p>
+          )}
           {user.mustChangePassword && !disabled && (
             <p className="mt-1 text-xs text-warn">Must change password</p>
           )}

@@ -37,6 +37,8 @@ export interface UserListItem {
   firstName: string;
   lastName: string;
   status: string;
+  /** a disabled account: left_school (the student left) or manual (an administrator) */
+  disabledReason: string | null;
   mustChangePassword: boolean;
   lastLoginAt: Date | null;
   createdAt: Date;
@@ -50,6 +52,7 @@ export interface UserListRow {
   firstName: string;
   lastName: string;
   status: string;
+  disabledReason?: string | null;
   mustChangePassword: boolean;
   lastLoginAt: Date | null;
   createdAt: Date;
@@ -63,6 +66,7 @@ export function toUserListItem(row: UserListRow): UserListItem {
     firstName: row.firstName,
     lastName: row.lastName,
     status: row.status,
+    disabledReason: row.status === 'disabled' ? (row.disabledReason ?? 'manual') : null,
     mustChangePassword: row.mustChangePassword,
     lastLoginAt: row.lastLoginAt,
     createdAt: row.createdAt,

@@ -4751,6 +4751,21 @@ describe('YESE API (e2e)', () => {
         const refused = await http().post('/api/auth/login').set('X-Tenant', 'northfield').send({ email: ada.email, password: 'AdaStudies2026' }).expect(403);
         expect(refused.body.error.code).toBe('ACCOUNT_DISABLED');
         expect(fakeDb.actions()).toContain('student.logins.created');
+        const adaUser = fakeDb.users.find((u) => u.email === ada.email)!;
+        expect(adaUser).toMatchObject({ status: 'disabled', disabledReason: 'left_school' });
+
+        // She comes back: enrolled again, her login works again.
+        const back = (await a.post('/enrollment', { sectionId: s.f1a.id, studentIds: [s.ada.id], enrolledOn: '2026-11-02' }).expect(201)).body.data[0];
+        await http().post('/api/auth/login').set('X-Tenant', 'northfield').send({ email: ada.email, password: 'AdaStudies2026' }).expect(200);
+
+        // An administrator disables her login: leaving and coming back again does not switch it on.
+        await a.patch(`/users/${adaUser.id}/status`, { status: 'disabled' }).expect(200);
+        expect(adaUser).toMatchObject({ status: 'disabled', disabledReason: 'manual' });
+        await a.post(`/enrollment/${back.id}/withdraw`, { reason: 'Second move' }).expect(201);
+        expect(adaUser.disabledReason).toBe('manual');
+        await a.post('/enrollment', { sectionId: s.f1a.id, studentIds: [s.ada.id], enrolledOn: '2026-11-20' }).expect(201);
+        expect(adaUser.status).toBe('disabled');
+        expect((await http().post('/api/auth/login').set('X-Tenant', 'northfield').send({ email: ada.email, password: 'AdaStudies2026' }).expect(403)).body.error.code).toBe('ACCOUNT_DISABLED');
       });
 
       it('homework (FR-AC-04): the teacher sets work for her own class; students hand in online; late, on paper and grades; parents follow', async () => {

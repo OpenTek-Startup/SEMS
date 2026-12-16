@@ -7,6 +7,8 @@ export interface SchoolUser {
   firstName: string;
   lastName: string;
   status: "active" | "disabled";
+  /** left_school: the student left (enrolling again switches it on); manual: an administrator */
+  disabledReason?: "left_school" | "manual" | null;
   mustChangePassword: boolean;
   lastLoginAt: string | null;
   createdAt: string;
