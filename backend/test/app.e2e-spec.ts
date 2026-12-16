@@ -1275,6 +1275,29 @@ describe('YESE API (e2e)', () => {
         await http().get('/api/platform/invoices').set(admin).expect(403);
 
         expect(fakeDb.actions()).toEqual(expect.arrayContaining(['tenant.invoice.issued', 'tenant.billing.changed', 'tenant.invoice.paid', 'tenant.invoice.voided']));
+
+        // Automatic suspension: an invoice unpaid 30 days after its due date suspends the school...
+        const day = (n: number) => new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + n));
+        const late = { id: '99999999-9999-4999-8999-99999999aa01', tenantId: NORTHFIELD.id, number: 'YESE-2020-00001', plan: 'standard', planName: 'Standard', cycle: 'monthly', periodStart: day(-50), periodEnd: day(-20), amount: 50000, status: 'open', dueOn: day(-36), issuedByName: 'YESE billing', createdAt: day(-50), updatedAt: day(-50) };
+        fakeDb.platformInvoices.rows.push({ ...late, paidOn: null, paymentReference: null, voidReason: null, settledByName: null });
+        Object.assign(north, { autoSuspend: true, autoSuspendPausedUntil: null });
+        expect(mine.suspendsOn).toBeNull();
+        expect((await http().put(`/api/platform/schools/${SUNRISE.id}/billing`).set(sa).send({ cycle: 'monthly', autoSuspend: false }).expect(200)).body.data).toMatchObject({ autoSuspend: false });
+        expect((await http().post('/api/platform/billing/run').set(sa).expect(200)).body.data.suspended).toEqual([NORTHFIELD.name]);
+        expect(north).toMatchObject({ status: 'suspended', suspendedReason: 'overdue' });
+        expect(fakeDb.audit.find((e) => e.action === 'tenant.suspended')).toMatchObject({ actorUserId: null, detail: expect.objectContaining({ reason: 'overdue', automatic: true, invoices: ['YESE-2020-00001'] }) });
+        // (its people are signed out and the school is closed)
+        expect([401, 403]).toContain((await http().get('/api/school/subscription').set(admin)).status);
+        // ...and paying it reactivates the school.
+        await http().post(`/api/platform/invoices/${late.id}/pay`).set(sa).send({ reference: 'BANK-LATE-7' }).expect(200);
+        expect(north).toMatchObject({ status: 'active', suspendedReason: null });
+        // Reactivated by hand: no new automatic suspension for 14 days.
+        fakeDb.platformInvoices.rows.push({ ...late, id: '99999999-9999-4999-8999-99999999aa02', number: 'YESE-2020-00002', periodStart: day(-49), paidOn: null, paymentReference: null, voidReason: null, settledByName: null });
+        expect((await http().post('/api/platform/billing/run').set(sa).expect(200)).body.data.suspended).toEqual([NORTHFIELD.name]);
+        await http().patch(`/api/platform/schools/${NORTHFIELD.id}/status`).set(sa).send({ status: 'active' }).expect(200);
+        expect(north.autoSuspendPausedUntil).toBeInstanceOf(Date);
+        expect((await http().post('/api/platform/billing/run').set(sa).expect(200)).body.data.suspended).toEqual([]);
+        expect(north.status).toBe('active');
       });
     });
 

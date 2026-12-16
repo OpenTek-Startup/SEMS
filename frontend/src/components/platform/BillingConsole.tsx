@@ -61,6 +61,7 @@ export default function BillingConsole() {
       const parts = [r.issued.length === 0 ? "No invoice was due." : `${r.issued.length} invoice${r.issued.length === 1 ? "" : "s"} issued.`];
       if (r.noPrice.length > 0) parts.push(`No price set (custom plan): ${r.noPrice.join(", ")}.`);
       if (r.busy.length > 0) parts.push(`Already being billed by another run: ${r.busy.join(", ")}.`);
+      if (r.suspended.length > 0) parts.push(`Suspended for an invoice unpaid 30 days after its due date: ${r.suspended.join(", ")}.`);
       setMessage({ kind: r.noPrice.length > 0 ? "error" : "ok", text: parts.join(" ") });
     } catch (err) {
       setMessage({ kind: "error", text: apiErrorMessage(err) });
@@ -77,7 +78,8 @@ export default function BillingConsole() {
             <h1 className="mt-1 text-[28px] leading-tight font-semibold">Billing</h1>
             <p className="mt-1 max-w-3xl text-sm text-muted">
               Each school is invoiced for its plan every month, quarter or year (a year costs ten months). Invoices are issued automatically once a day; trial
-              schools and suspended schools are not invoiced. An invoice is due 14 days after its period starts.
+              schools and suspended schools are not invoiced. An invoice is due 14 days after its period starts; still unpaid 30 days after that, it suspends
+              the school until it is paid (unless the school is exempted).
             </p>
           </div>
           <button type="button" className={smallPrimaryButton} disabled={running.isLoading} onClick={() => void runNow()}>
@@ -165,12 +167,13 @@ function SchoolRow({ school: s, onDone }: { school: SchoolBilling; onDone: (m: M
   const [editing, setEditing] = useState(false);
   const [cycle, setCycle] = useState<BillingCycle>(s.cycle);
   const [price, setPrice] = useState(s.price === null ? "" : String(s.price));
+  const [autoSuspend, setAutoSuspend] = useState(s.autoSuspend);
   const [save, saving] = useSetSchoolBillingMutation();
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     try {
-      const r = await save({ schoolId: s.school.id, cycle, price: price.trim() === "" ? null : Number(price) }).unwrap();
+      const r = await save({ schoolId: s.school.id, cycle, price: price.trim() === "" ? null : Number(price), autoSuspend }).unwrap();
       setEditing(false);
       onDone({ kind: "ok", text: `${r.school.name}: billed ${r.cycleName.toLowerCase()}${r.monthly === null ? ", no price yet" : `, ${money(r.monthly)} a month`}. Applies from the next invoice.` });
     } catch (err) {
@@ -185,9 +188,11 @@ function SchoolRow({ school: s, onDone }: { school: SchoolBilling; onDone: (m: M
           {s.school.name}
           {s.status !== "active" && (
             <span className="ml-2">
-              <Badge tone="muted">{s.status}</Badge>
+              <Badge tone="muted">{s.suspendedReason === "overdue" ? "suspended: unpaid invoice" : s.status}</Badge>
             </span>
           )}
+          {!s.autoSuspend && <span className="block text-xs text-muted">never suspended automatically</span>}
+          {s.autoSuspend && s.autoSuspendPausedUntil && <span className="block text-xs text-muted">automatic suspension paused until {day(s.autoSuspendPausedUntil)}</span>}
         </td>
         <td className="py-2 pr-3">{s.planName}</td>
         <td className="py-2 pr-3">{s.cycleName}</td>
@@ -203,6 +208,7 @@ function SchoolRow({ school: s, onDone }: { school: SchoolBilling; onDone: (m: M
             <>
               {money(s.open.amount)}
               {s.overdue.count > 0 && <span className="ml-1 text-xs font-semibold text-err">{s.overdue.count} overdue</span>}
+              {s.status === "active" && s.suspendsOn && <span className="block text-xs text-muted">suspends on {day(s.suspendsOn)} if unpaid</span>}
             </>
           )}
         </td>
@@ -227,6 +233,10 @@ function SchoolRow({ school: s, onDone }: { school: SchoolBilling; onDone: (m: M
               <label className="text-xs text-muted">
                 Own monthly price (XAF)
                 <input className={`${inputClass} mt-1 block w-40`} type="number" min={0} step={1} placeholder="the plan's" value={price} onChange={(e) => setPrice(e.target.value)} />
+              </label>
+              <label className="flex items-center gap-2 self-center text-xs">
+                <input type="checkbox" checked={autoSuspend} onChange={(e) => setAutoSuspend(e.target.checked)} />
+                Suspend automatically when an invoice is unpaid 30 days after its due date
               </label>
               <button type="submit" className={smallPrimaryButton} disabled={saving.isLoading}>
                 Save
@@ -273,7 +283,8 @@ function InvoiceRow({ invoice: i, onDone }: { invoice: PlatformInvoice; onDone: 
             {i.school && <span> · {i.school.name}</span>}
           </p>
           <p className="text-xs text-muted">
-            {i.planName}, {i.cycleName.toLowerCase()}: {day(i.periodStart)} to {day(i.periodLast)} · due {day(i.dueOn)} · issued by {i.issuedByName}
+            {i.planName}, {i.cycleName.toLowerCase()}: {day(i.periodStart)} to {day(i.periodLast)} · due {day(i.dueOn)}
+            {i.suspendsOn && i.overdue && ` · suspends the school from ${day(i.suspendsOn)}`} · issued by {i.issuedByName}
           </p>
           {i.status === "paid" && (
             <p className="text-xs text-muted">

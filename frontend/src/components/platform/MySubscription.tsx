@@ -33,7 +33,8 @@ export default function MySubscription() {
             {sub.data.overdue.count > 0 && (
               <p role="alert" className="rounded-lg bg-err-bg p-4 text-sm text-err">
                 {sub.data.overdue.count} invoice{sub.data.overdue.count === 1 ? " is" : "s are"} overdue ({money(sub.data.overdue.amount, sub.data.currency)}). Please settle{" "}
-                {sub.data.overdue.count === 1 ? "it" : "them"} to keep your school&apos;s access.
+                {sub.data.overdue.count === 1 ? "it" : "them"} to keep your school&apos;s access
+                {sub.data.suspendsOn ? `: unpaid, YESE is suspended for everyone at your school from ${day(sub.data.suspendsOn)}.` : "."}
               </p>
             )}
             <section className="grid gap-3 sm:grid-cols-3">
@@ -57,6 +58,7 @@ export default function MySubscription() {
                         <p className="font-mono font-medium">{i.number}</p>
                         <p className="text-xs text-muted">
                           {i.planName}: {day(i.periodStart)} to {day(i.periodLast)} · due {day(i.dueOn)}
+                          {i.status === "open" && i.overdue && i.suspendsOn && ` · access suspended from ${day(i.suspendsOn)} if unpaid`}
                         </p>
                         {i.status === "paid" && (
                           <p className="text-xs text-muted">

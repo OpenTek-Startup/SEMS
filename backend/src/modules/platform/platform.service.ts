@@ -1,5 +1,6 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { hash } from '@node-rs/argon2';
+import type { Prisma } from '../../generated/prisma/client';
 import { AuditService } from '../../core/audit/audit.service';
 import { normalizeEmail } from '../../core/auth/auth-rules';
 import type { AuthContext } from '../../core/auth/auth.types';
@@ -9,6 +10,7 @@ import { TenantDirectory } from '../../core/tenancy/tenant-directory.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { OPENING_CREDITS } from '../notifications/credit-rules';
 import { generateTemporaryPassword } from '../users/user-rules';
+import { addDays, SUSPENSION_PAUSE_DAYS } from './billing-rules';
 import type { CreateSchoolDto } from './dto/platform.dto';
 import { checkSlug, cleanText, normalizeSlug, permissionIdsFor } from './platform-rules';
 
@@ -135,14 +137,39 @@ export class PlatformService {
     status: 'active' | 'suspended',
     ipAddress: string | null,
   ): Promise<SchoolModules> {
-    const tenant = await this.prisma.tenant.findUnique({
-      where: { id: tenantId },
-      select: { id: true, slug: true, status: true },
-    });
-    if (!tenant) throw new NotFoundException({ code: 'SCHOOL_NOT_FOUND', message: 'No such school.' });
-    if (tenant.status === status) return this.registry.school(tenantId);
+    await this.changeStatus(tenantId, status, { reason: 'manual', actorUserId: actor.userId, ipAddress });
+    return this.registry.school(tenantId);
+  }
 
-    await this.prisma.tenant.update({ where: { id: tenantId }, data: { status } });
+  /**
+   * Suspends or reactivates a school: by the Super Admin (reason "manual") or
+   * by billing for an unpaid invoice (reason "overdue", actor null).
+   * Suspending signs everyone out. Reactivating by hand a school that billing
+   * suspended pauses automatic suspension for SUSPENSION_PAUSE_DAYS, so the
+   * school is not suspended again at the next run. Returns false when the
+   * school already had that status.
+   */
+  async changeStatus(
+    tenantId: string,
+    status: 'active' | 'suspended',
+    how: { reason: 'manual' | 'overdue'; actorUserId: string | null; ipAddress: string | null; detail?: Prisma.InputJsonObject },
+  ): Promise<boolean> {
+    const tenant = (await this.prisma.tenant.findUnique({
+      where: { id: tenantId },
+      select: { id: true, slug: true, status: true, suspendedReason: true },
+    })) as { id: string; slug: string; status: string; suspendedReason: string | null } | null;
+    if (!tenant) throw new NotFoundException({ code: 'SCHOOL_NOT_FOUND', message: 'No such school.' });
+    if (tenant.status === status) return false;
+
+    const pauseAfterManualReactivation = status === 'active' && how.reason === 'manual' && tenant.suspendedReason === 'overdue';
+    await this.prisma.tenant.update({
+      where: { id: tenantId },
+      data: {
+        status,
+        suspendedReason: status === 'suspended' ? how.reason : null,
+        ...(pauseAfterManualReactivation ? { autoSuspendPausedUntil: addDays(new Date(), SUSPENSION_PAUSE_DAYS) } : {}),
+      },
+    });
     if (status === 'suspended') {
       await this.prisma.session.updateMany({
         where: { tenantId, revokedAt: null },
@@ -154,14 +181,19 @@ export class PlatformService {
     await this.audit.record({
       action: status === 'suspended' ? 'tenant.suspended' : 'tenant.reactivated',
       tenantId,
-      actorUserId: actor.userId,
+      actorUserId: how.actorUserId,
       entity: 'tenant',
       entityId: tenantId,
-      detail: { slug: tenant.slug },
-      ipAddress,
+      detail: {
+        slug: tenant.slug,
+        reason: status === 'suspended' ? how.reason : tenant.suspendedReason,
+        automatic: how.actorUserId === null,
+        ...(pauseAfterManualReactivation ? { automaticSuspensionPausedDays: SUSPENSION_PAUSE_DAYS } : {}),
+        ...(how.detail ?? {}),
+      },
+      ipAddress: how.ipAddress,
     });
-
-    return this.registry.school(tenantId);
+    return true;
   }
 
   private slugTaken(slug: string) {

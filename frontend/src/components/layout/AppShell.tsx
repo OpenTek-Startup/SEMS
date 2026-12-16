@@ -12,6 +12,7 @@ import { useAppSelector } from "@/store/hooks";
 import GlobalSearch from "@/components/layout/GlobalSearch";
 import NotificationBell from "@/components/layout/NotificationBell";
 import SupportBanner from "@/components/support/SupportBanner";
+import SubscriptionNotice from "@/components/platform/SubscriptionNotice";
 import { useTier } from "@/lib/tiers";
 
 type NavItem = {
@@ -251,6 +252,7 @@ export default function AppShell({ children }: { children: ReactNode }) {
           </div>
         </header>
         <SupportBanner user={user} />
+        {!user.isSuperAdmin && !user.support && <SubscriptionNotice />}
         {user.mfa?.required && !user.mfa.enabled && !user.support && pathname !== "/security" && (
           <div role="status" className="border-b border-warn/30 bg-warn-bg px-4 py-2.5 text-sm text-warn sm:px-8 print:hidden">
             Your school requires two-step verification for people who handle money. Until you set it up, your finance permissions are paused.{" "}

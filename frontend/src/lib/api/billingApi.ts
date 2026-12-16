@@ -22,6 +22,14 @@ export interface BillingSettings {
   periodAmount: number | null;
   /** the next period starts (and is invoiced) on this day; null: on the next run */
   billedUntil: string | null;
+  /** why a suspended school is suspended: manual (Super Admin) or overdue (unpaid invoice) */
+  suspendedReason: "manual" | "overdue" | null;
+  /** an unpaid invoice suspends the school (false: exempted) */
+  autoSuspend: boolean;
+  /** after a manual reactivation, no automatic suspension until this day */
+  autoSuspendPausedUntil: string | null;
+  /** the day an unpaid invoice suspends the school (null: none open, or exempted) */
+  suspendsOn: string | null;
 }
 
 export interface SchoolBilling extends BillingSettings {
@@ -42,6 +50,8 @@ export interface PlatformInvoice {
   status: "open" | "paid" | "void";
   overdue: boolean;
   dueOn: string;
+  /** from this day this unpaid invoice suspends the school */
+  suspendsOn: string | null;
   paidOn: string | null;
   paymentReference: string | null;
   voidReason: string | null;
@@ -61,6 +71,8 @@ export interface BillingRun {
   issued: { number: string; school: string; amount: number; periodStart: string }[];
   noPrice: string[];
   busy: string[];
+  /** schools suspended by this run for an unpaid invoice */
+  suspended: string[];
 }
 
 export interface MySubscription extends BillingSettings {
@@ -91,7 +103,7 @@ export const billingApi = base.injectEndpoints({
       transformResponse: (r: ApiSuccess<BillingRun>) => r.data,
       invalidatesTags: ["Billing"],
     }),
-    setSchoolBilling: build.mutation<SchoolBilling, { schoolId: string; cycle: BillingCycle; price: number | null }>({
+    setSchoolBilling: build.mutation<SchoolBilling, { schoolId: string; cycle: BillingCycle; price: number | null; autoSuspend: boolean }>({
       query: ({ schoolId, ...body }) => ({ url: `/platform/schools/${schoolId}/billing`, method: "PUT", body }),
       transformResponse: (r: ApiSuccess<SchoolBilling>) => r.data,
       invalidatesTags: ["Billing"],

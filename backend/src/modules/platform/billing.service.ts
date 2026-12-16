@@ -14,12 +14,17 @@ import {
   invoiceNumber,
   invoiceSeq,
   isOverdue,
+  maySuspend,
   monthlyPrice,
+  nextSuspension,
   periodAmount,
   periodsDue,
+  suspendingInvoices,
+  suspendsOn,
 } from './billing-rules';
 import type { BillingSettingsDto, SettleInvoiceDto, VoidInvoiceDto } from './dto/billing.dto';
 import { planName } from './platform-rules';
+import { PlatformService } from './platform.service';
 
 const isUniqueViolation = (err: unknown) => typeof err === 'object' && err !== null && (err as { code?: string }).code === 'P2002';
 const isoDay = (d: Date | null | undefined) => (d ? d.toISOString().slice(0, 10) : null);
@@ -33,6 +38,9 @@ interface TenantRow {
   billingCycle: string | null;
   billingPrice: number | null;
   billedUntil: Date | null;
+  suspendedReason: string | null;
+  autoSuspend: boolean;
+  autoSuspendPausedUntil: Date | null;
 }
 
 interface InvoiceRow {
@@ -55,7 +63,19 @@ interface InvoiceRow {
   createdAt: Date;
 }
 
-const TENANT_SELECT = { id: true, slug: true, name: true, status: true, plan: true, billingCycle: true, billingPrice: true, billedUntil: true } as const;
+const TENANT_SELECT = {
+  id: true,
+  slug: true,
+  name: true,
+  status: true,
+  plan: true,
+  billingCycle: true,
+  billingPrice: true,
+  billedUntil: true,
+  suspendedReason: true,
+  autoSuspend: true,
+  autoSuspendPausedUntil: true,
+} as const;
 
 interface Issued {
   id: string;
@@ -73,6 +93,8 @@ export interface BillingRun {
   noPrice: string[];
   /** schools another run was billing at the same moment */
   busy: string[];
+  /** schools suspended by this run for an unpaid invoice */
+  suspended: string[];
 }
 
 /**
@@ -92,6 +114,7 @@ export class BillingService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
+    private readonly platform: PlatformService,
   ) {}
 
   // ------------------------------------------------------------------- run
@@ -102,7 +125,7 @@ export class BillingService {
   }
 
   async run(today: Date, byName: string, actorUserId: string | null, ip: string | null): Promise<BillingRun> {
-    const out: BillingRun = { issued: [], noPrice: [], busy: [] };
+    const out: BillingRun = { issued: [], noPrice: [], busy: [], suspended: [] };
     const made: Issued[] = [];
     const tenants = (await this.prisma.tenant.findMany({ select: TENANT_SELECT, orderBy: { name: 'asc' } })) as TenantRow[];
     for (const t of tenants) {
@@ -132,8 +155,46 @@ export class BillingService {
         ipAddress: ip,
       });
     }
-    if (out.issued.length > 0 || out.noPrice.length > 0) this.logger.log(`Billing run: ${out.issued.length} invoice(s) issued; no price: ${out.noPrice.join(', ') || 'none'}`);
+    out.suspended = await this.suspendUnpaid(today);
+    if (out.issued.length > 0 || out.noPrice.length > 0 || out.suspended.length > 0) {
+      this.logger.log(`Billing run: ${out.issued.length} invoice(s) issued; no price: ${out.noPrice.join(', ') || 'none'}; suspended: ${out.suspended.join(', ') || 'none'}`);
+    }
     return out;
+  }
+
+  /**
+   * Suspends the schools with an invoice still unpaid SUSPEND_AFTER_DAYS
+   * after its due date (FR-PL-02), unless exempted or within a pause after a
+   * manual reactivation. Paying or voiding the invoice reactivates them.
+   */
+  private async suspendUnpaid(today: Date): Promise<string[]> {
+    const open = (await this.prisma.platformInvoice.findMany({ where: { status: 'open' } })) as InvoiceRow[];
+    const late = suspendingInvoices(open, today);
+    if (late.length === 0) return [];
+    const ids = new Set(late.map((i) => i.tenantId));
+    const tenants = ((await this.prisma.tenant.findMany({ where: { id: { in: [...ids] } }, select: TENANT_SELECT })) as TenantRow[]).filter((t) => ids.has(t.id));
+    const suspended: string[] = [];
+    for (const t of tenants) {
+      if (!maySuspend(t, today)) continue;
+      const mine = late.filter((i) => i.tenantId === t.id);
+      const done = await this.platform.changeStatus(t.id, 'suspended', {
+        reason: 'overdue',
+        actorUserId: null,
+        ipAddress: null,
+        detail: { invoices: mine.map((i) => i.number), owed: mine.reduce((sum, i) => sum + i.amount, 0) },
+      });
+      if (done) suspended.push(t.name);
+    }
+    return suspended;
+  }
+
+  /** After a payment or a void: a school suspended for non-payment with nothing left that suspends it is reactivated. */
+  private async reactivateIfSettled(tenantId: string, today: Date) {
+    const t = (await this.prisma.tenant.findUnique({ where: { id: tenantId }, select: TENANT_SELECT })) as TenantRow | null;
+    if (!t || t.status !== 'suspended' || t.suspendedReason !== 'overdue') return;
+    const open = (await this.prisma.platformInvoice.findMany({ where: { tenantId, status: 'open' } })) as InvoiceRow[];
+    if (suspendingInvoices(open, today).length > 0) return;
+    await this.platform.changeStatus(tenantId, 'active', { reason: 'overdue', actorUserId: null, ipAddress: null, detail: { settled: true } });
   }
 
   /** One school's due periods in one transaction: invoices for those with something to pay, then billedUntil moves on. */
@@ -183,7 +244,7 @@ export class BillingService {
     const invoices = (await this.prisma.platformInvoice.findMany({ where: { status: 'open' } })) as InvoiceRow[];
     const schools = tenants.map((t) => {
       const mine = invoices.filter((i) => i.tenantId === t.id);
-      return { ...this.settingsView(t), open: this.sum(mine), overdue: this.sum(mine.filter((i) => isOverdue(i, today))) };
+      return { ...this.settingsView(t, mine), open: this.sum(mine), overdue: this.sum(mine.filter((i) => isOverdue(i, today))) };
     });
     const year = dayOf(today).getUTCFullYear();
     const paid = (await this.prisma.platformInvoice.findMany({ where: { status: 'paid', paidOn: { gte: new Date(Date.UTC(year, 0, 1)) } }, select: { amount: true } })) as { amount: number }[];
@@ -212,18 +273,23 @@ export class BillingService {
     const price = dto.price ?? null;
     const problem = checkBillingSettings(dto.cycle, price);
     if (problem) throw new BadRequestException(problem);
-    const after = (await this.prisma.tenant.update({ where: { id: tenantId }, data: { billingCycle: dto.cycle, billingPrice: price }, select: TENANT_SELECT })) as TenantRow;
+    const autoSuspend = dto.autoSuspend ?? t.autoSuspend;
+    const after = (await this.prisma.tenant.update({
+      where: { id: tenantId },
+      data: { billingCycle: dto.cycle, billingPrice: price, autoSuspend },
+      select: TENANT_SELECT,
+    })) as TenantRow;
     await this.audit.record({
       action: 'tenant.billing.changed',
       tenantId,
       actorUserId: actor.userId,
       entity: 'tenant',
       entityId: tenantId,
-      detail: { before: { cycle: cycleOf(t.billingCycle), price: t.billingPrice }, after: { cycle: dto.cycle, price } },
+      detail: { before: { cycle: cycleOf(t.billingCycle), price: t.billingPrice, autoSuspend: t.autoSuspend }, after: { cycle: dto.cycle, price, autoSuspend } },
       ipAddress: ip,
     });
     const open = (await this.prisma.platformInvoice.findMany({ where: { tenantId, status: 'open' } })) as InvoiceRow[];
-    return { ...this.settingsView(after), open: this.sum(open), overdue: this.sum(open.filter((i) => isOverdue(i, today))) };
+    return { ...this.settingsView(after, open), open: this.sum(open), overdue: this.sum(open.filter((i) => isOverdue(i, today))) };
   }
 
   async settle(actor: AuthContext, id: string, dto: SettleInvoiceDto, ip: string | null, today: Date) {
@@ -248,6 +314,7 @@ export class BillingService {
       detail: { number: inv.number, amount: inv.amount, reference: dto.reference.trim(), paidOn: isoDay(paidOn) },
       ipAddress: ip,
     });
+    await this.reactivateIfSettled(inv.tenantId, today);
     return this.invoiceView(row, today);
   }
 
@@ -266,6 +333,7 @@ export class BillingService {
       detail: { number: inv.number, amount: inv.amount, reason: dto.reason.trim() },
       ipAddress: ip,
     });
+    await this.reactivateIfSettled(inv.tenantId, today);
     return this.invoiceView(row, today);
   }
 
@@ -277,8 +345,9 @@ export class BillingService {
     if (!t) throw new NotFoundException({ code: 'SCHOOL_NOT_FOUND', message: 'No such school.' });
     const invoices = (await this.invoices(today, 'all', tenantId)).map(({ school: _school, ...i }) => i);
     const open = invoices.filter((i) => i.status === 'open');
+    const openRows = (await this.prisma.platformInvoice.findMany({ where: { tenantId, status: 'open' } })) as InvoiceRow[];
     return {
-      ...this.settingsView(t),
+      ...this.settingsView(t, openRows),
       currency: CURRENCY,
       open: { count: open.length, amount: open.reduce((s, i) => s + i.amount, 0) },
       overdue: { count: open.filter((i) => i.overdue).length, amount: open.filter((i) => i.overdue).reduce((s, i) => s + i.amount, 0) },
@@ -303,7 +372,7 @@ export class BillingService {
     return { count: rows.length, amount: rows.reduce((t, i) => t + i.amount, 0) };
   }
 
-  private settingsView(t: TenantRow) {
+  private settingsView(t: TenantRow, open: InvoiceRow[] = []) {
     const plan = t.plan ?? 'standard';
     const cycle = cycleOf(t.billingCycle);
     const monthly = monthlyPrice(plan, t.billingPrice);
@@ -321,6 +390,12 @@ export class BillingService {
       periodAmount: monthly === null ? null : periodAmount(monthly, cycle),
       /** the next period starts (and is invoiced) on this day; null: on the next run */
       billedUntil: isoDay(t.billedUntil),
+      /** suspended: manual (Super Admin) or overdue (unpaid invoice) */
+      suspendedReason: t.status === 'suspended' ? (t.suspendedReason ?? 'manual') : null,
+      autoSuspend: t.autoSuspend,
+      autoSuspendPausedUntil: isoDay(t.autoSuspendPausedUntil),
+      /** the day an unpaid invoice suspends the school (null: none open, or exempted) */
+      suspendsOn: t.autoSuspend ? isoDay(nextSuspension(open)) : null,
     };
   }
 
@@ -341,6 +416,8 @@ export class BillingService {
       status: i.status as 'open' | 'paid' | 'void',
       overdue: isOverdue(i, today),
       dueOn: isoDay(i.dueOn)!,
+      /** from this day an unpaid invoice suspends the school */
+      suspendsOn: i.status === 'open' ? isoDay(suspendsOn(i.dueOn)) : null,
       paidOn: isoDay(i.paidOn),
       paymentReference: i.paymentReference,
       voidReason: i.voidReason,

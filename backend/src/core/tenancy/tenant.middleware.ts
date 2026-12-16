@@ -50,7 +50,10 @@ export class TenantMiddleware implements NestMiddleware {
     if (tenant.status === 'suspended') {
       throw new ForbiddenException({
         code: 'SCHOOL_SUSPENDED',
-        message: 'This school account is suspended. Contact OpenTek support.',
+        message:
+          tenant.suspendedReason === 'overdue'
+            ? "This school's YESE subscription is suspended because an invoice is unpaid. The school's management can settle it with OpenTek support to restore access."
+            : 'This school account is suspended. Contact OpenTek support.',
       });
     }
 
