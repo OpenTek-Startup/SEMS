@@ -53,6 +53,12 @@ export class MobileMoneyController {
     return this.momo.operatorOf(phone.slice(0, 25));
   }
 
+  /** A student's own payments, for their parent, the student or the desk. */
+  @Get('students/:studentId/requests')
+  forStudent(@CurrentAuth() auth: AuthContext, @Param('studentId', ParseUUIDPipe) studentId: string) {
+    return this.momo.forStudent(auth, studentId);
+  }
+
   @Get('requests')
   @RequirePermission('finance.report.view')
   list(@Query() q: RequestsQueryDto) {

@@ -1850,7 +1850,7 @@ model Notification {
   tenantId    String    @map("tenant_id") @db.Uuid
   userId      String    @map("user_id") @db.Uuid
   broadcastId String?   @map("broadcast_id") @db.Uuid
-  /// emergency, absence, fee_reminder, general
+  /// emergency, absence, fee_reminder, general, payment
   category    String
   title       String
   body        String

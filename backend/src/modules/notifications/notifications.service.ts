@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, HttpException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, HttpException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import type { Prisma } from '../../generated/prisma/client';
 import { AuditService } from '../../core/audit/audit.service';
 import type { AuthContext } from '../../core/auth/auth.types';
@@ -134,6 +134,8 @@ const nameOf = (p: { firstName: string; lastName: string }) => `${p.firstName} $
  */
 @Injectable()
 export class NotificationsService {
+  private readonly logger = new Logger('Notifications');
+
   constructor(
     private readonly tdb: TenantPrismaService,
     private readonly audit: AuditService,
@@ -182,6 +184,22 @@ export class NotificationsService {
   // ---------------------------------------------------------------- send
 
   /** The school's message credits and their latest movements (FR-PL-04). */
+  /**
+   * A notice in the bell of the given people only (e.g. "your Mobile Money
+   * payment was received"). In-app only: nothing is sent outside and no
+   * message credit is used. Never throws: a notice is not worth failing the
+   * work that caused it.
+   */
+  async notifyPeople(tenantId: string, userIds: string[], notice: { category: string; title: string; body: string }) {
+    for (const userId of [...new Set(userIds)]) {
+      try {
+        await this.db.notification.create({ data: { tenantId, userId, broadcastId: null, category: notice.category, title: notice.title.slice(0, 200), body: notice.body.slice(0, 1000) } });
+      } catch (err) {
+        this.logger.warn(`Notice to ${userId} not saved: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
+  }
+
   async credits() {
     const tenantId = this.requireSchool();
     const [tenant, movements] = await Promise.all([

@@ -92,6 +92,12 @@ export const mobileMoneyApi = base.injectEndpoints({
       invalidatesTags: ["MobileMoney"],
     }),
     /** Polled while pending: each read asks the provider again. */
+    /** A student's own Mobile Money payments, newest first (portal and desk). */
+    getStudentMomoRequests: build.query<MomoRequest[], string>({
+      query: (studentId) => `/mobile-money/students/${studentId}/requests`,
+      transformResponse: unwrap<MomoRequest[]>,
+      providesTags: ["MobileMoney"],
+    }),
     getMomoRequest: build.query<MomoRequest, string>({
       query: (id) => `/mobile-money/requests/${id}`,
       transformResponse: unwrap<MomoRequest>,
@@ -141,6 +147,7 @@ export const mobileMoneyApi = base.injectEndpoints({
 
 export const {
   useGetMomoOptionsQuery,
+  useGetStudentMomoRequestsQuery,
   useLazyGetOperatorOfQuery,
   useStartMomoMutation,
   useGetMomoRequestQuery,

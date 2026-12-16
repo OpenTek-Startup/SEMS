@@ -2911,6 +2911,18 @@ describe('YESE API (e2e)', () => {
         expect((await a.get(`/finance/statement?studentId=${s.ada.id}`).expect(200)).body.data.balance).toBe(0);
         await mum.get('/mobile-money/requests').expect(403);
 
+        // The parent follows the child's own payments: received (with the receipt), not completed (with the reason).
+        const history = (await mum.get(`/mobile-money/students/${s.ada.id}/requests`).expect(200)).body.data;
+        expect(history.map((r: any) => [r.amount, r.status])).toEqual(expect.arrayContaining([[20000, 'successful'], [5000, 'failed'], [30000, 'successful']]));
+        expect(history.find((r: any) => r.amount === 20000).receipt).toMatchObject({ receiptNumber: 'RC-2026-00001' });
+        expect((await teacher.get(`/mobile-money/students/${s.ada.id}/requests`).expect(403)).body.error.code).toBe('NOT_YOUR_STUDENT');
+
+        // Whoever started a payment is told in the bell how it ended (in-app only: no message credit used).
+        const notices = (userId: string) => fakeDb.notifications.rows.filter((n) => n.userId === userId && n.category === 'payment').map((n) => n.title);
+        expect(notices(mother.id).sort()).toEqual(['Payment did not go through', 'Payment received: 20 000 XAF']);
+        expect(fakeDb.notifications.rows.find((n) => n.userId === mother.id && n.title === 'Payment received: 20 000 XAF')!.body).toContain('Receipt RC-2026-00001');
+        expect(notices(fakeDb.users.find((u) => u.email === 'admin@northfield.school')!.id)).toEqual(['Payment received: 30 000 XAF']);
+
         // The portal can be closed: then only the bursar starts requests.
         await a.put('/mobile-money/account', { provider: 'simulator', environment: 'sandbox', enabled: true, portal: false }).expect(200);
         expect((await mum.get(`/mobile-money/options?studentId=${s.ada.id}`).expect(200)).body.data.open).toBe(false);
