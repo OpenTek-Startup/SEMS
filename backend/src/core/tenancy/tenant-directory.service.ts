@@ -24,7 +24,7 @@ export class TenantDirectory {
 
     const row = await this.prisma.tenant.findUnique({
       where: { slug },
-      select: { id: true, slug: true, name: true, type: true, status: true },
+      select: { id: true, slug: true, name: true, type: true, status: true, suspendedReason: true },
     });
     const tenant: TenantInfo | null = row ?? null;
     this.cache.set(slug, { tenant, expires: Date.now() + CACHE_TTL_MS });

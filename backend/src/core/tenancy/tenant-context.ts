@@ -7,6 +7,8 @@ export interface TenantInfo {
   name: string;
   type: 'primary' | 'secondary' | 'university';
   status: 'active' | 'suspended';
+  /** why a suspended school is suspended: manual | overdue (unpaid invoice) */
+  suspendedReason?: string | null;
 }
 
 export interface TenantContext {

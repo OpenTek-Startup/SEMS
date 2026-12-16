@@ -1,6 +1,8 @@
 "use client";
 
-import { day, money, useGetMySubscriptionQuery } from "@/lib/api/billingApi";
+import { useState } from "react";
+import { apiErrorMessage } from "@/lib/api/baseApi";
+import { day, money, packageName, saveDownload, useExportMySchoolDataMutation, useGetMySubscriptionQuery } from "@/lib/api/billingApi";
 import { PERMISSIONS, useCan } from "@/lib/auth/permissions";
 import { Badge } from "@/components/academic/academicUi";
 
@@ -33,7 +35,8 @@ export default function MySubscription() {
             {sub.data.overdue.count > 0 && (
               <p role="alert" className="rounded-lg bg-err-bg p-4 text-sm text-err">
                 {sub.data.overdue.count} invoice{sub.data.overdue.count === 1 ? " is" : "s are"} overdue ({money(sub.data.overdue.amount, sub.data.currency)}). Please settle{" "}
-                {sub.data.overdue.count === 1 ? "it" : "them"} to keep your school&apos;s access.
+                {sub.data.overdue.count === 1 ? "it" : "them"} to keep your school&apos;s access
+                {sub.data.suspendsOn ? `: unpaid, YESE is suspended for everyone at your school from ${day(sub.data.suspendsOn)}.` : "."}
               </p>
             )}
             <section className="grid gap-3 sm:grid-cols-3">
@@ -44,6 +47,8 @@ export default function MySubscription() {
               />
               <Fact label="Next invoice" value={sub.data.billedUntil ? day(sub.data.billedUntil) : "Not scheduled yet"} />
             </section>
+
+            <SchoolData slug={sub.data.school.slug} />
 
             <section className="rounded-xl border border-line bg-white p-5">
               <h2 className="font-semibold">Invoices</h2>
@@ -57,6 +62,7 @@ export default function MySubscription() {
                         <p className="font-mono font-medium">{i.number}</p>
                         <p className="text-xs text-muted">
                           {i.planName}: {day(i.periodStart)} to {day(i.periodLast)} · due {day(i.dueOn)}
+                          {i.status === "open" && i.overdue && i.suspendsOn && ` · access suspended from ${day(i.suspendsOn)} if unpaid`}
                         </p>
                         {i.status === "paid" && (
                           <p className="text-xs text-muted">
@@ -95,5 +101,39 @@ function Fact({ label, value }: { label: string; value: string }) {
       <p className="text-xs text-muted">{label}</p>
       <p className="mt-1 font-semibold">{value}</p>
     </div>
+  );
+}
+
+/** Download everything the school holds in YESE as one JSON file (portability, own backup). */
+function SchoolData({ slug }: { slug: string }) {
+  const [exportData, exporting] = useExportMySchoolDataMutation();
+  const [message, setMessage] = useState<{ kind: "ok" | "error"; text: string } | null>(null);
+
+  async function download() {
+    setMessage(null);
+    try {
+      saveDownload(await exportData().unwrap(), packageName(slug));
+      setMessage({ kind: "ok", text: "Downloaded. Keep the file somewhere safe: it holds personal data of your students, parents and staff." });
+    } catch (err) {
+      setMessage({ kind: "error", text: apiErrorMessage(err) });
+    }
+  }
+
+  return (
+    <section className="rounded-xl border border-line bg-white p-5">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="max-w-2xl">
+          <h2 className="font-semibold">Your school&apos;s data</h2>
+          <p className="mt-1 text-sm text-muted">
+            Everything your school holds in YESE (students, classes, marks, fees, staff…) as one JSON file. Passwords and sign-in secrets are never in it;
+            health records are included only if you may see them. Document files are listed, not included.
+          </p>
+        </div>
+        <button type="button" onClick={() => void download()} disabled={exporting.isLoading} className="rounded-lg border border-line bg-white px-3 py-1.5 text-sm font-medium hover:bg-ground disabled:opacity-60">
+          {exporting.isLoading ? "Preparing…" : "Download all data"}
+        </button>
+      </div>
+      {message && <p className={`mt-2 text-sm ${message.kind === "error" ? "text-err" : "text-ok"}`}>{message.text}</p>}
+    </section>
   );
 }

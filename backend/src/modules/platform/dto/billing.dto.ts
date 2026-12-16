@@ -1,4 +1,4 @@
-import { IsIn, IsInt, IsOptional, IsString, Matches, MaxLength } from 'class-validator';
+import { IsBoolean, IsIn, IsInt, IsOptional, IsString, Matches, MaxLength } from 'class-validator';
 import { BILLING_CYCLES } from '../billing-rules';
 
 /** A school's billing settings (FR-PL-02). */
@@ -10,6 +10,11 @@ export class BillingSettingsDto {
   @IsOptional()
   @IsInt({ message: 'The price is a whole number of francs.' })
   price?: number | null;
+
+  /** false: an unpaid invoice never suspends this school. Absent: unchanged. */
+  @IsOptional()
+  @IsBoolean()
+  autoSuspend?: boolean;
 }
 
 /** Marking an invoice paid. */

@@ -127,3 +127,31 @@ export function checkVoid(status: string, reason: string): Problem | null {
   if (reason.trim().length < 10) return { code: 'REASON_REQUIRED', message: 'Give the reason for voiding (at least 10 characters).' };
   return null;
 }
+
+// ------------------------------------------------------------ automatic suspension
+
+/** An invoice still open this many days after its due date suspends the school (unless exempted). */
+export const SUSPEND_AFTER_DAYS = 30;
+/** After the Super Admin reactivates a school suspended for non-payment, it is not suspended again for this long. */
+export const SUSPENSION_PAUSE_DAYS = 14;
+
+/** The day from which an unpaid invoice suspends the school. */
+export const suspendsOn = (dueOn: Date) => addDays(dueOn, SUSPEND_AFTER_DAYS);
+
+/** The open invoices that suspend the school today. */
+export function suspendingInvoices<T extends { status: string; dueOn: Date }>(invoices: T[], today: Date): T[] {
+  const t = dayOf(today).getTime();
+  return invoices.filter((i) => i.status === 'open' && t >= suspendsOn(i.dueOn).getTime());
+}
+
+/** The earliest day an open invoice will suspend the school (null: none open). */
+export function nextSuspension(invoices: { status: string; dueOn: Date }[]): Date | null {
+  const days = invoices.filter((i) => i.status === 'open').map((i) => suspendsOn(i.dueOn).getTime());
+  return days.length ? new Date(Math.min(...days)) : null;
+}
+
+/** Whether billing may suspend this school today: an active school, not exempted, not within a pause. */
+export function maySuspend(t: { status: string; autoSuspend: boolean; autoSuspendPausedUntil: Date | null }, today: Date): boolean {
+  if (t.status !== 'active' || !t.autoSuspend) return false;
+  return !t.autoSuspendPausedUntil || dayOf(today).getTime() > dayOf(t.autoSuspendPausedUntil).getTime();
+}

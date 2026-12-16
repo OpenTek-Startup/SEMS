@@ -8,6 +8,7 @@ import { useGetChildrenQuery, type Child } from "@/lib/api/portalApi";
 import { useModuleActive } from "@/lib/modules/useModules";
 import { WorkCards } from "@/components/homework/WorkCards";
 import MobileMoneyPay from "@/components/finance/MobileMoneyPay";
+import MomoHistory from "@/components/finance/MomoHistory";
 import { PERMISSIONS, useCan } from "@/lib/auth/permissions";
 import { formatGpa, vocabulary } from "@/lib/tiers";
 
@@ -200,6 +201,7 @@ export function ChildCard({ child: c, reportHref }: { child: Child; reportHref?:
                     </ul>
                   )}
                   {c.fees.balance > 0 && <MobileMoneyPay studentId={c.student.id} />}
+                  <MomoHistory studentId={c.student.id} />
                 </>
               )}
             </section>

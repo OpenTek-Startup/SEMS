@@ -22,6 +22,14 @@ export interface BillingSettings {
   periodAmount: number | null;
   /** the next period starts (and is invoiced) on this day; null: on the next run */
   billedUntil: string | null;
+  /** why a suspended school is suspended: manual (Super Admin) or overdue (unpaid invoice) */
+  suspendedReason: "manual" | "overdue" | null;
+  /** an unpaid invoice suspends the school (false: exempted) */
+  autoSuspend: boolean;
+  /** after a manual reactivation, no automatic suspension until this day */
+  autoSuspendPausedUntil: string | null;
+  /** the day an unpaid invoice suspends the school (null: none open, or exempted) */
+  suspendsOn: string | null;
 }
 
 export interface SchoolBilling extends BillingSettings {
@@ -42,6 +50,8 @@ export interface PlatformInvoice {
   status: "open" | "paid" | "void";
   overdue: boolean;
   dueOn: string;
+  /** from this day this unpaid invoice suspends the school */
+  suspendsOn: string | null;
   paidOn: string | null;
   paymentReference: string | null;
   voidReason: string | null;
@@ -61,6 +71,8 @@ export interface BillingRun {
   issued: { number: string; school: string; amount: number; periodStart: string }[];
   noPrice: string[];
   busy: string[];
+  /** schools suspended by this run for an unpaid invoice */
+  suspended: string[];
 }
 
 export interface MySubscription extends BillingSettings {
@@ -91,7 +103,7 @@ export const billingApi = base.injectEndpoints({
       transformResponse: (r: ApiSuccess<BillingRun>) => r.data,
       invalidatesTags: ["Billing"],
     }),
-    setSchoolBilling: build.mutation<SchoolBilling, { schoolId: string; cycle: BillingCycle; price: number | null }>({
+    setSchoolBilling: build.mutation<SchoolBilling, { schoolId: string; cycle: BillingCycle; price: number | null; autoSuspend: boolean }>({
       query: ({ schoolId, ...body }) => ({ url: `/platform/schools/${schoolId}/billing`, method: "PUT", body }),
       transformResponse: (r: ApiSuccess<SchoolBilling>) => r.data,
       invalidatesTags: ["Billing"],
@@ -105,6 +117,13 @@ export const billingApi = base.injectEndpoints({
       query: ({ id, reason }) => ({ url: `/platform/invoices/${id}/void`, method: "POST", body: { reason } }),
       transformResponse: (r: ApiSuccess<PlatformInvoice>) => r.data,
       invalidatesTags: ["Billing"],
+    }),
+    /** A school's data package (JSON), as an object URL to download. */
+    exportSchoolData: build.mutation<string, string>({
+      query: (schoolId) => ({ url: `/platform/schools/${schoolId}/export`, responseHandler: async (res: Response) => (res.ok ? URL.createObjectURL(await res.blob()) : res.json()) }),
+    }),
+    exportMySchoolData: build.mutation<string, void>({
+      query: () => ({ url: "/school/export", responseHandler: async (res: Response) => (res.ok ? URL.createObjectURL(await res.blob()) : res.json()) }),
     }),
     getMySubscription: build.query<MySubscription, void>({
       query: () => "/school/subscription",
@@ -122,9 +141,23 @@ export const {
   usePayPlatformInvoiceMutation,
   useVoidPlatformInvoiceMutation,
   useGetMySubscriptionQuery,
+  useExportSchoolDataMutation,
+  useExportMySchoolDataMutation,
 } = billingApi;
 
 /** 50000 -> "50 000 XAF" */
 export const money = (amount: number, currency = "XAF") => `${amount.toLocaleString("fr-FR").replace(/ | /g, " ")} ${currency}`;
 
 export const day = (iso: string) => new Date(`${iso}T00:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+
+/** Saves a downloaded package (object URL) under a file name, then frees it. */
+export function saveDownload(href: string, fileName: string) {
+  const a = document.createElement("a");
+  a.href = href;
+  a.download = fileName;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(href), 10_000);
+}
+
+/** yese-northfield-2026-12-16.json */
+export const packageName = (slug: string) => `yese-${slug}-${new Date().toISOString().slice(0, 10)}.json`;

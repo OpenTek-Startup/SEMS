@@ -11,7 +11,7 @@ function ago(iso: string): string {
   return new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short" });
 }
 
-const DOT: Record<string, string> = { emergency: "bg-err", absence: "bg-warn", fee_reminder: "bg-brand", general: "bg-muted" };
+const DOT: Record<string, string> = { emergency: "bg-err", absence: "bg-warn", fee_reminder: "bg-brand", payment: "bg-ok", general: "bg-muted" };
 
 /** The bell in the top bar (SRS 6.1): the person's notifications, checked every minute. */
 export default function NotificationBell() {

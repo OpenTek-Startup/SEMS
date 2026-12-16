@@ -131,6 +131,12 @@ model Tenant {
   billingPrice Int? @map("billing_price")
   /// First day not yet invoiced; null = not billed yet (the next run starts today)
   billedUntil DateTime? @map("billed_until") @db.Date
+  /// Why the school is suspended: manual (by the Super Admin) or overdue (unpaid invoice); null when active
+  suspendedReason String? @map("suspended_reason")
+  /// Billing suspends the school when an invoice stays unpaid (FR-PL-02); false: exempted
+  autoSuspend Boolean @default(true) @map("auto_suspend")
+  /// After a manual reactivation, no automatic suspension until this day
+  autoSuspendPausedUntil DateTime? @map("auto_suspend_paused_until") @db.Date
   /// The school's changes to its tier's grading profile (scale, pass mark,
   /// weighting, ranks, grade bands); null or {} = the tier's default. See results/grading.ts.
   grading   Json?
@@ -1850,7 +1856,7 @@ model Notification {
   tenantId    String    @map("tenant_id") @db.Uuid
   userId      String    @map("user_id") @db.Uuid
   broadcastId String?   @map("broadcast_id") @db.Uuid
-  /// emergency, absence, fee_reminder, general
+  /// emergency, absence, fee_reminder, general, payment
   category    String
   title       String
   body        String

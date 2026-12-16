@@ -12,6 +12,7 @@ import {
   type InstitutionType,
   type PlatformSchool,
 } from "@/lib/api/modulesApi";
+import { packageName, saveDownload, useExportSchoolDataMutation } from "@/lib/api/billingApi";
 import { useAppSelector } from "@/store/hooks";
 import OneTimePasswordNotice, { type OneTimePassword } from "@/components/ui/OneTimePasswordNotice";
 import { fieldClass, labelClass, primaryButtonClass, secondaryButtonClass } from "@/components/ui/styles";
@@ -28,6 +29,7 @@ export default function PlatformConsole() {
   const schools = useGetPlatformSchoolsQuery(undefined, { skip: !isSuperAdmin });
   const catalogue = useGetCatalogueQuery(undefined, { skip: !isSuperAdmin });
   const [setModule] = useSetSchoolModuleMutation();
+  const [exportData] = useExportSchoolDataMutation();
   const [setStatus] = useSetSchoolStatusMutation();
   const [busy, setBusy] = useState<string | null>(null);
   const [showForm, setShowForm] = useState(false);
@@ -78,6 +80,20 @@ export default function PlatformConsole() {
     try {
       await setStatus({ schoolId: school.id, status }).unwrap();
       setMessage({ kind: "ok", text: `${school.name} ${status === "suspended" ? "suspended" : "reactivated"}.` });
+    } catch (err) {
+      setMessage({ kind: "error", text: apiErrorMessage(err) });
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  /** The school's data package (backup, move, end of contract): no secrets, no confidential data. */
+  async function exportSchool(school: PlatformSchool) {
+    setBusy(`${school.id}:export`);
+    setMessage(null);
+    try {
+      saveDownload(await exportData(school.id).unwrap(), packageName(school.slug));
+      setMessage({ kind: "ok", text: `${school.name}'s data downloaded. Health records and private messages are not in it.` });
     } catch (err) {
       setMessage({ kind: "error", text: apiErrorMessage(err) });
     } finally {
@@ -184,6 +200,15 @@ export default function PlatformConsole() {
                         className={secondaryButtonClass}
                       >
                         {school.status === "suspended" ? "Reactivate" : "Suspend"}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void exportSchool(school)}
+                        disabled={busy !== null}
+                        className={`${secondaryButtonClass} mt-1`}
+                        title="Download all the school's data as one JSON file"
+                      >
+                        {busy === `${school.id}:export` ? "Exporting…" : "Export data"}
                       </button>
                     </td>
                     {optional.map((m) => {

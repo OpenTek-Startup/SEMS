@@ -96,8 +96,8 @@ export class RolesController {
 
   @Get('permissions')
   @RequirePermission('core.role.manage')
-  catalogue() {
-    return this.roles.catalogue();
+  catalogue(@CurrentAuth() auth: AuthContext) {
+    return this.roles.catalogue(auth);
   }
 
   @Post()

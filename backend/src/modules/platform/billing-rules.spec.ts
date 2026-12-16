@@ -8,6 +8,10 @@ import {
   invoiceNumber,
   invoiceSeq,
   isOverdue,
+  maySuspend,
+  nextSuspension,
+  suspendingInvoices,
+  suspendsOn,
   monthlyPrice,
   periodAmount,
   periodsDue,
@@ -62,5 +66,21 @@ describe('billing rules', () => {
     expect(checkVoid('open', 'Issued on the wrong plan')).toBeNull();
     expect(checkVoid('open', 'wrong')).toMatchObject({ code: 'REASON_REQUIRED' });
     expect(checkVoid('paid', 'Issued on the wrong plan')).toMatchObject({ code: 'INVOICE_PAID' });
+  });
+
+  it('suspends a school 30 days after an unpaid due date, unless exempted or paused', () => {
+    const due = d('2027-01-26');
+    expect(iso(suspendsOn(due))).toBe('2027-02-25');
+    const open = { status: 'open', dueOn: due };
+    expect(suspendingInvoices([open], d('2027-02-24'))).toEqual([]);
+    expect(suspendingInvoices([open, { status: 'paid', dueOn: due }], d('2027-02-25'))).toEqual([open]);
+    expect(iso(nextSuspension([open, { status: 'open', dueOn: d('2027-02-26') }, { status: 'paid', dueOn: d('2027-01-01') }])!)).toBe('2027-02-25');
+    expect(nextSuspension([{ status: 'void', dueOn: due }])).toBeNull();
+    const school = { status: 'active', autoSuspend: true, autoSuspendPausedUntil: null as Date | null };
+    expect(maySuspend(school, d('2027-02-25'))).toBe(true);
+    expect(maySuspend({ ...school, autoSuspend: false }, d('2027-02-25'))).toBe(false);
+    expect(maySuspend({ ...school, status: 'suspended' }, d('2027-02-25'))).toBe(false);
+    expect(maySuspend({ ...school, autoSuspendPausedUntil: d('2027-03-01') }, d('2027-03-01'))).toBe(false);
+    expect(maySuspend({ ...school, autoSuspendPausedUntil: d('2027-03-01') }, d('2027-03-02'))).toBe(true);
   });
 });

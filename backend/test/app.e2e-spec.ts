@@ -74,6 +74,8 @@ describe('YESE API (e2e)', () => {
       studentDocument: fakeDb.studentDocuments.ops,
       creditMovement: fakeDb.creditMovements.ops,
       platformInvoice: fakeDb.platformInvoices.ops,
+      student: fakeDb.students.ops,
+      studentHealth: fakeDb.studentHealth.ops,
     };
     unscoped.$transaction = (fn: (tx: Record<string, any>) => Promise<unknown>) => fn(unscoped);
 
@@ -657,6 +659,10 @@ describe('YESE API (e2e)', () => {
         const codes = catalogue.flatMap((g) => g.permissions.map((p) => p.code));
         expect(codes).toEqual(expect.arrayContaining(['core.audit.view', 'student.record.view']));
         expect(codes).not.toContain('payroll.run.approve');
+        // Each permission says whether the admin holds it (only those can be given).
+        const entries = catalogue.flatMap((g) => g.permissions) as { code: string; yours?: boolean }[];
+        expect(entries.every((p) => typeof p.yours === 'boolean')).toBe(true);
+        expect(entries.find((p) => p.code === 'student.record.view')).toMatchObject({ yours: true });
         await http().get('/api/roles/permissions').set(teacher).expect(403);
 
         // Create.
@@ -1271,6 +1277,65 @@ describe('YESE API (e2e)', () => {
         await http().get('/api/platform/invoices').set(admin).expect(403);
 
         expect(fakeDb.actions()).toEqual(expect.arrayContaining(['tenant.invoice.issued', 'tenant.billing.changed', 'tenant.invoice.paid', 'tenant.invoice.voided']));
+
+        // Automatic suspension: an invoice unpaid 30 days after its due date suspends the school...
+        const day = (n: number) => new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + n));
+        const late = { id: '99999999-9999-4999-8999-99999999aa01', tenantId: NORTHFIELD.id, number: 'YESE-2020-00001', plan: 'standard', planName: 'Standard', cycle: 'monthly', periodStart: day(-50), periodEnd: day(-20), amount: 50000, status: 'open', dueOn: day(-36), issuedByName: 'YESE billing', createdAt: day(-50), updatedAt: day(-50) };
+        fakeDb.platformInvoices.rows.push({ ...late, paidOn: null, paymentReference: null, voidReason: null, settledByName: null });
+        Object.assign(north, { autoSuspend: true, autoSuspendPausedUntil: null });
+        expect(mine.suspendsOn).toBeNull();
+        expect((await http().put(`/api/platform/schools/${SUNRISE.id}/billing`).set(sa).send({ cycle: 'monthly', autoSuspend: false }).expect(200)).body.data).toMatchObject({ autoSuspend: false });
+        expect((await http().post('/api/platform/billing/run').set(sa).expect(200)).body.data.suspended).toEqual([NORTHFIELD.name]);
+        expect(north).toMatchObject({ status: 'suspended', suspendedReason: 'overdue' });
+        expect(fakeDb.audit.find((e) => e.action === 'tenant.suspended')).toMatchObject({ actorUserId: null, detail: expect.objectContaining({ reason: 'overdue', automatic: true, invoices: ['YESE-2020-00001'] }) });
+        // (its people are signed out and the school is closed)
+        expect([401, 403]).toContain((await http().get('/api/school/subscription').set(admin)).status);
+        // ...and paying it reactivates the school.
+        await http().post(`/api/platform/invoices/${late.id}/pay`).set(sa).send({ reference: 'BANK-LATE-7' }).expect(200);
+        expect(north).toMatchObject({ status: 'active', suspendedReason: null });
+        // Reactivated by hand: no new automatic suspension for 14 days.
+        fakeDb.platformInvoices.rows.push({ ...late, id: '99999999-9999-4999-8999-99999999aa02', number: 'YESE-2020-00002', periodStart: day(-49), paidOn: null, paymentReference: null, voidReason: null, settledByName: null });
+        expect((await http().post('/api/platform/billing/run').set(sa).expect(200)).body.data.suspended).toEqual([NORTHFIELD.name]);
+        await http().patch(`/api/platform/schools/${NORTHFIELD.id}/status`).set(sa).send({ status: 'active' }).expect(200);
+        expect(north.autoSuspendPausedUntil).toBeInstanceOf(Date);
+        expect((await http().post('/api/platform/billing/run').set(sa).expect(200)).body.data.suspended).toEqual([]);
+        expect(north.status).toBe('active');
+      });
+
+      it('school data export: everything the school owns, never secrets; confidential data only for the school', async () => {
+        const sa = await superAdmin();
+        const now = new Date();
+        fakeDb.studentHealth.rows.push({ id: '99999999-9999-4999-8999-99999999bb01', tenantId: NORTHFIELD.id, studentId: '99999999-9999-4999-8999-99999999bb02', allergies: 'Peanuts', updatedByName: 'M. Ndzana', createdAt: now, updatedAt: now });
+        fakeDb.studentHealth.rows.push({ id: '99999999-9999-4999-8999-99999999bb03', tenantId: SUNRISE.id, studentId: '99999999-9999-4999-8999-99999999bb04', allergies: 'Penicillin', updatedByName: 'X', createdAt: now, updatedAt: now });
+
+        // The Super Admin's package: no secrets, no confidential data, only this school's rows.
+        const res = await http().get(`/api/platform/schools/${NORTHFIELD.id}/export`).set(sa).expect(200);
+        expect(res.headers['content-disposition']).toContain(`yese-northfield-${now.toISOString().slice(0, 10)}.json`);
+        const pkg = res.body;
+        expect(pkg).toMatchObject({ format: 'yese-school-export', version: 1, confidentialIncluded: false, school: { slug: 'northfield' } });
+        expect(pkg.data.User.length).toBeGreaterThan(0);
+        expect(pkg.data.User.every((u: any) => u.tenantId === NORTHFIELD.id)).toBe(true);
+        expect(pkg.data.Session).toBeUndefined();
+        expect(res.text).not.toContain('passwordHash');
+        expect(res.text).not.toContain(passwordHash);
+        expect(pkg.data.StudentHealth).toEqual([]);
+        expect(pkg.withheld.join(' ')).toContain('Health records');
+        await http().get('/api/platform/schools/99999999-9999-4999-8999-99999999bb09/export').set(sa).expect(404);
+
+        // The school's own package, by its management: confidential data included (they may see health records)...
+        for (const role of fakeDb.roles) {
+          if (role.archetype === 'admin') role.permissions = [...role.permissions, 'student.health.view', 'core.settings.manage'];
+        }
+        const { token } = await signIn('admin@northfield.school');
+        const admin = { 'X-Tenant': 'northfield', Authorization: `Bearer ${token}` };
+        await http().get(`/api/platform/schools/${NORTHFIELD.id}/export`).set(admin).expect(403);
+        const own = (await http().get('/api/school/export').set(admin).expect(200)).body;
+        expect(own).toMatchObject({ confidentialIncluded: true });
+        expect(own.data.StudentHealth.map((h: any) => h.allergies)).toEqual(['Peanuts']);
+        // ...not by a teacher.
+        const teacherToken = (await signIn('teacher@northfield.school')).token;
+        await http().get('/api/school/export').set({ 'X-Tenant': 'northfield', Authorization: `Bearer ${teacherToken}` }).expect(403);
+        expect(fakeDb.audit.filter((e) => e.action === 'tenant.exported').map((e) => (e.detail as any).by)).toEqual(['platform', 'school']);
       });
     });
 
@@ -2906,6 +2971,18 @@ describe('YESE API (e2e)', () => {
         expect(list.totals).toEqual({ received: 50000, pending: 0, count: { successful: 2, pending: 0, failed: 1, expired: 0 } });
         expect((await a.get(`/finance/statement?studentId=${s.ada.id}`).expect(200)).body.data.balance).toBe(0);
         await mum.get('/mobile-money/requests').expect(403);
+
+        // The parent follows the child's own payments: received (with the receipt), not completed (with the reason).
+        const history = (await mum.get(`/mobile-money/students/${s.ada.id}/requests`).expect(200)).body.data;
+        expect(history.map((r: any) => [r.amount, r.status])).toEqual(expect.arrayContaining([[20000, 'successful'], [5000, 'failed'], [30000, 'successful']]));
+        expect(history.find((r: any) => r.amount === 20000).receipt).toMatchObject({ receiptNumber: 'RC-2026-00001' });
+        expect((await teacher.get(`/mobile-money/students/${s.ada.id}/requests`).expect(403)).body.error.code).toBe('NOT_YOUR_STUDENT');
+
+        // Whoever started a payment is told in the bell how it ended (in-app only: no message credit used).
+        const notices = (userId: string) => fakeDb.notifications.rows.filter((n) => n.userId === userId && n.category === 'payment').map((n) => n.title);
+        expect(notices(mother.id).sort()).toEqual(['Payment did not go through', 'Payment received: 20 000 XAF']);
+        expect(fakeDb.notifications.rows.find((n) => n.userId === mother.id && n.title === 'Payment received: 20 000 XAF')!.body).toContain('Receipt RC-2026-00001');
+        expect(notices(fakeDb.users.find((u) => u.email === 'admin@northfield.school')!.id)).toEqual(['Payment received: 30 000 XAF']);
 
         // The portal can be closed: then only the bursar starts requests.
         await a.put('/mobile-money/account', { provider: 'simulator', environment: 'sandbox', enabled: true, portal: false }).expect(200);

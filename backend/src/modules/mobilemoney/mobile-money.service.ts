@@ -12,6 +12,7 @@ import { TenantDirectory } from '../../core/tenancy/tenant-directory.service';
 import { TenantPrismaService } from '../../core/tenancy/tenant-prisma.service';
 import { formatDay, today as todayOf } from '../academic/academic-rules';
 import { FinanceService } from '../finance/finance.service';
+import { NotificationsService } from '../notifications/notifications.service';
 import type { AccountDto, RequestsQueryDto, StartPaymentDto } from './dto/mobile-money.dto';
 import {
   checkRequest,
@@ -125,6 +126,12 @@ export interface RequestView {
  * normal receipt, exactly once. What the provider says is always read from
  * the provider itself: a callback only means "look again".
  */
+/** How many of a student's Mobile Money payments the portal shows. */
+const STUDENT_HISTORY = 20;
+
+/** 25000 -> "25 000 XAF" */
+const formatXaf = (amount: number) => `${amount.toLocaleString('en-GB').replace(/,/g, ' ')} XAF`;
+
 @Injectable()
 export class MobileMoneyService {
   private readonly logger = new Logger('MobileMoney');
@@ -138,6 +145,7 @@ export class MobileMoneyService {
     private readonly finance: FinanceService,
     private readonly tenants: TenantDirectory,
     private readonly config: ConfigService,
+    private readonly notifications: NotificationsService,
   ) {
     this.providers = { simulator: new SimulatorProvider(), mtn_momo: new MtnMomoProvider() };
   }
@@ -339,6 +347,22 @@ export class MobileMoneyService {
     return this.view(await this.refresh(row));
   }
 
+  /**
+   * A student's own Mobile Money payments (pending, received, failed), newest
+   * first, for the parent or student portal and the desk. Pending ones are
+   * checked again so the list is current.
+   */
+  async forStudent(actor: AuthContext, studentId: string): Promise<RequestView[]> {
+    this.requireSchool();
+    await this.access(actor, studentId);
+    const rows = ((await this.db.mobileMoneyRequest.findMany({ where: { studentId }, orderBy: { createdAt: 'desc' }, take: STUDENT_HISTORY })) as RequestRow[])
+      .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
+      .slice(0, STUDENT_HISTORY);
+    const current: RequestRow[] = [];
+    for (const row of rows) current.push(row.status === 'pending' ? await this.refresh(row) : row);
+    return this.views(current);
+  }
+
   /** The bursar's list: every request, newest first, with the totals received. */
   async list(q: RequestsQueryDto) {
     this.requireSchool();
@@ -435,14 +459,16 @@ export class MobileMoneyService {
             detail: { amount: row.amount, transactionId: report.transactionId ?? null, reason: (data.failureReason as string | undefined) ?? null },
             ipAddress: null,
           });
+          if (status === 'failed' || status === 'expired') await this.tellNotCompleted(current);
         }
       } catch (err) {
         if (!(err instanceof ProviderError)) throw err;
         this.logger.warn(`Mobile Money check ${row.id}: ${err.message}`);
         // Still expires on time even when the provider cannot be reached; a late success is still honoured.
         if (row.status === 'pending' && isExpired(row.createdAt, now)) {
-          await this.db.mobileMoneyRequest.updateMany({ where: { id: row.id, status: 'pending' }, data: { status: 'expired', failureReason: `Not approved within ${EXPIRY_MINUTES} minutes.`, completedAt: now, checkedAt: now } });
+          const moved = await this.db.mobileMoneyRequest.updateMany({ where: { id: row.id, status: 'pending' }, data: { status: 'expired', failureReason: `Not approved within ${EXPIRY_MINUTES} minutes.`, completedAt: now, checkedAt: now } });
           current = await this.findRequest(row.id);
+          if (moved.count === 1) await this.tellNotCompleted(current);
         }
       }
     }
@@ -476,6 +502,13 @@ export class MobileMoneyService {
         detail: { mobileMoney: row.id, simulated: row.provider === 'simulator' },
       });
       await this.db.mobileMoneyRequest.update({ where: { id: row.id }, data: { paymentId } });
+      const receipt = (await this.db.payment.findFirst({ where: { id: paymentId }, select: { receiptNumber: true } })) as { receiptNumber: string } | null;
+      const who = student ? `${student.firstName} ${student.lastName}` : 'the student';
+      await this.notifications.notifyPeople(row.tenantId, [row.requestedByUserId], {
+        category: 'payment',
+        title: `Payment received: ${formatXaf(row.amount)}`,
+        body: `${row.requestedVia === 'desk' ? 'The' : 'Your'} ${OPERATOR_LABEL[row.operator as Operator] ?? 'Mobile Money'} payment of ${formatXaf(row.amount)} for ${who}'s school fees was received${receipt ? `. Receipt ${receipt.receiptNumber}` : ''}.`,
+      });
     } catch (err) {
       // Let the next check finish it (the claim goes stale).
       this.logger.error(`Mobile Money settlement ${row.id} failed: ${err instanceof Error ? err.message : String(err)}`);
@@ -484,6 +517,21 @@ export class MobileMoneyService {
   }
 
   // ------------------------------------------------------------ helpers
+
+  /** Tells whoever started a payment that it did not go through, and why. */
+  private async tellNotCompleted(row: RequestRow) {
+    const student = (await this.db.student.findFirst({ where: { id: row.studentId }, select: { firstName: true, lastName: true } })) as { firstName: string; lastName: string } | null;
+    const who = student ? `${student.firstName} ${student.lastName}` : 'the student';
+    const reason = (row.failureReason ?? 'no reason given').replace(/\.+$/, '');
+    await this.notifications.notifyPeople(row.tenantId, [row.requestedByUserId], {
+      category: 'payment',
+      title: row.status === 'expired' ? 'Payment not approved in time' : 'Payment did not go through',
+      body:
+        row.requestedVia === 'desk'
+          ? `The ${OPERATOR_LABEL[row.operator as Operator] ?? 'Mobile Money'} payment of ${formatXaf(row.amount)} for ${who} was not completed: ${reason}.`
+          : `Your ${OPERATOR_LABEL[row.operator as Operator] ?? 'Mobile Money'} payment of ${formatXaf(row.amount)} for ${who} was not completed: ${reason}. You can try again; if your account was charged anyway, show this notice to the bursar.`,
+    });
+  }
 
   /**
    * Who may pay for (and follow the payments of) a student: the bursar at the

@@ -1,16 +1,18 @@
 "use client";
 
+import { useSyncExternalStore } from "react";
 import { useGetCurrentTenantQuery, useGetHealthQuery } from "@/lib/api/healthApi";
 import { httpStatus, isNetworkError } from "@/lib/api/baseApi";
 import { API_URL, devTenant } from "@/lib/config";
 
-type State = "ok" | "down" | "checking" | "unknown";
+type State = "ok" | "down" | "checking" | "unknown" | "none";
 
 const LABEL: Record<State, string> = {
   ok: "Working",
   down: "Not reachable",
   checking: "Checking…",
   unknown: "Unknown",
+  none: "Not needed",
 };
 
 const BADGE: Record<State, string> = {
@@ -18,6 +20,7 @@ const BADGE: Record<State, string> = {
   down: "bg-err-bg text-err",
   checking: "bg-line/60 text-muted",
   unknown: "bg-line/60 text-muted",
+  none: "bg-line/60 text-muted",
 };
 
 function StatusRow({
@@ -44,10 +47,17 @@ function StatusRow({
   );
 }
 
+// The school this browser last chose lives in localStorage, which the server
+// cannot read: render "checking" first and the real value once in the browser,
+// so the server's and the browser's first render match.
+const noSubscription = () => () => {};
+
 export default function SystemStatus() {
   const { data, error, isLoading, isFetching, refetch, fulfilledTimeStamp } =
     useGetHealthQuery(undefined, { pollingInterval: 30_000 });
-  const school = useGetCurrentTenantQuery();
+  const tenant = useSyncExternalStore(noSubscription, devTenant, () => null);
+  // "" is the platform (Super Admin): there is no school to resolve.
+  const school = useGetCurrentTenantQuery(undefined, { skip: !tenant });
 
   // Work out each layer's state from the single /health call:
   // - network error      -> backend down (database unknown)
@@ -63,14 +73,22 @@ export default function SystemStatus() {
         ? "unknown"
         : "down";
 
-  const schoolState: State = school.isLoading
-    ? "checking"
-    : school.data
-      ? "ok"
-      : "down";
-  const schoolDetail = school.data
-    ? `${school.data.name} (${school.data.slug})`
-    : `X-Tenant: ${devTenant()} — ${httpStatus(school.error) === 404 ? "unknown school, run pnpm db:seed" : "not resolved"}`;
+  const schoolState: State =
+    tenant === null || school.isLoading
+      ? "checking"
+      : tenant === ""
+        ? "none"
+        : school.data
+          ? "ok"
+          : "down";
+  const schoolDetail =
+    tenant === null
+      ? "Checking which school this browser uses…"
+      : tenant === ""
+        ? "Platform (Super Admin): no school chosen. Pick one on the sign-in page."
+        : school.data
+          ? `${school.data.name} (${school.data.slug})`
+          : `X-Tenant: ${tenant} — ${httpStatus(school.error) === 404 ? "unknown school, run pnpm db:seed" : "not resolved"}`;
 
   const lastChecked = fulfilledTimeStamp
     ? new Date(fulfilledTimeStamp).toLocaleTimeString()
@@ -94,7 +112,7 @@ export default function SystemStatus() {
           type="button"
           onClick={() => {
             refetch();
-            school.refetch();
+            if (tenant) school.refetch();
           }}
           disabled={isFetching}
           className="h-10 shrink-0 rounded-lg border border-line px-4 text-sm font-medium hover:bg-ground disabled:opacity-60"

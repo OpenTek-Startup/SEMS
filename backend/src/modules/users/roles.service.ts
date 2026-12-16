@@ -31,7 +31,8 @@ export interface RoleView {
 
 export interface PermissionGroup {
   module: { code: string; name: string };
-  permissions: { code: string; description: string | null }[];
+  /** yours: the person asking holds it, so can give it (only set when asked by a person) */
+  permissions: { code: string; description: string | null; yours?: boolean }[];
 }
 
 /**
@@ -82,8 +83,9 @@ export class RolesService {
   }
 
   /** The permissions a role can be given: those of the school's active modules, by module. */
-  async catalogue(): Promise<PermissionGroup[]> {
+  async catalogue(actor?: AuthContext): Promise<PermissionGroup[]> {
     const tenantId = this.requireSchool();
+    const held = actor ? await this.auth.permissionsOf(actor.userId) : null;
     const active = await this.modules.activeModules(tenantId);
     const rows = (await this.db.permission.findMany({
       select: { code: true, description: true, module: { select: { code: true, name: true } } },
@@ -92,7 +94,7 @@ export class RolesService {
     for (const p of rows) {
       if (!active.has(p.module.code)) continue;
       const g = groups.get(p.module.code) ?? { module: p.module, permissions: [] };
-      g.permissions.push({ code: p.code, description: p.description });
+      g.permissions.push(held ? { code: p.code, description: p.description, yours: held.has(p.code) } : { code: p.code, description: p.description });
       groups.set(p.module.code, g);
     }
     return [...groups.values()]
