@@ -21,10 +21,12 @@ parent instead.
 ## What is not in a backup unless kept separately
 
 - **`DATA_KEY`** (backend environment). It protects everyone's two-step
-  verification secrets, the schools' Mobile Money keys and the verification
-  codes printed on receipts. A restored database used with a different key
-  cannot open them: every two-step verification has to be set up again, each
-  school re-enters its Mobile Money keys, and receipt codes no longer verify.
+  verification secrets, the schools' Mobile Money keys, the students' health
+  records and the verification codes printed on receipts and transcripts. A
+  restored database used with a different key cannot open them: every
+  two-step verification has to be set up again, each school re-enters its
+  Mobile Money keys, health records show "cannot be read" and must be typed
+  again, and receipt and transcript codes no longer verify.
   Keep `DATA_KEY` in a password manager, never in the repository, and never
   change it.
 - **`JWT_SECRET`**. A new one only signs everybody out, unless `DATA_KEY` is
@@ -89,3 +91,16 @@ to a school on it, and delete the branch. Write the date in the table below.
 | Date | Snapshot | Result | By |
 |---|---|---|---|
 | | | | |
+
+## Health records sealed at rest
+
+Health records are stored sealed (AES-256-GCM, a key derived from
+`DATA_KEY`). Records saved before this was introduced stay readable and are
+sealed when next saved. To seal them all at once after deploying:
+
+    pnpm db:seal-health --check   # count the records still in plain text
+    pnpm db:seal-health           # seal them (safe to run again)
+
+Run it with the same `DATA_KEY` as the server. The school data package
+(export) carries health records readable, since only the school's own
+management may download a package that includes them.

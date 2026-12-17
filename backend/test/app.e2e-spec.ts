@@ -3252,6 +3252,11 @@ describe('YESE API (e2e)', () => {
         expect((await s.a.put(`/students/${s.ada.id}/health`, { bloodGroup: 'C' }).expect(400)).body.error.code).toBe('HEALTH_INVALID');
         const healthy = (await s.a.put(`/students/${s.ada.id}/health`, { bloodGroup: 'o+', allergies: 'Peanuts' }).expect(200)).body.data;
         expect(healthy.health).toMatchObject({ bloodGroup: 'O+', allergies: 'Peanuts', conditions: null, updatedBy: 'M. Ndzana' });
+        // Sealed at rest (NFR 7.8.2): the database row holds no readable medical detail.
+        const stored = fakeDb.studentHealth.rows.find((r: any) => r.studentId === s.ada.id)!;
+        expect(String(stored.allergies)).toMatch(/^v1\./);
+        expect(JSON.stringify(stored)).not.toContain('Peanuts');
+        expect(stored.conditions).toBeNull();
         // Matricule template (FR-ID-03): new students follow the school's pattern; the old matricules stay.
         expect((await s.a.get('/school/matricule-template').expect(200)).body.data.template).toBe('STU-####');
         expect((await s.a.put('/school/matricule-template', { template: 'NBC/{MM}/##' }).expect(400)).body.error.code).toBe('TEMPLATE_INVALID');

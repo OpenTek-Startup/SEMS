@@ -3,7 +3,8 @@ import { ConfigService } from '@nestjs/config';
 import { deriveKey } from './secret-box';
 
 /**
- * Keys for data the server protects (sealed TOTP secrets, receipt codes),
+ * Keys for data the server protects (sealed TOTP secrets, Mobile Money keys,
+ * health records, receipt and transcript codes),
  * derived from DATA_KEY. Without DATA_KEY they come from JWT_SECRET, with a
  * warning: then changing JWT_SECRET would make every second factor and every
  * printed receipt code unreadable, so production sets its own DATA_KEY.
@@ -21,7 +22,7 @@ export class DataKeys {
     }
   }
 
-  key(purpose: 'mfa' | 'receipt' | 'transcript' | 'momo'): Buffer {
+  key(purpose: 'mfa' | 'receipt' | 'transcript' | 'momo' | 'health'): Buffer {
     let k = this.cache.get(purpose);
     if (!k) {
       k = deriveKey(this.base, purpose);

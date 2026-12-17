@@ -3,9 +3,11 @@ import { AuditService } from '../../core/audit/audit.service';
 import { AuthService } from '../../core/auth/auth.service';
 import type { AuthContext } from '../../core/auth/auth.types';
 import { currentTenantId } from '../../core/tenancy/tenant-context';
+import { DataKeys } from '../../core/security/data-keys.service';
 import { TenantPrismaService } from '../../core/tenancy/tenant-prisma.service';
 import type { Problem } from '../staff/staff-rules';
 import type { BackgroundDto, ContactDto, HealthDto } from './dto/student-file.dto';
+import { openHealth, sealHealth } from './health-crypto';
 import { changedFields, checkBackground, checkContacts, checkHealth, type Background, type EmergencyContact, type HealthRecord } from './student-file-rules';
 
 export const HEALTH_VIEW = 'student.health.view';
@@ -42,7 +44,8 @@ type HealthRow = HealthRecord & { updatedByName: string; updatedAt: Date };
  * contacts (anyone who may see the student) and the health record (only with
  * student.health.view; changed with student.health.edit). Every opening of a
  * health record and every change is in the audit log, without the medical
- * details themselves.
+ * details themselves. The health record is stored sealed with a key derived
+ * from DATA_KEY (NFR 7.8.2, see health-crypto.ts).
  */
 @Injectable()
 export class StudentFileService {
@@ -50,6 +53,7 @@ export class StudentFileService {
     private readonly tdb: TenantPrismaService,
     private readonly audit: AuditService,
     private readonly auth: AuthService,
+    private readonly keys: DataKeys,
   ) {}
 
   private get db() {
@@ -62,7 +66,8 @@ export class StudentFileService {
     const contacts = (await this.db.emergencyContact.findMany({ where: { studentId }, select: { name: true, relationship: true, phone: true, priority: true } })) as EmergencyContact[];
     let health: StudentFileView['health'] = 'hidden';
     if ((await this.auth.permissionsOf(actor.userId)).has(HEALTH_VIEW)) {
-      const row = (await this.db.studentHealth.findFirst({ where: { studentId }, select: HEALTH_SELECT })) as HealthRow | null;
+      const stored = (await this.db.studentHealth.findFirst({ where: { studentId }, select: HEALTH_SELECT })) as HealthRow | null;
+      const row = stored ? openHealth(this.keys.key('health'), stored) : null;
       health = row ? { ...pickHealth(row), updatedBy: row.updatedByName, updatedAt: new Date(row.updatedAt).toISOString() } : null;
       if (row) {
         await this.audit.record({ action: 'student.health.viewed', tenantId, actorUserId: actor.userId, entity: 'student', entityId: studentId, ipAddress: ip });
@@ -112,9 +117,11 @@ export class StudentFileService {
     if (!checked.ok) throw fail(400, checked.problem);
     const user = await this.db.user.findFirst({ where: { id: actor.userId }, select: { firstName: true, lastName: true } });
     const by = user ? `${user.firstName} ${user.lastName}` : 'Unknown';
-    const before = (await this.db.studentHealth.findFirst({ where: { studentId }, select: { id: true, ...HEALTH_SELECT } })) as (HealthRow & { id: string }) | null;
-    if (before) await this.db.studentHealth.update({ where: { id: before.id }, data: { ...checked.value, updatedByName: by } });
-    else await this.db.studentHealth.create({ data: { tenantId, studentId, ...checked.value, updatedByName: by } });
+    const stored = (await this.db.studentHealth.findFirst({ where: { studentId }, select: { id: true, ...HEALTH_SELECT } })) as (HealthRow & { id: string }) | null;
+    const before = stored ? openHealth(this.keys.key('health'), stored) : null;
+    const sealed = sealHealth(this.keys.key('health'), checked.value);
+    if (before) await this.db.studentHealth.update({ where: { id: before.id }, data: { ...sealed, updatedByName: by } });
+    else await this.db.studentHealth.create({ data: { tenantId, studentId, ...sealed, updatedByName: by } });
     // Which fields changed, never what they say.
     await this.audit.record({
       action: 'student.health.updated',

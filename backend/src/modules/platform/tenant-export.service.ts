@@ -3,7 +3,9 @@ import type { Response } from 'express';
 import { AuditService } from '../../core/audit/audit.service';
 import { AuthService } from '../../core/auth/auth.service';
 import type { AuthContext } from '../../core/auth/auth.types';
+import { DataKeys } from '../../core/security/data-keys.service';
 import { TENANT_OWNED_MODELS } from '../../core/tenancy/tenant-scope';
+import { openHealth } from '../students/health-crypto';
 import { PrismaService } from '../../prisma/prisma.service';
 import { EXPORT_FORMAT, EXPORT_VERSION, exportFileName, exportRow, NEVER_EXPORTED, withheldNotes, type Row } from './export-rules';
 
@@ -32,6 +34,7 @@ export class TenantExportService {
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
     private readonly auth: AuthService,
+    private readonly keys: DataKeys,
   ) {}
 
   async build(tenantId: string, actor: AuthContext, by: 'platform' | 'school', ip: string | null): Promise<SchoolExport> {
@@ -49,7 +52,8 @@ export class TenantExportService {
       const rows: Row[] = [];
       for (const row of await this.readAll(table, tenantId)) {
         const kept = exportRow(table, row, confidential);
-        if (kept) rows.push(kept);
+        // Health records are sealed at rest: the package carries them readable (only the school's own package has them).
+        if (kept) rows.push(table === 'StudentHealth' ? openHealth(this.keys.key('health'), kept) : kept);
       }
       data[table] = rows;
       counts[table] = rows.length;
