@@ -12,6 +12,7 @@ import {
   type SectionAssignments,
   type TeacherOption,
 } from "@/lib/api/teachingApi";
+import { useTier } from "@/lib/tiers";
 import { Badge, Notice, type Message } from "./academicUi";
 
 const selectClass =
@@ -23,6 +24,12 @@ const selectClass =
  * Needs the Staff module as well as the Academic module.
  */
 export default function TeachersPanel({ canAssign, staffActive }: { canAssign: boolean; staffActive: boolean }) {
+  const { tier, words } = useTier();
+  const uni = tier === "university";
+  // A university's words: lecturer, course, group (a section of a programme).
+  const teacherWord = uni ? "lecturer" : "teacher";
+  const subjectWord = words.subject.toLowerCase();
+  const sectionWord = uni ? "group" : "section";
   const years = useGetYearsQuery(undefined, { skip: !staffActive });
   // "" = the current year (the backend's default)
   const [yearId, setYearId] = useState("");
@@ -36,7 +43,7 @@ export default function TeachersPanel({ canAssign, staffActive }: { canAssign: b
   if (!staffActive) {
     return (
       <p role="alert" className="rounded-lg bg-warn-bg p-4 text-sm text-warn">
-        Teacher assignment needs the Staff module. Ask OpenTek to switch it on for your school.
+        {uni ? "Lecturer" : "Teacher"} assignment needs the Staff module. Ask OpenTek to switch it on for your school.
       </p>
     );
   }
@@ -57,7 +64,7 @@ export default function TeachersPanel({ canAssign, staffActive }: { canAssign: b
       const who = teachers.data?.find((t) => t.id === staffMemberId)?.fullName;
       setMessage({
         kind: "ok",
-        text: who ? `${who} now teaches ${cell.name} in ${section.label}.` : `${cell.name} in ${section.label} has no teacher now.`,
+        text: who ? `${who} now teaches ${cell.name} in ${section.label}.` : `${cell.name} in ${section.label} has no ${teacherWord} now.`,
       });
     } catch (err) {
       setMessage({ kind: "error", text: apiErrorMessage(err) });
@@ -68,9 +75,12 @@ export default function TeachersPanel({ canAssign, staffActive }: { canAssign: b
     <section>
       {mine.data?.staff && (
         <div className="mb-6 rounded-xl border border-line bg-white p-4">
-          <h2 className="text-sm font-semibold">My classes{mine.data.year ? ` in ${mine.data.year.name}` : ""}</h2>
+          <h2 className="text-sm font-semibold">
+            {uni ? "My courses" : "My classes"}
+            {mine.data.year ? ` in ${mine.data.year.name}` : ""}
+          </h2>
           {mine.data.classes.length === 0 ? (
-            <p className="mt-1 text-sm text-muted">You have no class assigned yet.</p>
+            <p className="mt-1 text-sm text-muted">You have no {uni ? "course" : "class"} assigned yet.</p>
           ) : (
             <ul className="mt-2 flex flex-wrap gap-2">
               {mine.data.classes.map((c) => (
@@ -85,7 +95,7 @@ export default function TeachersPanel({ canAssign, staffActive }: { canAssign: b
 
       <div className="flex flex-wrap items-end justify-between gap-3">
         <p className="max-w-xl text-sm text-muted">
-          One teacher per subject in each section. Only active teaching staff can be chosen; add them in Staff first.
+          One {teacherWord} per {subjectWord} in each {sectionWord}. Only active teaching staff can be chosen; add them in Staff first.
         </p>
         <label className="block w-48 text-xs font-medium text-muted">
           Academic year
@@ -111,19 +121,19 @@ export default function TeachersPanel({ canAssign, staffActive }: { canAssign: b
       )}
       {grid.data && !grid.data.year && (
         <p className="mt-6 rounded-lg bg-ground p-4 text-sm text-muted">
-          There is no current academic year. Create one in the Years &amp; terms tab, or choose a year above.
+          There is no current academic year. Create one in the Years &amp; {words.periods.toLowerCase()} tab, or choose a year above.
         </p>
       )}
       {grid.data?.year && sections.length === 0 && (
         <p className="mt-6 rounded-lg bg-ground p-4 text-sm text-muted">
-          No section yet. Add classes and sections in the Classes tab first.
+          {uni ? "No group yet. Add programmes and groups in the Programmes & groups tab first." : "No section yet. Add classes and sections in the Classes tab first."}
         </p>
       )}
 
       {grid.data?.year && section && (
         <>
           <p className="mt-6 text-sm">
-            <strong>{grid.data.assigned}</strong> of {grid.data.total} subject places have a teacher in{" "}
+            <strong>{grid.data.assigned}</strong> of {grid.data.total} {subjectWord} places have a {teacherWord} in{" "}
             {grid.data.year.name}.
           </p>
           <div className="mt-3 grid gap-4 md:grid-cols-[14rem_1fr]">
@@ -156,15 +166,15 @@ export default function TeachersPanel({ canAssign, staffActive }: { canAssign: b
               <h2 className="border-b border-line px-4 py-3 text-sm font-semibold">{section.label}</h2>
               {section.cells.length === 0 ? (
                 <p className="p-4 text-sm text-muted">
-                  This class has no subject yet. Choose its subjects in the Classes tab.
+                  {uni ? "This programme has no course yet. Choose its courses in the Programmes & groups tab." : "This class has no subject yet. Choose its subjects in the Classes tab."}
                 </p>
               ) : (
                 <table className="w-full text-left text-sm">
                   <thead className="border-b border-line bg-ground text-xs uppercase tracking-wider text-muted">
                     <tr>
-                      <th className="px-4 py-3 font-semibold">Subject</th>
-                      <th className="px-4 py-3 font-semibold">Coef.</th>
-                      <th className="px-4 py-3 font-semibold">Teacher</th>
+                      <th className="px-4 py-3 font-semibold">{words.subject}</th>
+                      <th className="px-4 py-3 font-semibold">{words.weight ?? "Coef."}</th>
+                      <th className="px-4 py-3 font-semibold">{uni ? "Lecturer" : "Teacher"}</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -178,6 +188,7 @@ export default function TeachersPanel({ canAssign, staffActive }: { canAssign: b
                           {canAssign ? (
                             <TeacherPicker
                               cell={cell}
+                              label={uni ? "Lecturer" : "Teacher"}
                               options={teachers.data ?? []}
                               disabled={saving.isLoading || teachers.isLoading}
                               onChange={(id) => change(cell, id)}
@@ -205,7 +216,7 @@ export default function TeachersPanel({ canAssign, staffActive }: { canAssign: b
                     <span>
                       {t.fullName} <span className="text-muted">· {t.position}</span>
                     </span>
-                    <span className="text-muted">{t.load === 1 ? "1 class" : `${t.load} classes`}</span>
+                    <span className="text-muted">{t.load === 1 ? `1 ${uni ? "course" : "class"}` : `${t.load} ${uni ? "courses" : "classes"}`}</span>
                   </li>
                 ))}
               </ul>
@@ -229,6 +240,7 @@ function TeacherName({ cell }: { cell: AssignmentCell }) {
 /** A select of active teaching staff; a teacher who has left stays shown until replaced. */
 function TeacherPicker(props: {
   cell: AssignmentCell;
+  label: string;
   options: TeacherOption[];
   disabled: boolean;
   onChange: (staffMemberId: string) => void;
@@ -238,7 +250,7 @@ function TeacherPicker(props: {
   const listed = current && options.some((o) => o.id === current.id);
   return (
     <select
-      aria-label={`Teacher of ${cell.name}`}
+      aria-label={`${props.label} of ${cell.name}`}
       value={current?.id ?? ""}
       disabled={props.disabled}
       onChange={(e) => props.onChange(e.target.value)}

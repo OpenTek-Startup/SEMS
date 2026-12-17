@@ -7,9 +7,14 @@
  *
  *  - primary:    marks /20, every subject weighs the same, ranks, remarks.
  *  - secondary:  marks /20, subject coefficients, ranks, remarks (Cameroon GCE / BEPC style).
- *  - university: Cameroon LMD. Marks /20, courses weighted by their credits,
- *                a letter grade and grade points (GPA on 4.00) for each course,
- *                credits earned for each course at 10/20 or more, no ranks.
+ *  - university: marks /100 (the grid of the anglophone universities, Buea
+ *                and Bamenda: A from 80, B+ 70, B 60, C+ 55, C 50, D+ 45,
+ *                D 40, F below), courses weighted by their credits, a letter
+ *                grade and grade points (GPA on 4.00) for each course,
+ *                credits earned for each course at the pass mark (50, C) or
+ *                more, no ranks. The francophone LMD grid on /20 is the other
+ *                ready-made choice (UNIVERSITY_GRIDS). A university that saved
+ *                changes before /100 became the default keeps /20.
  *
  * The subject's coefficient field holds the coefficient (secondary) or the
  * credit value (university); primary ignores it.
@@ -64,7 +69,19 @@ const PRIMARY_BANDS: GradeBand[] = [
   { min: 0, remark: 'Needs a lot of support' },
 ];
 
-/** Cameroon LMD grid on /20 with grade points on 4.00 (schools can adjust it). */
+/** Anglophone Cameroon universities (Buea, Bamenda): marks /100, grade points on 4.00. */
+const ANGLOPHONE_BANDS: GradeBand[] = [
+  { min: 80, letter: 'A', points: 4, remark: 'Excellent' },
+  { min: 70, letter: 'B+', points: 3.5, remark: 'Very good' },
+  { min: 60, letter: 'B', points: 3, remark: 'Good' },
+  { min: 55, letter: 'C+', points: 2.5, remark: 'Fair' },
+  { min: 50, letter: 'C', points: 2, remark: 'Average' },
+  { min: 45, letter: 'D+', points: 1.5, remark: 'Below average' },
+  { min: 40, letter: 'D', points: 1, remark: 'Poor' },
+  { min: 0, letter: 'F', points: 0, remark: 'Fail' },
+];
+
+/** Francophone Cameroon LMD grid on /20 with grade points on 4.00 (schools can adjust it). */
 const LMD_BANDS: GradeBand[] = [
   { min: 16, letter: 'A', points: 4, remark: 'Excellent' },
   { min: 15, letter: 'A-', points: 3.7, remark: 'Very good' },
@@ -82,8 +99,26 @@ const LMD_BANDS: GradeBand[] = [
 const DEFAULTS: Record<Tier, GradingProfile> = {
   primary: { tier: 'primary', scale: 20, passMark: 10, weighting: 'equal', ranking: true, gpa: false, bands: PRIMARY_BANDS },
   secondary: { tier: 'secondary', scale: 20, passMark: 10, weighting: 'coefficient', ranking: true, gpa: false, bands: SECONDARY_BANDS },
-  university: { tier: 'university', scale: 20, passMark: 10, weighting: 'credits', ranking: false, gpa: true, bands: LMD_BANDS },
+  university: { tier: 'university', scale: 100, passMark: 50, weighting: 'credits', ranking: false, gpa: true, bands: ANGLOPHONE_BANDS },
 };
+
+/** The two ready-made university grids a school can start from. */
+export const UNIVERSITY_GRIDS = {
+  anglophone: { label: 'Anglophone universities (Buea, Bamenda): marks out of 100', scale: 100, passMark: 50, bands: ANGLOPHONE_BANDS },
+  lmd: { label: 'Francophone LMD: marks out of 20', scale: 20, passMark: 10, bands: LMD_BANDS },
+} as const;
+
+/**
+ * The profile a school's saved changes apply to. Universities saved changes
+ * on /20 before /100 became their default, without saying the scale: those
+ * stay on the LMD grid.
+ */
+function baseFor(tier: Tier, stored: unknown): GradingProfile {
+  const base = defaultProfile(tier);
+  const legacy =
+    tier === 'university' && stored !== null && typeof stored === 'object' && !Array.isArray(stored) && Object.keys(stored).length > 0 && !('scale' in stored);
+  return legacy ? { ...base, scale: 20, passMark: 10, bands: LMD_BANDS.map((b) => ({ ...b })) } : base;
+}
 
 /** The default profile of a tier (a copy, safe to change). */
 export function defaultProfile(tier: Tier): GradingProfile {
@@ -116,11 +151,11 @@ const isNumber = (v: unknown): v is number => typeof v === 'number' && Number.is
 export function checkGradingOverride(
   tier: Tier,
   raw: unknown,
+  base: GradingProfile = defaultProfile(tier),
 ): { ok: true; value: GradingOverride } | { ok: false; problem: GradingProblem } {
   const bad = (message: string) => ({ ok: false as const, problem: { code: 'GRADING_INVALID' as const, message } });
   if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return bad('Send the grading settings as an object.');
   const input = raw as Record<string, unknown>;
-  const base = defaultProfile(tier);
   const out: GradingOverride = {};
 
   if (input.scale !== undefined) {
@@ -187,11 +222,16 @@ export function checkGradingOverride(
  * A stored override that no longer passes the checks is ignored (defaults).
  */
 export function resolveProfile(tier: Tier, stored?: unknown): GradingProfile {
-  const base = defaultProfile(tier);
-  if (stored === null || stored === undefined) return base;
-  const checked = checkGradingOverride(tier, stored);
-  if (!checked.ok) return base;
+  if (stored === null || stored === undefined) return defaultProfile(tier);
+  const base = baseFor(tier, stored);
+  const checked = checkGradingOverride(tier, stored, base);
+  if (!checked.ok) return defaultProfile(tier);
   return { ...base, ...checked.value, bands: checked.value.bands ?? base.bands };
+}
+
+/** What is stored: the override with its scale written out, so a later change of the default cannot move it. */
+export function storedOverride(tier: Tier, value: GradingOverride): GradingOverride {
+  return { scale: value.scale ?? defaultProfile(tier).scale, ...value };
 }
 
 /** The band an average falls in (null average: null). */

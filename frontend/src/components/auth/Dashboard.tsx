@@ -26,6 +26,7 @@ export default function Dashboard() {
   const activity = useGetAuditQuery({ pageSize: 6 }, { skip: !school || !canAudit });
   const teachingOn = modules.codes.has("academic") && modules.codes.has("staff");
   const mine = useGetMyTeachingQuery(undefined, { skip: !school || !teachingOn || !can(user, PERMISSIONS.academicView) });
+  const uni = useTier().tier === "university";
   if (!user) return null;
 
   const now = new Date();
@@ -88,9 +89,9 @@ export default function Dashboard() {
               <div className="space-y-4">
                 {mine.data?.staff && (
                   <section className="rounded-xl border border-line bg-white p-5">
-                    <h2 className="text-sm font-semibold">My classes</h2>
+                    <h2 className="text-sm font-semibold">{uni ? "My courses" : "My classes"}</h2>
                     {mine.data.classes.length === 0 ? (
-                      <p className="mt-2 text-sm text-muted">No class assigned this year.</p>
+                      <p className="mt-2 text-sm text-muted">No {uni ? "course" : "class"} assigned this year.</p>
                     ) : (
                       <ul className="mt-2 space-y-1 text-sm">
                         {mine.data.classes.map((c) => (
@@ -184,7 +185,8 @@ function Tile(props: { label: string; value: string; note?: string; href?: strin
 }
 
 function Tiles({ d }: { d: DashboardView }) {
-  const { words } = useTier();
+  const { tier, words } = useTier();
+  const uni = tier === "university";
   const tiles = [];
   if (d.students) {
     tiles.push(
@@ -206,9 +208,9 @@ function Tiles({ d }: { d: DashboardView }) {
     tiles.push(
       <Tile
         key="teaching"
-        label="Subjects with a teacher"
+        label={uni ? "Courses with a lecturer" : "Subjects with a teacher"}
         value={`${d.teaching.assigned} / ${d.teaching.places}`}
-        note="section × subject places this year"
+        note={uni ? "group × course places this year" : "section × subject places this year"}
         href="/academic"
       />,
     );
@@ -231,7 +233,7 @@ function Tiles({ d }: { d: DashboardView }) {
         key="results"
         label={`Results published, ${d.term.name}`}
         value={`${d.results.published} / ${d.results.sections}`}
-        note="classes"
+        note={uni ? "groups" : "classes"}
         href="/results"
       />,
     );
@@ -250,23 +252,24 @@ const SEGMENTS: { key: keyof Omit<StatusCounts, "total">; label: string; classNa
 /** One bar per class: how far its assessments of the term have gone. */
 function Progress({ d }: { d: DashboardView }) {
   const a = d.assessments!;
+  const { words } = useTier();
   return (
     <section className="rounded-xl border border-line bg-white p-5">
       <div className="flex items-center justify-between gap-3">
         <h2 className="text-sm font-semibold">
-          {a.scope === "mine" ? "My assessments" : "Assessments"} of {d.term!.name}, by class
+          {a.scope === "mine" ? "My assessments" : "Assessments"} of {d.term!.name}, by {words.group.toLowerCase()}
         </h2>
         <Link href="/assessment" className="text-sm text-brand hover:underline">
           Open assessments
         </Link>
       </div>
       {a.byClass.length === 0 ? (
-        <p className="mt-3 text-sm text-muted">No assessment created for this term yet.</p>
+        <p className="mt-3 text-sm text-muted">No assessment created for this {words.period.toLowerCase()} yet.</p>
       ) : (
         <table className="mt-3 w-full text-left text-sm">
           <thead className="text-xs uppercase tracking-wider text-muted">
             <tr>
-              <th className="py-2 font-semibold">Class</th>
+              <th className="py-2 font-semibold">{words.group}</th>
               <th className="py-2 font-semibold">Progress</th>
               <th className="py-2 text-right font-semibold">Locked</th>
             </tr>

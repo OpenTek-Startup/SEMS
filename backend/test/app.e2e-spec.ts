@@ -2841,23 +2841,26 @@ describe('YESE API (e2e)', () => {
         const url = `/results?termId=${s.term.id}&sectionId=${s.f1a.id}`;
         const uni = (await exams.get(url).expect(200)).body.data.results;
         expect(uni.grading).toMatchObject({ tier: 'university', weighting: 'credits', ranking: false, gpa: true });
-        // No ranks: name order. 16 is an A (4.00), 8 a D (1.30) and earns no credits.
+        expect(uni.grading).toMatchObject({ scale: 100, passMark: 50 });
+        // Marks out of 100 (Buea, Bamenda); no ranks: name order. 16/20 is 80, an A (4.00); 8/20 is 40, a D (1.00), below 50: no credits.
         expect(uni.students.map((x: any) => [x.student.fullName, x.average, x.rank, x.gpa, x.credits])).toEqual([
-          ['Abena Ada', 16, null, 4, { attempted: 4, earned: 4 }],
+          ['Abena Ada', 80, null, 4, { attempted: 4, earned: 4 }],
           ['Bih Clarisse', null, null, null, { attempted: 0, earned: 0 }],
-          ['Che Daniel', 8, null, 1.3, { attempted: 4, earned: 0 }],
+          ['Che Daniel', 40, null, 1, { attempted: 4, earned: 0 }],
         ]);
         expect(uni.students[0].subjects.find((l: any) => l.code === 'MATH')).toMatchObject({ letter: 'A', gradePoints: 4, passed: true, rank: null });
 
         // Changing the profile: only with academic.structure.manage, and only sensible values.
         expect((await teacher.put('/results/grading', { passMark: 12 }).expect(403)).body.error.code).toBe('PERMISSION_DENIED');
-        expect((await s.a.put('/results/grading', { passMark: 30 }).expect(400)).body.error.code).toBe('GRADING_INVALID');
+        expect((await s.a.put('/results/grading', { passMark: 130 }).expect(400)).body.error.code).toBe('GRADING_INVALID');
         expect((await s.a.put('/results/grading', { bands: [{ min: 10, remark: 'Pass' }, { min: 0, remark: 'Fail' }] }).expect(400)).body.error.message).toMatch(
           /letter grade/,
         );
         await s.a.put('/results/grading', { weird: 1 }).expect(400);
-        const saved = (await s.a.put('/results/grading', { passMark: 12, ranking: true }).expect(200)).body.data;
-        expect(saved).toMatchObject({ tier: 'university', passMark: 12, ranking: true, gpa: true });
+        const saved = (await s.a.put('/results/grading', { passMark: 60, ranking: true }).expect(200)).body.data;
+        expect(saved).toMatchObject({ tier: 'university', scale: 100, passMark: 60, ranking: true, gpa: true });
+        // Stored with its scale, so a later change of the default cannot move it.
+        expect((fakeDb.tenants.find((t) => t.id === NORTHFIELD.id) as any).grading).toMatchObject({ scale: 100, passMark: 60, ranking: true });
         const ranked = (await exams.get(url).expect(200)).body.data.results;
         expect(ranked.students.map((x: any) => [x.student.fullName, x.rank, x.passed])).toEqual([
           ['Abena Ada', 1, true],
@@ -2865,11 +2868,11 @@ describe('YESE API (e2e)', () => {
           ['Bih Clarisse', null, false],
         ]);
         expect(fakeDb.audit.filter((x) => x.action === 'results.grading.changed').map((x) => x.detail)).toEqual([
-          expect.objectContaining({ reset: false, before: expect.objectContaining({ passMark: 10 }), after: expect.objectContaining({ passMark: 12 }) }),
+          expect.objectContaining({ reset: false, before: expect.objectContaining({ passMark: 50 }), after: expect.objectContaining({ passMark: 60 }) }),
         ]);
 
         // An empty body goes back to the tier's default.
-        expect((await s.a.put('/results/grading', {}).expect(200)).body.data).toMatchObject({ passMark: 10, ranking: false });
+        expect((await s.a.put('/results/grading', {}).expect(200)).body.data).toMatchObject({ scale: 100, passMark: 50, ranking: false });
       });
 
       it('a primary school: every subject weighs the same', async () => {

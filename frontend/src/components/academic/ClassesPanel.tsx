@@ -29,6 +29,7 @@ export default function ClassesPanel({ canManage }: { canManage: boolean }) {
   const [name, setName] = useState("");
   const [level, setLevel] = useState("");
   const { tier } = useTier();
+  const uni = tier === "university";
 
   const run: Run = async (action, ok) => {
     setMessage(null);
@@ -74,19 +75,19 @@ export default function ClassesPanel({ canManage }: { canManage: boolean }) {
               setAdding(true);
             }}
           >
-            Add a class
+            {uni ? "Add a programme" : "Add a class"}
           </button>
         )}
       </div>
 
       {adding && (
         <form onSubmit={addClass} className="my-3 rounded-lg border border-line bg-ground p-4">
-          <p className="text-sm font-semibold">New class</p>
+          <p className="text-sm font-semibold">{uni ? "New programme" : "New class"}</p>
           <div className="mt-3 flex flex-wrap items-end gap-3">
-            <Field label="Name" value={name} placeholder="Form 1" onChange={setName} />
+            <Field label="Name" value={name} placeholder={uni ? "Computer Science L1" : "Form 1"} onChange={setName} />
             <Field label="Level (order)" type="number" value={level} onChange={setLevel} width="w-28" />
             <button type="submit" disabled={creating.isLoading} className={smallPrimaryButton}>
-              {creating.isLoading ? "Saving…" : "Create class"}
+              {creating.isLoading ? "Saving…" : uni ? "Create programme" : "Create class"}
             </button>
             <button type="button" className={smallButton} onClick={() => setAdding(false)}>
               Cancel
@@ -97,7 +98,7 @@ export default function ClassesPanel({ canManage }: { canManage: boolean }) {
 
       <Notice message={message} />
 
-      {classes.isLoading && <p className="mt-6 text-sm text-muted">Loading classes…</p>}
+      {classes.isLoading && <p className="mt-6 text-sm text-muted">Loading {uni ? "programmes" : "classes"}…</p>}
       {classes.error && (
         <p role="alert" className="mt-6 text-sm text-err">
           {apiErrorMessage(classes.error)}
@@ -127,6 +128,8 @@ function ClassCard(props: { schoolClass: SchoolClass; subjects: Subject[]; canMa
   const [sectionName, setSectionName] = useState("");
   const [capacity, setCapacity] = useState("");
   const { tier, words } = useTier();
+  const uni = tier === "university";
+  const sectionWord = uni ? "group" : "section";
   const [updateClass] = useUpdateClassMutation();
   const [deleteClass] = useDeleteClassMutation();
   const [createSection, creatingSection] = useCreateSectionMutation();
@@ -147,7 +150,7 @@ function ClassCard(props: { schoolClass: SchoolClass; subjects: Subject[]; canMa
     const done = await run(
       () =>
         createSection({ classId: c.id, name: clean, capacity: capacity ? Number(capacity) : null }).unwrap(),
-      `Section ${c.name} ${clean} added.`,
+      `${uni ? "Group" : "Section"} ${c.name} ${clean} added.`,
     );
     if (done) {
       setSectionName("");
@@ -192,7 +195,7 @@ function ClassCard(props: { schoolClass: SchoolClass; subjects: Subject[]; canMa
               type="button"
               className={dangerButton}
               onClick={() => {
-                if (window.confirm(`Delete the class ${c.name}?`)) {
+                if (window.confirm(`Delete the ${uni ? "programme" : "class"} ${c.name}?`)) {
                   void run(() => deleteClass({ id: c.id }).unwrap(), `${c.name} deleted.`);
                 }
               }}
@@ -205,9 +208,9 @@ function ClassCard(props: { schoolClass: SchoolClass; subjects: Subject[]; canMa
 
       <div className="grid gap-6 px-5 py-4 md:grid-cols-2">
         <div>
-          <h3 className="text-xs font-semibold uppercase tracking-wider text-muted">Sections</h3>
+          <h3 className="text-xs font-semibold uppercase tracking-wider text-muted">{uni ? "Groups" : "Sections"}</h3>
           {c.sections.length === 0 ? (
-            <p className="mt-2 text-sm text-muted">No section yet.</p>
+            <p className="mt-2 text-sm text-muted">No {sectionWord} yet.</p>
           ) : (
             <ul className="mt-2 flex flex-wrap gap-2">
               {c.sections.map((s) => (
@@ -217,10 +220,10 @@ function ClassCard(props: { schoolClass: SchoolClass; subjects: Subject[]; canMa
                   {canManage && (
                     <button
                       type="button"
-                      aria-label={`Delete section ${s.label}`}
+                      aria-label={`Delete ${sectionWord} ${s.label}`}
                       className="text-xs text-err hover:underline"
                       onClick={() => {
-                        if (window.confirm(`Delete the section ${s.label}?`)) {
+                        if (window.confirm(`Delete the ${sectionWord} ${s.label}?`)) {
                           void run(() => deleteSection({ id: s.id }).unwrap(), `${s.label} deleted.`);
                         }
                       }}
@@ -234,7 +237,7 @@ function ClassCard(props: { schoolClass: SchoolClass; subjects: Subject[]; canMa
           )}
           {canManage && (
             <form onSubmit={addSection} className="mt-3 flex flex-wrap items-end gap-2">
-              <Field label="New section" value={sectionName} placeholder="A" onChange={setSectionName} width="w-28" />
+              <Field label={uni ? "New group" : "New section"} value={sectionName} placeholder={uni ? "Group 2" : "A"} onChange={setSectionName} width="w-28" />
               <Field
                 label="Places (optional)"
                 type="number"
@@ -244,7 +247,7 @@ function ClassCard(props: { schoolClass: SchoolClass; subjects: Subject[]; canMa
                 width="w-32"
               />
               <button type="submit" disabled={creatingSection.isLoading} className={smallButton}>
-                Add section
+                {uni ? "Add group" : "Add section"}
               </button>
             </form>
           )}
@@ -327,7 +330,7 @@ function SubjectsEditor(props: { schoolClass: SchoolClass; subjects: Subject[]; 
     }));
     const done = await props.run(
       () => setClassSubjects({ classId: c.id, subjects }).unwrap(),
-      `Subjects of ${c.name} saved.`,
+      `${words.subjects} of ${c.name} saved.`,
     );
     if (done) props.onDone();
   }

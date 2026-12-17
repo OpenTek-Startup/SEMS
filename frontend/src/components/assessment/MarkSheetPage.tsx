@@ -12,6 +12,7 @@ import {
   type SheetLine,
 } from "@/lib/api/assessmentApi";
 import { PERMISSIONS, useCan } from "@/lib/auth/permissions";
+import { useTier } from "@/lib/tiers";
 import { Badge, Notice, smallButton, smallPrimaryButton, type Message } from "@/components/academic/academicUi";
 
 const shown = (l: SheetLine) => (l.absent ? "ABS" : l.score === null ? "" : String(l.score));
@@ -45,6 +46,7 @@ function SheetEditor({ sheet }: { sheet: MarkSheet }) {
   const a = sheet.assessment;
   const canEnter = useCan(PERMISSIONS.marksEnter);
   const canOverride = useCan(PERMISSIONS.marksOverride);
+  const uni = useTier().tier === "university";
   const editable = (sheet.editing === "open" && canEnter) || (sheet.editing === "override" && canOverride);
   const [values, setValues] = useState<Record<string, string>>(() =>
     Object.fromEntries(sheet.students.map((l) => [l.studentId, shown(l)])),
@@ -100,7 +102,7 @@ function SheetEditor({ sheet }: { sheet: MarkSheet }) {
   const missingNow = sheet.students.filter((l) => l.inSection && (values[l.studentId] ?? "").trim() === "").length;
   const figures: { label: string; value: string }[] = [
     { label: "Marks entered", value: `${s.marked + s.absent} / ${s.students}` },
-    { label: "Class average", value: s.average !== null ? String(s.average) : "—" },
+    { label: uni ? "Group average" : "Class average", value: s.average !== null ? String(s.average) : "—" },
     { label: "Highest", value: s.highest !== null ? String(s.highest) : "—" },
     { label: "Lowest", value: s.lowest !== null ? String(s.lowest) : "—" },
     { label: `At or above ${half}`, value: s.marked > 0 ? `${Math.round((s.passed / s.marked) * 100)}%` : "—" },

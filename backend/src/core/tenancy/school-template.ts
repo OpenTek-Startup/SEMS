@@ -21,6 +21,14 @@ export const BASE_ROLES: readonly BaseRoleTemplate[] = [
   { archetype: 'student', name: 'Student', description: 'Read-only access to own published results and attendance.' },
 ];
 
+/** The base roles in the school's own words: a university's staff role is "Staff / Lecturer". */
+export function baseRolesFor(type: string): readonly BaseRoleTemplate[] {
+  if (type !== 'university') return BASE_ROLES;
+  return BASE_ROLES.map((r) =>
+    r.archetype === 'staff' ? { ...r, name: 'Staff / Lecturer', description: 'Registers and mark entry for assigned courses and groups.' } : r,
+  );
+}
+
 export const TEACHER_PERMISSIONS: readonly string[] = [
   'student.record.view',
   'staff.record.view',

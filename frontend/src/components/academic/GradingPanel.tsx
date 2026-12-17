@@ -8,8 +8,53 @@ import { Notice, smallButton, smallPrimaryButton, type Message } from "./academi
 const TIER_LABEL: Record<GradingProfile["tier"], string> = {
   primary: "Primary school",
   secondary: "Secondary school",
-  university: "University (Cameroon LMD)",
+  university: "University",
 };
+
+type Grid = { label: string; scale: number; passMark: number; bands: { min: number; letter: string; points: number; remark: string }[] };
+
+/** The two ready-made university grids (the same as the server's UNIVERSITY_GRIDS). */
+const UNIVERSITY_GRIDS: Grid[] = [
+  {
+    label: "Anglophone universities (Buea, Bamenda): out of 100",
+    scale: 100,
+    passMark: 50,
+    bands: [
+      { min: 80, letter: "A", points: 4, remark: "Excellent" },
+      { min: 70, letter: "B+", points: 3.5, remark: "Very good" },
+      { min: 60, letter: "B", points: 3, remark: "Good" },
+      { min: 55, letter: "C+", points: 2.5, remark: "Fair" },
+      { min: 50, letter: "C", points: 2, remark: "Average" },
+      { min: 45, letter: "D+", points: 1.5, remark: "Below average" },
+      { min: 40, letter: "D", points: 1, remark: "Poor" },
+      { min: 0, letter: "F", points: 0, remark: "Fail" },
+    ],
+  },
+  {
+    label: "Francophone LMD: out of 20",
+    scale: 20,
+    passMark: 10,
+    bands: [
+      { min: 16, letter: "A", points: 4, remark: "Excellent" },
+      { min: 15, letter: "A-", points: 3.7, remark: "Very good" },
+      { min: 14, letter: "B+", points: 3.3, remark: "Good" },
+      { min: 13, letter: "B", points: 3, remark: "Fairly good" },
+      { min: 12, letter: "B-", points: 2.7, remark: "Fairly good" },
+      { min: 11, letter: "C+", points: 2.3, remark: "Pass" },
+      { min: 10, letter: "C", points: 2, remark: "Pass" },
+      { min: 9, letter: "C-", points: 1.7, remark: "Fail" },
+      { min: 8, letter: "D", points: 1.3, remark: "Fail" },
+      { min: 6, letter: "E", points: 1, remark: "Fail" },
+      { min: 0, letter: "F", points: 0, remark: "Fail" },
+    ],
+  },
+];
+
+/** Which ready-made grid a university profile is on, if any. */
+function gridOf(g: GradingProfile): string | null {
+  const grid = UNIVERSITY_GRIDS.find((x) => x.scale === g.scale && x.bands.length === g.bands.length && x.bands.every((b, i) => b.min === g.bands[i].min && b.letter === g.bands[i].letter && b.points === g.bands[i].points));
+  return grid ? grid.label : null;
+}
 
 const WEIGHTING_LABEL: Record<GradingProfile["weighting"], string> = {
   coefficient: "Subject coefficients",
@@ -55,8 +100,10 @@ export default function GradingPanel({ canManage, resultsActive }: { canManage: 
     <section>
       <div className="flex flex-wrap items-end justify-between gap-3">
         <p className="max-w-3xl text-sm text-muted">
-          How marks become results in your school. It starts from the default of a {TIER_LABEL[g.tier].toLowerCase()}; you can change
-          the pass mark, ranks and grade bands. Results already published keep their grading until you republish them.
+          {g.tier === "university"
+            ? "How marks become results in your university: each course mark (continuous assessment and exam together) gets a letter grade and grade points, and the GPA is weighted by credits. It starts from the grid of the anglophone universities, out of 100; you can choose the francophone LMD grid (out of 20) or change the pass mark and the bands."
+            : `How marks become results in your school. It starts from the default of a ${TIER_LABEL[g.tier].toLowerCase()}; you can change the pass mark, ranks and grade bands.`}{" "}
+          Results already published keep their grading until you republish them.
         </p>
         {canManage && !editing && (
           <button type="button" className={smallButton} onClick={() => setEditing(true)}>
@@ -80,10 +127,11 @@ export default function GradingPanel({ canManage, resultsActive }: { canManage: 
             <h3 className="text-xs font-semibold uppercase tracking-wider text-muted">Rules</h3>
             <dl className="mt-2 space-y-2">
               <Rule label="Kind of school" value={TIER_LABEL[g.tier]} />
+              {g.tier === "university" && <Rule label="Grid" value={gridOf(g) ?? "Your own bands"} />}
               <Rule label="Marks out of" value={String(g.scale)} />
               <Rule label="Pass mark" value={`${g.passMark} / ${g.scale}`} />
-              <Rule label="Weight of a subject" value={WEIGHTING_LABEL[g.weighting]} />
-              <Rule label="Class ranks" value={g.ranking ? "Shown" : "Not shown"} />
+              <Rule label={g.tier === "university" ? "Weight of a course" : "Weight of a subject"} value={WEIGHTING_LABEL[g.weighting]} />
+              <Rule label={g.tier === "university" ? "Ranks" : "Class ranks"} value={g.ranking ? "Shown" : "Not shown"} />
               <Rule label="Letter grades and GPA" value={g.gpa ? "Yes, GPA on 4.00 weighted by credits" : "No"} />
             </dl>
           </div>
@@ -151,6 +199,13 @@ function GradingForm({ profile: g, onDone }: { profile: GradingProfile; onDone: 
   const change = (i: number, field: keyof BandRow, value: string) =>
     setBands((rows) => rows.map((r, k) => (k === i ? { ...r, [field]: value } : r)));
 
+  /** Fills the form with a ready-made grid (saved only with "Save the grading"). */
+  const applyGrid = (grid: Grid) => {
+    setScale(String(grid.scale));
+    setPassMark(String(grid.passMark));
+    setBands(grid.bands.map((b) => ({ min: String(b.min), remark: b.remark, letter: b.letter, points: String(b.points) })));
+  };
+
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError(null);
@@ -184,6 +239,18 @@ function GradingForm({ profile: g, onDone }: { profile: GradingProfile; onDone: 
 
   return (
     <form onSubmit={submit} className="mt-4 rounded-xl border border-line bg-white p-5">
+      {g.tier === "university" && (
+        <div className="mb-4 rounded-lg bg-ground p-3">
+          <p className="text-xs font-medium text-muted">Start from a ready-made grid, then save:</p>
+          <div className="mt-2 flex flex-wrap gap-2">
+            {UNIVERSITY_GRIDS.map((grid) => (
+              <button key={grid.label} type="button" className={smallButton} onClick={() => applyGrid(grid)}>
+                {grid.label}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
       <div className="flex flex-wrap items-end gap-4">
         <label className="block w-40 text-xs font-medium text-muted">
           Marks out of
@@ -201,7 +268,7 @@ function GradingForm({ profile: g, onDone }: { profile: GradingProfile; onDone: 
         </label>
         <label className="flex h-10 items-center gap-2 text-sm">
           <input type="checkbox" checked={ranking} onChange={(e) => setRanking(e.target.checked)} />
-          Show class ranks
+          {g.tier === "university" ? "Show ranks" : "Show class ranks"}
         </label>
       </div>
 

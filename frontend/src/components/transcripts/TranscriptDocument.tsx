@@ -53,7 +53,7 @@ export default function TranscriptDocument({ t, number, children }: { t: Transcr
           <table className="mt-2 w-full text-left">
             <thead className="text-[11px] tracking-wider text-muted uppercase">
               <tr>
-                <th className="py-1 font-semibold">Subject</th>
+                <th className="py-1 font-semibold">{g.gpa ? "Course" : "Subject"}</th>
                 <th className="py-1 text-right font-semibold">{g.gpa ? "Credits" : "Coef."}</th>
                 <th className="py-1 text-right font-semibold">Average</th>
                 {g.gpa && <th className="py-1 text-right font-semibold">Grade</th>}

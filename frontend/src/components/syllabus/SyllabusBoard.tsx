@@ -49,8 +49,9 @@ export default function SyllabusBoard() {
   const canPlan = useCan(PERMISSIONS.syllabusPlan);
   const [tab, setTab] = useState<Tab>("mine");
   const [open, setOpen] = useState<Open>(null);
+  const uni = useTier().tier === "university";
   const tabs: { id: Tab; label: string }[] = [
-    { id: "mine", label: "My classes" },
+    { id: "mine", label: uni ? "My courses" : "My classes" },
     { id: "report", label: "Progress report" },
     { id: "plan", label: canPlan ? "Plan the syllabus" : "Syllabus plan" },
   ];
@@ -123,14 +124,15 @@ function Bar({ p }: { p: Progress }) {
 }
 
 function Lines({ lines, onOpen, showTeacher }: { lines: ProgressLine[]; onOpen: (o: Open) => void; showTeacher: boolean }) {
+  const { words } = useTier();
   return (
     <div className="overflow-x-auto rounded-xl border border-line bg-white">
       <table className="w-full min-w-[720px] text-sm">
         <thead>
           <tr className="bg-ground text-left text-xs uppercase tracking-wide text-muted">
-            <th className="px-3 py-2">Class</th>
-            <th className="px-3 py-2">Subject</th>
-            {showTeacher && <th className="px-3 py-2">Teacher</th>}
+            <th className="px-3 py-2">{words.group}</th>
+            <th className="px-3 py-2">{words.subject}</th>
+            {showTeacher && <th className="px-3 py-2">{words.teacher === "Lecturer" ? "Lecturer" : "Teacher"}</th>}
             <th className="w-64 px-3 py-2">Covered (the line marks where the plan expects it)</th>
             <th className="px-3 py-2">Pace</th>
           </tr>

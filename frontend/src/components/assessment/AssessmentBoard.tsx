@@ -76,6 +76,8 @@ export default function AssessmentBoard() {
   const canSubmit = useCan(PERMISSIONS.marksEnter);
   const canValidate = useCan(PERMISSIONS.marksValidate);
   const canLock = useCan(PERMISSIONS.marksLock);
+  const { tier, words } = useTier();
+  const uni = tier === "university";
   const modules = useActiveModules();
   const active = modules.codes.has("assessment");
   const teachingOn = modules.codes.has("staff") && modules.codes.has("academic");
@@ -136,7 +138,10 @@ export default function AssessmentBoard() {
   }
 
   const step = (a: Assessment, action: AssessmentAction) =>
-    run(() => move({ id: a.id, action }).unwrap(), `${a.name} (${a.section.label}, ${a.subject.name}) ${ACTION_DONE[action]}.`);
+    run(
+      () => move({ id: a.id, action }).unwrap(),
+      `${a.name} (${a.section.label}, ${a.subject.name}) ${action === "reopen" && uni ? "sent back to the lecturer" : ACTION_DONE[action]}.`,
+    );
 
   return (
     <div className="flex flex-1 flex-col">
@@ -156,8 +161,11 @@ export default function AssessmentBoard() {
         ) : (
           <>
             <p className="mt-1 text-sm text-muted">
-              {currentYear.name} · Teachers create their tests and sequences and submit them; the exam officer
-              validates and locks them. Open &ldquo;Marks&rdquo; to fill in the mark sheet.
+              {currentYear.name} ·{" "}
+              {uni
+                ? "Lecturers create the continuous assessments and exams of their courses and submit them; the registrar validates and locks them."
+                : "Teachers create their tests and sequences and submit them; the exam officer validates and locks them."}{" "}
+              Open &ldquo;Marks&rdquo; to fill in the mark sheet.
             </p>
 
             {canCreate && (
@@ -167,8 +175,12 @@ export default function AssessmentBoard() {
                 cells={cells}
                 noClassesHint={
                   canValidate
-                    ? "Add classes, sections and class subjects in Academic structure first."
-                    : "You have no class assigned this year. Ask the administrator to assign you in Academic structure → Teachers."
+                    ? uni
+                      ? "Add programmes, groups and their courses in Academic structure first."
+                      : "Add classes, sections and class subjects in Academic structure first."
+                    : uni
+                      ? "You have no course assigned this year. Ask the administrator to assign you in Academic structure → Lecturers."
+                      : "You have no class assigned this year. Ask the administrator to assign you in Academic structure → Teachers."
                 }
                 onDone={setMessage}
               />
@@ -219,8 +231,8 @@ export default function AssessmentBoard() {
                 <table className="w-full text-left text-sm">
                   <thead className="border-b border-line bg-ground text-xs uppercase tracking-wider text-muted">
                     <tr>
-                      <th className="px-4 py-3 font-semibold">Class</th>
-                      <th className="px-4 py-3 font-semibold">Subject</th>
+                      <th className="px-4 py-3 font-semibold">{uni ? "Group" : "Class"}</th>
+                      <th className="px-4 py-3 font-semibold">{words.subject}</th>
                       <th className="px-4 py-3 font-semibold">Assessment</th>
                       <th className="px-4 py-3 font-semibold">Out of</th>
                       <th className="px-4 py-3 font-semibold">Weight</th>

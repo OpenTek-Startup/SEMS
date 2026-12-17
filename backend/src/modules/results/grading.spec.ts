@@ -1,4 +1,4 @@
-import { bandFor, checkGradingOverride, defaultProfile, resolveProfile, weightOf } from './grading';
+import { bandFor, checkGradingOverride, defaultProfile, resolveProfile, storedOverride, UNIVERSITY_GRIDS, weightOf } from './grading';
 import { computeAnnual, computeTerm, termSummary, type ResultMark, type TermInput } from './results-rules';
 
 // The same class as results-rules.spec.ts, graded by each tier.
@@ -35,18 +35,21 @@ const input: TermInput = {
   ],
 };
 
+/** The francophone LMD grid (/20), as a university that chooses it gets it. */
+const LMD = resolveProfile('university', { scale: 20, passMark: 10, bands: UNIVERSITY_GRIDS.lmd.bands.map((b) => ({ ...b })) });
+
 describe('grading profiles', () => {
   it('gives each tier its default', () => {
     expect(defaultProfile('primary')).toMatchObject({ scale: 20, passMark: 10, weighting: 'equal', ranking: true, gpa: false });
     expect(defaultProfile('secondary')).toMatchObject({ scale: 20, passMark: 10, weighting: 'coefficient', ranking: true, gpa: false });
-    expect(defaultProfile('university')).toMatchObject({ scale: 20, passMark: 10, weighting: 'credits', ranking: false, gpa: true });
+    expect(defaultProfile('university')).toMatchObject({ scale: 100, passMark: 50, weighting: 'credits', ranking: false, gpa: true });
     // A copy: changing it does not change the default.
     defaultProfile('secondary').bands[0].remark = 'Changed';
     expect(defaultProfile('secondary').bands[0].remark).toBe('Excellent');
   });
 
   it('finds the band of an average, and the weight of a subject', () => {
-    const lmd = defaultProfile('university');
+    const lmd = LMD;
     expect(bandFor(lmd, 20)).toMatchObject({ letter: 'A', points: 4 });
     expect(bandFor(lmd, 15.33)).toMatchObject({ letter: 'A-', points: 3.7 });
     expect(bandFor(lmd, 10)).toMatchObject({ letter: 'C', points: 2, remark: 'Pass' });
@@ -104,6 +107,35 @@ describe('grading profiles', () => {
     });
   });
 
+  it('a university marks out of 100 by default (Buea, Bamenda): A from 80, C (pass, credits) from 50, F below 40', () => {
+    const uni = defaultProfile('university');
+    expect(uni.bands.map((b) => [b.min, b.letter, b.points])).toEqual([
+      [80, 'A', 4],
+      [70, 'B+', 3.5],
+      [60, 'B', 3],
+      [55, 'C+', 2.5],
+      [50, 'C', 2],
+      [45, 'D+', 1.5],
+      [40, 'D', 1],
+      [0, 'F', 0],
+    ]);
+    expect(bandFor(uni, 79.99)).toMatchObject({ letter: 'B+', points: 3.5 });
+    expect(bandFor(uni, 50)).toMatchObject({ letter: 'C', remark: 'Average' });
+    expect(bandFor(uni, 39.5)).toMatchObject({ letter: 'F', points: 0 });
+    // The LMD grid is the other ready-made choice and passes the checks.
+    expect(LMD).toMatchObject({ scale: 20, passMark: 10 });
+    expect(bandFor(LMD, 15.33)).toMatchObject({ letter: 'A-' });
+  });
+
+  it('a university that saved changes on /20 before keeps /20; what is saved now says its scale', () => {
+    expect(resolveProfile('university', { passMark: 12, ranking: true })).toMatchObject({ scale: 20, passMark: 12, ranking: true });
+    expect(resolveProfile('university', { passMark: 12 }).bands[0]).toMatchObject({ min: 16, letter: 'A' });
+    expect(resolveProfile('university', {})).toEqual(defaultProfile('university'));
+    expect(storedOverride('university', { passMark: 60 })).toEqual({ scale: 100, passMark: 60 });
+    expect(resolveProfile('university', storedOverride('university', { passMark: 60 }))).toMatchObject({ scale: 100, passMark: 60, bands: defaultProfile('university').bands });
+    expect(storedOverride('secondary', { ranking: false })).toEqual({ scale: 20, ranking: false });
+  });
+
   it("resolves a school's profile: defaults, override, and a broken stored override falls back", () => {
     expect(resolveProfile('secondary')).toEqual(defaultProfile('secondary'));
     expect(resolveProfile('secondary', { passMark: 12, ranking: false })).toMatchObject({ passMark: 12, ranking: false, weighting: 'coefficient' });
@@ -140,7 +172,7 @@ describe('results by tier', () => {
   });
 
   it('university (LMD): credits, letter grades, GPA on 4.00, credits earned, no ranks', () => {
-    const r = computeTerm(input, defaultProfile('university'));
+    const r = computeTerm(input, LMD);
     // No ranks: in name order. The average is credit-weighted (same arithmetic as coefficients).
     expect(r.students.map((s) => [s.student.fullName, s.average, s.rank, s.passed])).toEqual([
       ['Abena Ada', 14.42, null, true],
@@ -166,7 +198,7 @@ describe('results by tier', () => {
   });
 
   it('university year: GPA and credits over every course of the year, no ranks', () => {
-    const uni = defaultProfile('university');
+    const uni = LMD;
     const term = (termId: string) => ({ termId, name: termId, published: false, results: computeTerm(input, uni) });
     const year = computeAnnual([term('S1'), term('S2')], uni);
     expect(year.students.map((l) => [l.student.fullName, l.average, l.rank, l.decision, l.gpa, l.creditsEarned])).toEqual([

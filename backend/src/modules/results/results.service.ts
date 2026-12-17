@@ -33,7 +33,7 @@ import {
   termSummary,
   toReportCards,
 } from './results-rules';
-import { checkGradingOverride, type GradingProfile, resolveProfile, type Tier } from './grading';
+import { checkGradingOverride, type GradingProfile, resolveProfile, storedOverride, type Tier } from './grading';
 import type { GradingDto } from './dto/results.dto';
 
 /** Results of one section for one term, with what was counted. */
@@ -527,7 +527,7 @@ export class ResultsService {
     await this.db.tenant.update({
       where: { id: tenant.id },
       // An empty override means the tier's default (a type-only Prisma import keeps the e2e tests free of the client runtime).
-      data: { grading: (reset ? {} : checked.value) as unknown as Prisma.InputJsonValue },
+      data: { grading: (reset ? {} : storedOverride(tenant.type as Tier, checked.value)) as unknown as Prisma.InputJsonValue },
     });
     const after = await this.profile();
     await this.audit.record({

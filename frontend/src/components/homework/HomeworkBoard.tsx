@@ -20,6 +20,7 @@ import { PERMISSIONS, useCan } from "@/lib/auth/permissions";
 import { useActiveModules } from "@/lib/modules/useModules";
 import { Badge, Notice, dangerButton, smallButton, smallPrimaryButton, type Message } from "@/components/academic/academicUi";
 import { STATE, dueLabel } from "./WorkCards";
+import { useTier } from "@/lib/tiers";
 
 const inputClass = "mt-1 h-10 w-full rounded-lg border border-line bg-white px-3 text-sm text-ink";
 
@@ -55,6 +56,7 @@ export default function HomeworkBoard() {
   const modules = useActiveModules();
   const active = modules.codes.has("homework");
   const canManage = useCan(PERMISSIONS.homeworkManage);
+  const uni = useTier().tier === "university";
   const [filter, setFilter] = useState("");
   const [selected, setSelected] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
@@ -80,9 +82,9 @@ export default function HomeworkBoard() {
             <section aria-label="Homework list" className="rounded-xl border border-line bg-white p-5">
               <div className="flex flex-wrap items-end gap-2">
                 <label className="block flex-1 text-xs font-medium text-muted">
-                  Class and subject
+                  {uni ? "Group and course" : "Class and subject"}
                   <select value={filter} onChange={(e) => setFilter(e.target.value)} className={inputClass}>
-                    <option value="">All my classes</option>
+                    <option value="">{uni ? "All my courses" : "All my classes"}</option>
                     {(classes.data ?? []).map((c) => (
                       <option key={`${c.section.id}|${c.subject.id}`} value={`${c.section.id}|${c.subject.id}`}>
                         {c.section.label} · {c.subject.name}
@@ -173,6 +175,7 @@ function AssignmentForm({
   existing?: Assignment;
   onDone: (id: string) => void;
 }) {
+  const uni = useTier().tier === "university";
   const [cell, setCell] = useState(existing ? `${existing.section.id}|${existing.subject.id}` : classes[0] ? `${classes[0].section.id}|${classes[0].subject.id}` : "");
   const [title, setTitle] = useState(existing?.title ?? "");
   const [instructions, setInstructions] = useState(existing?.instructions ?? "");
@@ -219,7 +222,7 @@ function AssignmentForm({
       <h2 className="text-lg font-semibold">{existing ? "Change the homework" : "New homework"}</h2>
       {!existing && (
         <label className="block text-xs font-medium text-muted">
-          Class and subject
+          {uni ? "Group and course" : "Class and subject"}
           <select value={cell} onChange={(e) => setCell(e.target.value)} className={inputClass} required>
             {classes.map((c) => (
               <option key={`${c.section.id}|${c.subject.id}`} value={`${c.section.id}|${c.subject.id}`}>

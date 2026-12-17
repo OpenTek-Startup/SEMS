@@ -11,6 +11,7 @@ import {
   type AssessmentAction,
 } from "@/lib/api/assessmentApi";
 import type { Message } from "@/components/academic/academicUi";
+import { useTier } from "@/lib/tiers";
 
 const selectClass =
   "mt-1 h-10 w-full rounded-lg border border-line bg-white px-2 text-sm text-ink outline-none focus:border-brand focus:ring-2 focus:ring-brand/20";
@@ -36,6 +37,8 @@ export default function ValidationBoard(props: {
 }) {
   const { termId, classes } = props;
   const all = useGetAssessmentsQuery({ termId }, { skip: !termId });
+  const { tier, words } = useTier();
+  const uni = tier === "university";
   const [classId, setClassId] = useState("");
   const [name, setName] = useState("");
   const [move, moving] = useMoveAssessmentMutation();
@@ -104,7 +107,7 @@ export default function ValidationBoard(props: {
         </div>
         <div className="flex flex-wrap gap-3">
           <label className="block w-40 text-xs font-medium text-muted">
-            Class
+            {words.group}
             <select value={schoolClass.id} onChange={(e) => setClassId(e.target.value)} className={selectClass}>
               {classes
                 .filter((c) => c.sections.length > 0)
@@ -132,13 +135,15 @@ export default function ValidationBoard(props: {
       {all.isLoading ? (
         <p className="p-5 text-sm text-muted">Loading…</p>
       ) : names.length === 0 ? (
-        <p className="p-5 text-sm text-muted">No assessment in {schoolClass.name} for this term yet.</p>
+        <p className="p-5 text-sm text-muted">
+          No assessment in {schoolClass.name} for this {words.period.toLowerCase()} yet.
+        </p>
       ) : (
         <div className="overflow-x-auto">
           <table className="w-full text-left text-sm">
             <thead className="border-b border-line text-xs uppercase tracking-wider text-muted">
               <tr>
-                <th className="px-4 py-3 font-semibold">Subject</th>
+                <th className="px-4 py-3 font-semibold">{words.subject}</th>
                 {schoolClass.sections.map((s) => {
                   const ready = sheets.filter((a) => a.section.id === s.id && a.status === "validated").length;
                   return (
@@ -163,7 +168,8 @@ export default function ValidationBoard(props: {
               {schoolClass.subjects.map((sub) => (
                 <tr key={sub.subjectId} className="border-b border-line last:border-0">
                   <td className="px-4 py-2">
-                    {sub.name} <span className="text-xs text-muted">· coef {sub.coefficient}</span>
+                    {sub.name}{" "}
+                    <span className="text-xs text-muted">· {uni ? `${sub.coefficient} cr` : `coef ${sub.coefficient}`}</span>
                   </td>
                   {schoolClass.sections.map((s) => {
                     const a = at(s.id, sub.subjectId);
@@ -210,7 +216,11 @@ export default function ValidationBoard(props: {
         <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line px-5 py-3 text-sm text-muted">
           <span>
             {counts.locked} of {total} mark sheets locked.{" "}
-            {counts.locked === total ? "This sequence is final for the class." : "Results become final when every sheet of the term is locked."}
+            {counts.locked === total
+              ? uni
+                ? "This assessment is final for the programme."
+                : "This sequence is final for the class."
+              : `Results become final when every sheet of the ${words.period.toLowerCase()} is locked.`}
           </span>
           <Link href="/results" className="font-semibold text-brand hover:underline">
             Open the results →

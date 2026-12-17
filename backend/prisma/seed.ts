@@ -52,7 +52,7 @@ import type {
   ModuleCategory,
   RoleArchetype,
 } from '../src/generated/prisma/enums';
-import { BASE_ROLES, PARENT_PERMISSIONS, STUDENT_PERMISSIONS, TEACHER_PERMISSIONS } from '../src/core/tenancy/school-template';
+import { baseRolesFor, PARENT_PERMISSIONS, STUDENT_PERMISSIONS, TEACHER_PERMISSIONS } from '../src/core/tenancy/school-template';
 import { needsLogin, studentLogin } from '../src/modules/students/student-accounts-rules';
 import { computePayslip, EXAMPLE_DEDUCTIONS, unpaidDaysOf, workingDaysOf } from '../src/modules/payroll/payroll-rules';
 import { DEFAULT_PERIODS, type PeriodInput } from '../src/modules/timetable/timetable-rules';
@@ -1999,12 +1999,16 @@ async function main() {
     });
 
     const roleIds = new Map<RoleArchetype, string>();
-    for (const r of BASE_ROLES) {
-      const role = await prisma.role.upsert({
-        where: { tenantId_name: { tenantId: tenant.id, name: r.name } },
-        update: { description: r.description, archetype: r.archetype, isSystem: true },
-        create: { tenantId: tenant.id, name: r.name, description: r.description, archetype: r.archetype, isSystem: true },
-      });
+    for (const r of baseRolesFor(s.type)) {
+      // The school's system role of this kind, under its old name if it was renamed since (a university's "Staff / Teacher" became "Staff / Lecturer").
+      const existing = await prisma.role.findFirst({ where: { tenantId: tenant.id, archetype: r.archetype, isSystem: true }, select: { id: true } });
+      const role = existing
+        ? await prisma.role.update({ where: { id: existing.id }, data: { name: r.name, description: r.description } })
+        : await prisma.role.upsert({
+            where: { tenantId_name: { tenantId: tenant.id, name: r.name } },
+            update: { description: r.description, archetype: r.archetype, isSystem: true },
+            create: { tenantId: tenant.id, name: r.name, description: r.description, archetype: r.archetype, isSystem: true },
+          });
       roleIds.set(r.archetype, role.id);
     }
 
@@ -2184,7 +2188,7 @@ async function main() {
           data: { userId: teacher.user.id },
         });
       }
-      if (teacher.created) createdAccounts.push(`${t.email}  (Staff / Teacher, ${s.slug})`);
+      if (teacher.created) createdAccounts.push(`${t.email}  (${s.type === 'university' ? 'Staff / Lecturer' : 'Staff / Teacher'}, ${s.slug})`);
 
       if (demo.customRole) {
         const c = demo.customRole;

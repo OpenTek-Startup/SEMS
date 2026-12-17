@@ -5,7 +5,7 @@ import { AuditService } from '../../core/audit/audit.service';
 import { normalizeEmail } from '../../core/auth/auth-rules';
 import type { AuthContext } from '../../core/auth/auth.types';
 import { ModuleRegistryService, type SchoolModules } from '../../core/modules/module-registry.service';
-import { BASE_ROLES, PARENT_PERMISSIONS, STUDENT_PERMISSIONS, TEACHER_PERMISSIONS } from '../../core/tenancy/school-template';
+import { baseRolesFor, PARENT_PERMISSIONS, STUDENT_PERMISSIONS, TEACHER_PERMISSIONS } from '../../core/tenancy/school-template';
 import { TenantDirectory } from '../../core/tenancy/tenant-directory.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { OPENING_CREDITS } from '../notifications/credit-rules';
@@ -75,7 +75,7 @@ export class PlatformService {
         });
 
         const roleIds = new Map<string, string>();
-        for (const r of BASE_ROLES) {
+        for (const r of baseRolesFor(dto.type)) {
           const role = await tx.role.create({
             data: { tenantId: tenant.id, name: r.name, description: r.description, archetype: r.archetype, isSystem: true },
             select: { id: true },

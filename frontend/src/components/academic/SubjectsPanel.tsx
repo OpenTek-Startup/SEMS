@@ -10,12 +10,16 @@ import {
   type Subject,
 } from "@/lib/api/academicApi";
 import { useGetPrerequisitesQuery, useSetPrerequisitesMutation } from "@/lib/api/transcriptsApi";
+import { useTier } from "@/lib/tiers";
 import { dangerButton, Field, Notice, smallButton, smallPrimaryButton, type Message } from "./academicUi";
 
 type Run = (action: () => Promise<unknown>, ok: string) => Promise<boolean>;
 
-/** The subjects taught in the school (code + name). */
+/** The subjects taught in the school (code + name): "courses" at a university. */
 export default function SubjectsPanel({ canManage }: { canManage: boolean }) {
+  const { tier, words } = useTier();
+  const uni = tier === "university";
+  const one = words.subject.toLowerCase();
   const subjects = useGetSubjectsQuery();
   const prerequisites = useGetPrerequisitesQuery();
   const [createSubject, creating] = useCreateSubjectMutation();
@@ -50,17 +54,17 @@ export default function SubjectsPanel({ canManage }: { canManage: boolean }) {
   return (
     <section>
       <p className="text-sm text-muted">
-        Subjects are shared by the whole school. Choose which classes study them, and their coefficients, in the
-        Classes tab. A subject can require others to be passed in an earlier year (for example Mathematics II after
-        Mathematics I): the Results page then lists the students who have not.
+        {uni
+          ? "Courses are shared by the whole university. Choose which programmes take them, and their credits, in the Programmes & groups tab. A course can require others to be passed in an earlier year (for example Data Structures II after Data Structures I): the Results page then lists the students who have not."
+          : "Subjects are shared by the whole school. Choose which classes study them, and their coefficients, in the Classes tab. A subject can require others to be passed in an earlier year (for example Mathematics II after Mathematics I): the Results page then lists the students who have not."}
       </p>
 
       {canManage && (
         <form onSubmit={add} className="my-3 flex flex-wrap items-end gap-3 rounded-lg border border-line bg-ground p-4">
-          <Field label="Code" value={code} placeholder="MATH" onChange={setCode} width="w-28" />
-          <Field label="Name" value={name} placeholder="Mathematics" onChange={setName} width="w-64" />
+          <Field label="Code" value={code} placeholder={uni ? "CSC201" : "MATH"} onChange={setCode} width="w-28" />
+          <Field label="Name" value={name} placeholder={uni ? "Data Structures" : "Mathematics"} onChange={setName} width="w-64" />
           <button type="submit" disabled={creating.isLoading} className={smallPrimaryButton}>
-            {creating.isLoading ? "Saving…" : "Add subject"}
+            {creating.isLoading ? "Saving…" : `Add ${one}`}
           </button>
         </form>
       )}
@@ -68,20 +72,20 @@ export default function SubjectsPanel({ canManage }: { canManage: boolean }) {
       <Notice message={message} />
 
       <div className="mt-6 overflow-x-auto rounded-xl border border-line bg-white">
-        {subjects.isLoading && <p className="p-5 text-sm text-muted">Loading subjects…</p>}
+        {subjects.isLoading && <p className="p-5 text-sm text-muted">Loading {words.subjects.toLowerCase()}…</p>}
         {subjects.error && (
           <p role="alert" className="p-5 text-sm text-err">
             {apiErrorMessage(subjects.error)}
           </p>
         )}
-        {subjects.data && subjects.data.length === 0 && <p className="p-5 text-sm text-muted">No subject yet.</p>}
+        {subjects.data && subjects.data.length === 0 && <p className="p-5 text-sm text-muted">No {one} yet.</p>}
         {subjects.data && subjects.data.length > 0 && (
           <table className="w-full text-left text-sm">
             <thead className="border-b border-line bg-ground text-xs uppercase tracking-wider text-muted">
               <tr>
                 <th className="px-4 py-3 font-semibold">Code</th>
                 <th className="px-4 py-3 font-semibold">Name</th>
-                <th className="px-4 py-3 font-semibold">Classes</th>
+                <th className="px-4 py-3 font-semibold">{words.groups}</th>
                 <th className="px-4 py-3 font-semibold">Requires</th>
                 <th className="px-4 py-3 font-semibold">
                   <span className="sr-only">Actions</span>
@@ -97,6 +101,7 @@ export default function SubjectsPanel({ canManage }: { canManage: boolean }) {
                   requires={prerequisites.data?.find((p) => p.subject.id === s.id)?.requires.map((r) => r.id) ?? []}
                   canManage={canManage}
                   run={run}
+                  one={one}
                 />
               ))}
             </tbody>
@@ -107,7 +112,7 @@ export default function SubjectsPanel({ canManage }: { canManage: boolean }) {
   );
 }
 
-function SubjectRow({ subject, all, requires, canManage, run }: { subject: Subject; all: Subject[]; requires: string[]; canManage: boolean; run: Run }) {
+function SubjectRow({ subject, all, requires, canManage, run, one }: { subject: Subject; all: Subject[]; requires: string[]; canManage: boolean; run: Run; one: string }) {
   const [editing, setEditing] = useState(false);
   const [choosing, setChoosing] = useState(false);
   const [picked, setPicked] = useState<string[]>(requires);
@@ -219,7 +224,7 @@ function SubjectRow({ subject, all, requires, canManage, run }: { subject: Subje
               type="button"
               className={dangerButton}
               onClick={() => {
-                if (window.confirm(`Delete the subject ${subject.name}?`)) {
+                if (window.confirm(`Delete the ${one} ${subject.name}?`)) {
                   void run(() => deleteSubject({ id: subject.id }).unwrap(), `${subject.name} deleted.`);
                 }
               }}

@@ -75,7 +75,7 @@ function downloadCsv(r: SectionResults, g: GradingSummary, words: Vocabulary) {
     [
       ...(g.ranking ? [""] : []),
       "",
-      "Class average",
+      g.gpa ? "Group average" : "Class average",
       ...r.results.subjects.flatMap((s) => (g.gpa ? [s.classAverage, ""] : [s.classAverage])),
       r.results.stats.classAverage,
       ...(g.gpa ? ["", ""] : []),
@@ -509,7 +509,7 @@ function KeyFigures({ results, g, words }: { results: SectionResults; g: Grading
     {
       label: g.gpa ? "Mean GPA" : "Class average",
       value: g.gpa ? formatGpa(meanGpa) : fmt(s.classAverage),
-      note: g.gpa ? `class average ${fmt(s.classAverage)} / ${g.scale}` : `out of ${g.scale}`,
+      note: g.gpa ? `group average ${fmt(s.classAverage)} / ${g.scale}` : `out of ${g.scale}`,
       alert: s.classAverage !== null && s.classAverage < g.passMark,
     },
     {
@@ -790,13 +790,16 @@ function SummaryView({ termId }: { termId: string }) {
 /** Students of the class who have not passed a subject that one of the class's subjects requires (FR-AC-01). Hidden when no subject requires another. */
 function PrerequisiteGapsPanel({ sectionId }: { sectionId: string }) {
   const gaps = useGetPrerequisiteGapsQuery(sectionId);
+  const uni = useTier().tier === "university";
   const d = gaps.data;
   if (!d || d.rules === 0) return null;
   return (
     <section className="mt-6 rounded-xl border border-line bg-white p-5">
       <h2 className="font-semibold">Prerequisites · {d.year.name}</h2>
       {d.students.length === 0 ? (
-        <p className="mt-2 text-sm text-ok">Every student has passed the subjects their class requires.</p>
+        <p className="mt-2 text-sm text-ok">
+          {uni ? "Every student has passed the courses their programme requires." : "Every student has passed the subjects their class requires."}
+        </p>
       ) : (
         <ul className="mt-2 divide-y divide-line text-sm">
           {d.students.map((x) => (
