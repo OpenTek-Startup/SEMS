@@ -13,9 +13,13 @@ import { TenantPrismaService } from '../../core/tenancy/tenant-prisma.service';
 import { formatDay, today as todayOf } from '../academic/academic-rules';
 import { FinanceService } from '../finance/finance.service';
 import { NotificationsService } from '../notifications/notifications.service';
-import type { AccountDto, RequestsQueryDto, StartPaymentDto } from './dto/mobile-money.dto';
+import type { AccountDto, CardOutcomeDto, RequestsQueryDto, StartPaymentDto } from './dto/mobile-money.dto';
 import {
   checkRequest,
+  isCard,
+  operatorsFor,
+  paymentMethodOf,
+  type CardOutcome,
   EXPIRY_MINUTES,
   guessOperator,
   isExpired,
@@ -25,7 +29,6 @@ import {
   needsCheck,
   nextStatus,
   OPERATOR_LABEL,
-  PROVIDER_OPERATORS,
   type Operator,
   type ProviderCode,
   type RequestStatus,
@@ -61,7 +64,9 @@ type RequestRow = {
   operator: string;
   provider: string;
   environment: string;
-  payerNumber: string;
+  payerNumber: string | null;
+  checkoutUrl: string | null;
+  simulatedOutcome: string | null;
   status: string;
   transactionId: string | null;
   failureReason: string | null;
@@ -85,6 +90,8 @@ const REQUEST_SELECT = {
   provider: true,
   environment: true,
   payerNumber: true,
+  checkoutUrl: true,
+  simulatedOutcome: true,
   status: true,
   transactionId: true,
   failureReason: true,
@@ -117,6 +124,8 @@ export interface RequestView {
   receipt: { paymentId: string; receiptNumber: string } | null;
   /** made with the simulator: no money moved */
   simulated: boolean;
+  /** a card waiting to be paid: the gateway's secure page (null with the simulator, whose card page is in the portal) */
+  checkoutUrl: string | null;
 }
 
 /**
@@ -128,6 +137,9 @@ export interface RequestView {
  */
 /** How many of a student's Mobile Money payments the portal shows. */
 const STUDENT_HISTORY = 20;
+
+/** For a sentence: "MTN Mobile Money", "Orange Money", "card". */
+const paidWith = (operator: string) => (isCard(operator) ? 'card' : (OPERATOR_LABEL[operator as Operator] ?? 'Mobile Money'));
 
 /** 25000 -> "25 000 XAF" */
 const formatXaf = (amount: number) => `${amount.toLocaleString('en-GB').replace(/,/g, ' ')} XAF`;
@@ -252,7 +264,7 @@ export class MobileMoneyService {
     const pending = (await this.db.mobileMoneyRequest.findFirst({ where: { studentId, status: 'pending' }, select: REQUEST_SELECT, orderBy: { createdAt: 'desc' } })) as RequestRow | null;
     return {
       open,
-      operators: open && row ? PROVIDER_OPERATORS[row.provider as ProviderCode].map((code) => ({ code, label: OPERATOR_LABEL[code] })) : [],
+      operators: open && row ? operatorsFor(row.provider as ProviderCode, via).map((code) => ({ code, label: OPERATOR_LABEL[code] })) : [],
       simulated: row?.provider === 'simulator',
       balance: statement.balance,
       min: MOMO_MIN,
@@ -278,12 +290,17 @@ export class MobileMoneyService {
     // A request still waiting: look again first; if it really waits, the payer finishes it.
     const waiting = (await this.db.mobileMoneyRequest.findFirst({ where: { studentId: dto.studentId, status: 'pending' }, select: REQUEST_SELECT })) as RequestRow | null;
     if (waiting && (await this.refresh(waiting)).status === 'pending') {
-      throw fail(409, { code: 'MOMO_PENDING', message: `A payment of ${waiting.amount} francs to ${maskNumber(waiting.payerNumber)} is waiting for approval. Approve or decline it on the phone first.` });
+      throw fail(409, {
+        code: 'MOMO_PENDING',
+        message: isCard(waiting.operator)
+          ? `A card payment of ${waiting.amount} francs is waiting. Finish or cancel it first.`
+          : `A payment of ${waiting.amount} francs to ${maskNumber(waiting.payerNumber)} is waiting for approval. Approve or decline it on the phone first.`,
+      });
     }
 
     const statement = await this.finance.statement(dto.studentId);
     if (!statement.section) throw fail(409, { code: 'NOT_ENROLLED', message: `${statement.student.fullName} is not in a class this year.` });
-    const checked = checkRequest({ amount: dto.amount, balance: statement.balance, phone: dto.phone, operator: dto.operator, provider: account.provider as ProviderCode });
+    const checked = checkRequest({ amount: dto.amount, balance: statement.balance, phone: dto.phone, operator: dto.operator, provider: account.provider as ProviderCode, via });
     if (!checked.ok) throw fail(checked.problem.code === 'OVERPAYMENT' || checked.problem.code === 'NOTHING_OWED' ? 409 : 400, checked.problem);
 
     const user = await this.db.user.findFirst({ where: { id: actor.userId }, select: { firstName: true, lastName: true } });
@@ -321,6 +338,8 @@ export class MobileMoneyService {
       );
       if (!sent.accepted) {
         await this.db.mobileMoneyRequest.update({ where: { id: row.id }, data: { status: 'failed', failureReason: sent.reason, completedAt: new Date() } });
+      } else if (sent.checkoutUrl) {
+        await this.db.mobileMoneyRequest.update({ where: { id: row.id }, data: { checkoutUrl: sent.checkoutUrl } });
       }
     } catch (err) {
       // Unknown whether it reached the provider: stays pending, checked again
@@ -337,6 +356,34 @@ export class MobileMoneyService {
       ipAddress: ip,
     });
     return this.get(actor, row.id);
+  }
+
+  /**
+   * The simulated card page (FR-FN-02, simulator only): the payer approves,
+   * is declined or cancels. No card number is ever sent: a real gateway takes
+   * it on its own page. Only whoever started the payment may answer.
+   */
+  async simulateCard(actor: AuthContext, id: string, dto: CardOutcomeDto, ip: string | null): Promise<RequestView> {
+    const tenantId = this.requireSchool();
+    const row = await this.findRequest(id);
+    await this.access(actor, row.studentId, row);
+    if (row.requestedByUserId !== actor.userId) throw fail(403, { code: 'NOT_YOUR_PAYMENT', message: 'Only whoever started this card payment can finish it.' });
+    if (!isCard(row.operator) || row.provider !== 'simulator' || !this.simulatorAllowed) {
+      throw fail(409, { code: 'NOT_SIMULATED_CARD', message: 'This payment is not a simulated card payment.' });
+    }
+    if (isExpired(row.createdAt, new Date())) throw fail(409, { code: 'MOMO_EXPIRED', message: `This card payment was not finished within ${EXPIRY_MINUTES} minutes. Start a new one.` });
+    const answered = await this.db.mobileMoneyRequest.updateMany({ where: { id, status: 'pending', simulatedOutcome: null }, data: { simulatedOutcome: dto.outcome } });
+    if (answered.count !== 1) throw fail(409, { code: 'CARD_ANSWERED', message: 'This card payment was already answered.' });
+    await this.audit.record({
+      action: 'finance.momo.card_page',
+      tenantId,
+      actorUserId: actor.userId,
+      entity: 'mobile_money_request',
+      entityId: id,
+      detail: { outcome: dto.outcome, simulated: true },
+      ipAddress: ip,
+    });
+    return this.view(await this.refresh(await this.findRequest(id), true));
   }
 
   /** One request, looked at again with the provider when it may have moved. */
@@ -436,7 +483,10 @@ export class MobileMoneyService {
       try {
         const provider = this.providers[row.provider as ProviderCode];
         if (!provider || (row.provider === 'simulator' && !this.simulatorAllowed)) throw new ProviderError('This provider is not available.');
-        const report = await provider.status(account ? this.openKeys(account) : { environment: row.environment as 'sandbox' }, row.id, row.createdAt, row.payerNumber);
+        const report = await provider.status(account ? this.openKeys(account) : { environment: row.environment as 'sandbox' }, row.id, row.createdAt, row.payerNumber, {
+          operator: row.operator as Operator,
+          simulatedOutcome: (row.simulatedOutcome as CardOutcome | null) ?? null,
+        });
         const status = nextStatus(row.status as RequestStatus, report.status, isExpired(row.createdAt, now));
         const data: Prisma.MobileMoneyRequestUpdateInput = { checkedAt: now };
         if (status !== row.status) {
@@ -493,11 +543,11 @@ export class MobileMoneyService {
         studentId: row.studentId,
         studentName: student ? `${student.lastName} ${student.firstName}` : '',
         amount: row.amount,
-        method: 'mobile_money',
+        method: paymentMethodOf(row.operator),
         reference: row.transactionId ?? row.id,
         paidOn: formatDay(todayOf()),
         recordedByUserId: row.requestedByUserId,
-        recordedByName: `${OPERATOR_LABEL[row.operator as Operator] ?? 'Mobile Money'} (${maskNumber(row.payerNumber)})`,
+        recordedByName: isCard(row.operator) ? 'Bank card (online)' : `${OPERATOR_LABEL[row.operator as Operator] ?? 'Mobile Money'} (${maskNumber(row.payerNumber)})`,
         ip: null,
         detail: { mobileMoney: row.id, simulated: row.provider === 'simulator' },
       });
@@ -507,7 +557,7 @@ export class MobileMoneyService {
       await this.notifications.notifyPeople(row.tenantId, [row.requestedByUserId], {
         category: 'payment',
         title: `Payment received: ${formatXaf(row.amount)}`,
-        body: `${row.requestedVia === 'desk' ? 'The' : 'Your'} ${OPERATOR_LABEL[row.operator as Operator] ?? 'Mobile Money'} payment of ${formatXaf(row.amount)} for ${who}'s school fees was received${receipt ? `. Receipt ${receipt.receiptNumber}` : ''}.`,
+        body: `${row.requestedVia === 'desk' ? 'The' : 'Your'} ${paidWith(row.operator)} payment of ${formatXaf(row.amount)} for ${who}'s school fees was received${receipt ? `. Receipt ${receipt.receiptNumber}` : ''}.`,
       });
     } catch (err) {
       // Let the next check finish it (the claim goes stale).
@@ -528,8 +578,8 @@ export class MobileMoneyService {
       title: row.status === 'expired' ? 'Payment not approved in time' : 'Payment did not go through',
       body:
         row.requestedVia === 'desk'
-          ? `The ${OPERATOR_LABEL[row.operator as Operator] ?? 'Mobile Money'} payment of ${formatXaf(row.amount)} for ${who} was not completed: ${reason}.`
-          : `Your ${OPERATOR_LABEL[row.operator as Operator] ?? 'Mobile Money'} payment of ${formatXaf(row.amount)} for ${who} was not completed: ${reason}. You can try again; if your account was charged anyway, show this notice to the bursar.`,
+          ? `The ${paidWith(row.operator)} payment of ${formatXaf(row.amount)} for ${who} was not completed: ${reason}.`
+          : `Your ${paidWith(row.operator)} payment of ${formatXaf(row.amount)} for ${who} was not completed: ${reason}. You can try again; if your account was charged anyway, show this notice to the bursar.`,
     });
   }
 
@@ -609,6 +659,7 @@ export class MobileMoneyService {
         completedAt: r.completedAt ? r.completedAt.toISOString() : null,
         receipt: r.paymentId && p.has(r.paymentId) ? { paymentId: r.paymentId, receiptNumber: p.get(r.paymentId)! } : null,
         simulated: r.provider === 'simulator',
+        checkoutUrl: r.status === 'pending' ? r.checkoutUrl : null,
       };
     });
   }

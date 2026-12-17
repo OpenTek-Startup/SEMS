@@ -2984,7 +2984,21 @@ describe('YESE API (e2e)', () => {
         expect(fakeDb.notifications.rows.find((n) => n.userId === mother.id && n.title === 'Payment received: 20 000 XAF')!.body).toContain('Receipt RC-2026-00001');
         expect(notices(fakeDb.users.find((u) => u.email === 'admin@northfield.school')!.id)).toEqual(['Payment received: 30 000 XAF']);
 
-        // The portal can be closed: then only the bursar starts requests.
+        // A bank card online (FR-FN-02), simulator: portal only, no phone number; the simulated card page answers.
+        await a.post('/finance/fees', { name: 'Uniform', amount: 8000 }).expect(201);
+        expect((await mum.get(`/mobile-money/options?studentId=${s.ada.id}`).expect(200)).body.data.operators.map((o: any) => o.code)).toEqual(['mtn', 'orange', 'card']);
+        expect((await a.get(`/mobile-money/options?studentId=${s.ada.id}`).expect(200)).body.data.operators.map((o: any) => o.code)).toEqual(['mtn', 'orange']);
+        expect((await a.post('/mobile-money/requests', { studentId: s.ada.id, amount: 8000, operator: 'card' }).expect(400)).body.error.code).toBe('CARD_PORTAL_ONLY');
+        const card = (await ask({ amount: 8000, operator: 'card' }).expect(201)).body.data;
+        expect(card).toMatchObject({ status: 'pending', payer: 'Bank card', operatorLabel: 'Bank card', checkoutUrl: null, simulated: true });
+        await mum.post(`/mobile-money/requests/${card.id}/card`, { outcome: 'paid' }).expect(400);
+        expect((await a.post(`/mobile-money/requests/${card.id}/card`, { outcome: 'approved' }).expect(403)).body.error.code).toBe('NOT_YOUR_PAYMENT');
+        const cardPaid = (await mum.post(`/mobile-money/requests/${card.id}/card`, { outcome: 'approved' }).expect(200)).body.data;
+        expect(cardPaid).toMatchObject({ status: 'successful', receipt: { receiptNumber: 'RC-2026-00003' } });
+        expect(fakeDb.payments.rows.at(-1)).toMatchObject({ method: 'card', amount: 8000, recordedByName: 'Bank card (online)' });
+        expect((await mum.post(`/mobile-money/requests/${card.id}/card`, { outcome: 'declined' }).expect(409)).body.error.code).toBe('CARD_ANSWERED');
+        expect(JSON.stringify(fakeDb.mobileMoneyRequests.rows.find((r) => r.id === card.id))).not.toMatch(/\d{13,19}/);
+
         await a.put('/mobile-money/account', { provider: 'simulator', environment: 'sandbox', enabled: true, portal: false }).expect(200);
         expect((await mum.get(`/mobile-money/options?studentId=${s.ada.id}`).expect(200)).body.data.open).toBe(false);
         expect(fakeDb.actions()).toEqual(expect.arrayContaining(['finance.momo.account', 'finance.momo.requested', 'finance.momo.successful', 'finance.momo.failed', 'finance.payment.recorded']));

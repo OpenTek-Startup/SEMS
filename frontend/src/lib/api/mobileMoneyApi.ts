@@ -1,6 +1,7 @@
 import { baseApi, type ApiSuccess } from "./baseApi";
 
-export type MomoOperator = "mtn" | "orange";
+export type MomoOperator = "mtn" | "orange" | "card";
+export type CardOutcome = "approved" | "declined" | "cancelled";
 export type MomoStatus = "pending" | "successful" | "failed" | "expired";
 export type MomoProvider = "simulator" | "mtn_momo";
 
@@ -23,6 +24,8 @@ export interface MomoRequest {
   receipt: { paymentId: string; receiptNumber: string } | null;
   /** made with the simulator: no money moved */
   simulated: boolean;
+  /** a card waiting to be paid: the gateway's secure page (null with the simulator, whose card page is shown here) */
+  checkoutUrl: string | null;
 }
 
 export interface MomoOptions {
@@ -86,18 +89,32 @@ export const mobileMoneyApi = base.injectEndpoints({
       query: (phone) => `/mobile-money/operator?phone=${encodeURIComponent(phone)}`,
       transformResponse: unwrap<{ operator: MomoOperator | null }>,
     }),
-    startMomo: build.mutation<MomoRequest, { studentId: string; amount: number; phone: string; operator: MomoOperator }>({
+    startMomo: build.mutation<MomoRequest, { studentId: string; amount: number; phone?: string; operator: MomoOperator }>({
       query: (body) => ({ url: "/mobile-money/requests", method: "POST", body }),
       transformResponse: unwrap<MomoRequest>,
       invalidatesTags: ["MobileMoney"],
     }),
-    /** Polled while pending: each read asks the provider again. */
+    /** The simulated card page's answer (no card number is ever sent). */
+    answerSimulatedCard: build.mutation<MomoRequest, { id: string; outcome: CardOutcome }>({
+      query: ({ id, outcome }) => ({ url: `/mobile-money/requests/${id}/card`, method: "POST", body: { outcome } }),
+      transformResponse: unwrap<MomoRequest>,
+      async onQueryStarted({ id }, { dispatch, queryFulfilled }) {
+        try {
+          const { data } = await queryFulfilled;
+          dispatch(putMomoRequest(id, data));
+          if (data.status === "successful") dispatch(base.util.invalidateTags(["Finance", "Portal", "MobileMoney"]));
+        } catch {
+          // shown by the component
+        }
+      },
+    }),
     /** A student's own Mobile Money payments, newest first (portal and desk). */
     getStudentMomoRequests: build.query<MomoRequest[], string>({
       query: (studentId) => `/mobile-money/students/${studentId}/requests`,
       transformResponse: unwrap<MomoRequest[]>,
       providesTags: ["MobileMoney"],
     }),
+    /** Polled while pending: each read asks the provider again. */
     getMomoRequest: build.query<MomoRequest, string>({
       query: (id) => `/mobile-money/requests/${id}`,
       transformResponse: unwrap<MomoRequest>,
@@ -145,7 +162,13 @@ export const mobileMoneyApi = base.injectEndpoints({
   }),
 });
 
+/** Puts a fresh answer in the cache of the request it belongs to. */
+function putMomoRequest(id: string, data: MomoRequest) {
+  return mobileMoneyApi.util.upsertQueryData("getMomoRequest", id, data);
+}
+
 export const {
+  useAnswerSimulatedCardMutation,
   useGetMomoOptionsQuery,
   useGetStudentMomoRequestsQuery,
   useLazyGetOperatorOfQuery,

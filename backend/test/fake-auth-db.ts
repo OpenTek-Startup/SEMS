@@ -216,7 +216,7 @@ export class FakeAuthDb {
   readonly staffCertifications = new FakeTable(true, { reference: null, expiresOn: null }, true);
   readonly mobileMoneyAccounts = new FakeTable(true, { environment: 'sandbox', enabled: false, portal: true, sealedKeys: null, keyHint: null }, true);
   readonly mobileMoneyRequests = new FakeTable(true, {
-    status: 'pending', transactionId: null, failureReason: null, paymentId: null, settlingAt: null, checkedAt: null, completedAt: null,
+    status: 'pending', transactionId: null, failureReason: null, paymentId: null, settlingAt: null, checkedAt: null, completedAt: null, payerNumber: null, checkoutUrl: null, simulatedOutcome: null,
   }, true);
   /** Finance */
   readonly feeItems = new FakeTable(true, { classId: null, dueDate: null }, true);

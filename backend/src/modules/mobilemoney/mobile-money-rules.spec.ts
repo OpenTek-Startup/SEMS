@@ -1,4 +1,4 @@
-import { checkRequest, guessOperator, isExpired, maskNumber, needsCheck, nextStatus, payerNumber } from './mobile-money-rules';
+import { checkRequest, guessOperator, isExpired, maskNumber, needsCheck, nextStatus, operatorsFor, payerNumber, paymentMethodOf } from './mobile-money-rules';
 
 describe('mobile money rules', () => {
   it('reads Cameroonian mobile numbers', () => {
@@ -31,6 +31,21 @@ describe('mobile money rules', () => {
     expect(checkRequest({ ...base, operator: 'orange' })).toMatchObject({ ok: false, problem: { code: 'MOMO_OPERATOR' } });
     expect(checkRequest({ ...base, operator: 'orange', provider: 'simulator' })).toMatchObject({ ok: true });
     expect(checkRequest({ ...base, operator: 'nexttel', provider: 'simulator' })).toMatchObject({ ok: false, problem: { code: 'MOMO_OPERATOR' } });
+  });
+
+  it('takes a bank card online (FR-FN-02): no phone number, from the portal only, through a provider that has cards', () => {
+    const card = { amount: 25_000, balance: 60_000, operator: 'card', provider: 'simulator' as const };
+    expect(checkRequest(card)).toEqual({ ok: true, number: null });
+    expect(checkRequest({ ...card, phone: 'anything' })).toEqual({ ok: true, number: null });
+    expect(checkRequest({ ...card, via: 'desk' })).toMatchObject({ ok: false, problem: { code: 'CARD_PORTAL_ONLY' } });
+    expect(checkRequest({ ...card, provider: 'mtn_momo' })).toMatchObject({ ok: false, problem: { code: 'MOMO_OPERATOR' } });
+    expect(checkRequest({ ...card, amount: 70_000 })).toMatchObject({ ok: false, problem: { code: 'OVERPAYMENT' } });
+    expect(operatorsFor('simulator', 'portal')).toEqual(['mtn', 'orange', 'card']);
+    expect(operatorsFor('simulator', 'desk')).toEqual(['mtn', 'orange']);
+    expect(operatorsFor('mtn_momo', 'portal')).toEqual(['mtn']);
+    expect(paymentMethodOf('card')).toBe('card');
+    expect(paymentMethodOf('orange')).toBe('mobile_money');
+    expect(maskNumber(null)).toBe('Bank card');
   });
 
   it('moves a request from status to status; a late approval still counts', () => {

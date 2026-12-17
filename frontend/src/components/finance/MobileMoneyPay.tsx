@@ -5,6 +5,7 @@ import { apiErrorMessage } from "@/lib/api/baseApi";
 import { francs } from "@/lib/api/financeApi";
 import {
   mobileMoneyApi,
+  useAnswerSimulatedCardMutation,
   useGetMomoOptionsQuery,
   useGetMomoRequestQuery,
   useLazyGetOperatorOfQuery,
@@ -21,10 +22,12 @@ const labelClass = "block text-xs font-medium text-muted";
 const time = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 
 /**
- * Paying school fees by Mobile Money (FR-FN-03), for a parent or student in
- * the portal and for the bursar at the desk ("desk": the prompt goes to the
- * parent's phone). Nothing shows when the school does not take Mobile Money.
- * While the payer has not answered, the page asks again every few seconds.
+ * Paying school fees online (FR-FN-02/03): MTN Mobile Money or Orange Money,
+ * for a parent or student in the portal and for the bursar at the desk
+ * ("desk": the prompt goes to the parent's phone), and a bank card from the
+ * portal (the card number is typed on the gateway's own page, never here).
+ * Nothing shows when the school does not take online payments. While the
+ * payer has not answered, the page asks again every few seconds.
  */
 export default function MobileMoneyPay({ studentId, desk = false }: { studentId: string; desk?: boolean }) {
   const options = useGetMomoOptionsQuery(studentId);
@@ -68,7 +71,7 @@ export default function MobileMoneyPay({ studentId, desk = false }: { studentId:
         />
       ) : o.balance > 0 ? (
         <button type="button" className={smallPrimaryButton} onClick={() => setFormOpen(true)}>
-          {desk ? "Send a Mobile Money request" : "Pay with Mobile Money"}
+          {desk ? "Send a Mobile Money request" : o.operators.some((x) => x.code === "card") ? "Pay online (Mobile Money or card)" : "Pay with Mobile Money"}
         </button>
       ) : null}
       {request.error && activeId && (
@@ -81,6 +84,7 @@ export default function MobileMoneyPay({ studentId, desk = false }: { studentId:
 }
 
 function RequestCard({ request: r, desk, onClose }: { request: MomoRequest; desk: boolean; onClose: () => void }) {
+  if (r.status === "pending" && r.operator === "card") return <CardWaiting request={r} />;
   if (r.status === "pending") {
     return (
       <div role="status" aria-live="polite">
@@ -114,12 +118,64 @@ function RequestCard({ request: r, desk, onClose }: { request: MomoRequest; desk
   return (
     <div role="alert">
       <p className="text-sm font-semibold text-err">
-        {r.status === "expired" ? "Not approved in time" : "Not paid"}: {francs(r.amount)} from {r.payer}
+        {r.status === "expired" ? "Not approved in time" : "Not paid"}: {francs(r.amount)} {r.operator === "card" ? "by card" : `from ${r.payer}`}
       </p>
       <p className="mt-1 text-xs text-muted">{r.failureReason ?? "The payment did not go through."} Nothing was taken.</p>
       <button type="button" className={`${smallButton} mt-2`} onClick={onClose}>
         Try again
       </button>
+    </div>
+  );
+}
+
+/**
+ * A card payment waiting: a real gateway's secure page opens in a new tab;
+ * with the simulator, a pretend card page is shown here (no card number).
+ */
+function CardWaiting({ request: r }: { request: MomoRequest }) {
+  const [answer, answering] = useAnswerSimulatedCardMutation();
+  const [message, setMessage] = useState<Message>(null);
+  async function choose(outcome: "approved" | "declined" | "cancelled") {
+    try {
+      await answer({ id: r.id, outcome }).unwrap();
+    } catch (err) {
+      setMessage({ kind: "error", text: apiErrorMessage(err) });
+    }
+  }
+  if (!r.simulated) {
+    return (
+      <div role="status" aria-live="polite">
+        <p className="text-sm font-semibold">Card payment of {francs(r.amount)}: waiting for you to finish it</p>
+        <p className="mt-1 text-xs text-muted">
+          Your card details are typed on the payment provider&apos;s secure page, never in YESE. This updates by itself once you finish; the payment expires at {time(r.expiresAt)}.
+        </p>
+        {r.checkoutUrl && (
+          <a className={`${smallPrimaryButton} mt-2 inline-flex`} href={r.checkoutUrl} target="_blank" rel="noopener noreferrer">
+            Open the secure card page
+          </a>
+        )}
+      </div>
+    );
+  }
+  return (
+    <div className="rounded-lg border border-dashed border-warn/60 p-3" role="group" aria-label="Simulated card page">
+      <p className="text-sm font-semibold">Simulated card page: {francs(r.amount)}</p>
+      <p className="mt-1 text-xs text-warn">
+        Demonstration: no card is charged and no card number is asked for. With a real payment provider, its own secure page opens here instead.
+      </p>
+      <div className="mt-3 flex flex-wrap gap-2">
+        <button type="button" className={smallPrimaryButton} disabled={answering.isLoading} onClick={() => void choose("approved")}>
+          Pay {francs(r.amount)} (test card accepted)
+        </button>
+        <button type="button" className={smallButton} disabled={answering.isLoading} onClick={() => void choose("declined")}>
+          Test card declined
+        </button>
+        <button type="button" className={smallButton} disabled={answering.isLoading} onClick={() => void choose("cancelled")}>
+          Cancel
+        </button>
+      </div>
+      <p className="mt-2 text-xs text-muted">Expires at {time(r.expiresAt)}.</p>
+      <Notice message={message} />
     </div>
   );
 }
@@ -141,6 +197,7 @@ function PayForm(props: {
   const [phone, setPhone] = useState("");
   const [operator, setOperator] = useState<MomoOperator>(props.operators[0]?.code ?? "mtn");
   const [message, setMessage] = useState<Message>(null);
+  const card = operator === "card";
 
   async function suggest() {
     if (phone.replace(/\D/g, "").length < 9) return;
@@ -151,7 +208,7 @@ function PayForm(props: {
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     try {
-      const r = await start({ studentId: props.studentId, amount: Number(amount), phone, operator }).unwrap();
+      const r = await start({ studentId: props.studentId, amount: Number(amount), operator, ...(card ? {} : { phone }) }).unwrap();
       props.onStarted(r);
     } catch (err) {
       setMessage({ kind: "error", text: apiErrorMessage(err) });
@@ -160,7 +217,7 @@ function PayForm(props: {
 
   return (
     <form onSubmit={submit}>
-      <h4 className="text-sm font-semibold">{props.desk ? "Mobile Money request to the payer's phone" : "Pay with Mobile Money"}</h4>
+      <h4 className="text-sm font-semibold">{props.desk ? "Mobile Money request to the payer's phone" : "Pay online"}</h4>
       <p className="mt-1 text-xs text-muted">
         Still owed: {francs(props.balance)}. You can pay part of it ({francs(props.min)} at least).
       </p>
@@ -169,6 +226,9 @@ function PayForm(props: {
           Amount (FCFA)
           <input className={inputClass} type="number" required min={props.min} max={props.max} step={1} value={amount} onChange={(e) => setAmount(e.target.value)} />
         </label>
+        {card ? (
+          <p className="self-end text-xs text-muted">You will type your card details on the payment provider&apos;s secure page, never in YESE.</p>
+        ) : (
         <label className={labelClass}>
           Mobile Money number
           <input
@@ -182,8 +242,9 @@ function PayForm(props: {
             onBlur={() => void suggest()}
           />
         </label>
+        )}
         <fieldset>
-          <legend className={labelClass}>Operator</legend>
+          <legend className={labelClass}>Pay with</legend>
           <div className="mt-2 flex flex-wrap gap-3 text-sm">
             {props.operators.map((o) => (
               <label key={o.code} className="flex items-center gap-1">
@@ -194,10 +255,14 @@ function PayForm(props: {
           </div>
         </fieldset>
       </div>
-      {props.simulated && <p className="mt-2 text-xs text-warn">Demonstration mode: no money moves. Numbers ending in 00 are declined, in 99 never answered.</p>}
+      {props.simulated && (
+        <p className="mt-2 text-xs text-warn">
+          {card ? "Demonstration mode: no card is charged; a simulated card page opens." : "Demonstration mode: no money moves. Numbers ending in 00 are declined, in 99 never answered."}
+        </p>
+      )}
       <div className="mt-3 flex gap-2">
         <button type="submit" className={smallPrimaryButton} disabled={starting.isLoading}>
-          {starting.isLoading ? "Sending…" : `Send the request for ${francs(Number(amount) || 0)}`}
+          {starting.isLoading ? "Sending…" : card ? `Continue to card payment of ${francs(Number(amount) || 0)}` : `Send the request for ${francs(Number(amount) || 0)}`}
         </button>
         <button type="button" className={smallButton} onClick={props.onCancel}>
           Cancel

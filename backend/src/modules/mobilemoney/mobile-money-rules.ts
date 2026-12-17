@@ -1,16 +1,30 @@
 /**
- * Mobile Money rules (SRS FR-FN-03), with no database: payer numbers,
- * operators, limits and how a request moves from one status to the next.
+ * Online payment rules (SRS FR-FN-02/03), with no database: payer numbers,
+ * the ways to pay (MTN Mobile Money, Orange Money, a bank card), limits and
+ * how a request moves from one status to the next.
  */
 
-export const OPERATORS = ['mtn', 'orange'] as const;
+export const OPERATORS = ['mtn', 'orange', 'card'] as const;
 export type Operator = (typeof OPERATORS)[number];
-export const OPERATOR_LABEL: Record<Operator, string> = { mtn: 'MTN Mobile Money', orange: 'Orange Money' };
+export const OPERATOR_LABEL: Record<Operator, string> = { mtn: 'MTN Mobile Money', orange: 'Orange Money', card: 'Bank card' };
+
+/** A card is paid on the gateway's own secure page: YESE never sees the card number. */
+export const isCard = (operator: string) => operator === 'card';
+/** How the receipt records it. */
+export const paymentMethodOf = (operator: string): 'card' | 'mobile_money' => (isCard(operator) ? 'card' : 'mobile_money');
+/** What the payer chose on the card page (simulator only). */
+export const CARD_OUTCOMES = ['approved', 'declined', 'cancelled'] as const;
+export type CardOutcome = (typeof CARD_OUTCOMES)[number];
 
 export const PROVIDERS = ['simulator', 'mtn_momo'] as const;
 export type ProviderCode = (typeof PROVIDERS)[number];
-/** The operators each provider can charge. */
-export const PROVIDER_OPERATORS: Record<ProviderCode, readonly Operator[]> = { simulator: ['mtn', 'orange'], mtn_momo: ['mtn'] };
+/** What each provider can charge. The simulator takes all three; a real Orange or card gateway is added as a provider. */
+export const PROVIDER_OPERATORS: Record<ProviderCode, readonly Operator[]> = { simulator: ['mtn', 'orange', 'card'], mtn_momo: ['mtn'] };
+
+/** The ways to pay offered on a form: a card only by the parent or student (at the desk the bursar records a card payment directly). */
+export function operatorsFor(provider: ProviderCode, via: 'portal' | 'desk'): Operator[] {
+  return PROVIDER_OPERATORS[provider].filter((o) => via === 'portal' || !isCard(o));
+}
 
 export const STATUSES = ['pending', 'successful', 'failed', 'expired'] as const;
 export type RequestStatus = (typeof STATUSES)[number];
@@ -50,28 +64,35 @@ export function guessOperator(number: string): Operator | null {
   return null;
 }
 
-/** "677 •• •• 56": enough for the payer and the bursar to recognise it. */
-export function maskNumber(number: string): string {
+/** "677 •• •• 56": enough for the payer and the bursar to recognise it ("Bank card" for a card). */
+export function maskNumber(number: string | null): string {
+  if (!number) return 'Bank card';
   const local = number.startsWith('237') ? number.slice(3) : number;
   return `${local.slice(0, 3)} •• •• ${local.slice(-2)}`;
 }
 
 /** Checks a new request; `balance` is what the student still owes. */
-export function checkRequest(input: { amount: number; balance: number; phone: string; operator: string; provider: ProviderCode }): { ok: true; number: string } | { ok: false; problem: Problem } {
+export function checkRequest(input: { amount: number; balance: number; phone?: string; operator: string; provider: ProviderCode; via?: 'portal' | 'desk' }): { ok: true; number: string | null } | { ok: false; problem: Problem } {
   const { amount, balance } = input;
   if (!Number.isInteger(amount) || amount < MOMO_MIN || amount > MOMO_MAX) {
     return { ok: false, problem: { code: 'MOMO_AMOUNT', message: `A Mobile Money payment is between ${MOMO_MIN} and ${MOMO_MAX.toLocaleString('en')} francs.` } };
   }
   if (balance <= 0) return { ok: false, problem: { code: 'NOTHING_OWED', message: 'This student owes nothing for the year.' } };
   if (amount > balance) return { ok: false, problem: { code: 'OVERPAYMENT', message: `The amount is more than what is still owed (${balance} francs).` } };
-  const number = payerNumber(input.phone);
-  if (!number) return { ok: false, problem: { code: 'MOMO_NUMBER', message: 'Enter a Cameroonian mobile number, such as 677 12 34 56.' } };
   if (!(OPERATORS as readonly string[]).includes(input.operator)) {
-    return { ok: false, problem: { code: 'MOMO_OPERATOR', message: 'Choose MTN Mobile Money or Orange Money.' } };
+    return { ok: false, problem: { code: 'MOMO_OPERATOR', message: 'Choose MTN Mobile Money, Orange Money or a bank card.' } };
   }
   if (!PROVIDER_OPERATORS[input.provider].includes(input.operator as Operator)) {
-    return { ok: false, problem: { code: 'MOMO_OPERATOR', message: `The school does not take ${OPERATOR_LABEL[input.operator as Operator]} yet.` } };
+    return { ok: false, problem: { code: 'MOMO_OPERATOR', message: `The school does not take ${OPERATOR_LABEL[input.operator as Operator]} online yet.` } };
   }
+  if (isCard(input.operator)) {
+    if (input.via === 'desk') {
+      return { ok: false, problem: { code: 'CARD_PORTAL_ONLY', message: 'At the desk, record a card payment under Record a payment. Online card payments are made by the parent or the student.' } };
+    }
+    return { ok: true, number: null };
+  }
+  const number = payerNumber(input.phone ?? '');
+  if (!number) return { ok: false, problem: { code: 'MOMO_NUMBER', message: 'Enter a Cameroonian mobile number, such as 677 12 34 56.' } };
   return { ok: true, number };
 }
 

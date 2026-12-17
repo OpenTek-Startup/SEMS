@@ -2020,12 +2020,16 @@ model MobileMoneyRequest {
   studentId         String    @map("student_id") @db.Uuid
   academicYearId    String    @map("academic_year_id") @db.Uuid
   amount            Int
-  /// mtn | orange
+  /// mtn | orange | card
   operator          String
   provider          String
   environment       String
-  /// 2376XXXXXXXX
-  payerNumber       String    @map("payer_number")
+  /// 2376XXXXXXXX; null for a card
+  payerNumber       String?   @map("payer_number")
+  /// a card: the gateway's secure payment page (null with the simulator, whose page is in the portal)
+  checkoutUrl       String?   @map("checkout_url")
+  /// simulator only: what the payer chose on the simulated card page (approved | declined | cancelled)
+  simulatedOutcome  String?   @map("simulated_outcome")
   /// pending | successful | failed | expired
   status            String    @default("pending")
   transactionId     String?   @map("transaction_id")

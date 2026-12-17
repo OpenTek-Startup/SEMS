@@ -2,7 +2,7 @@ import { Body, Controller, Get, HttpCode, Param, ParseUUIDPipe, Post, Put, Query
 import type { Request } from 'express';
 import type { AuthContext } from '../../core/auth/auth.types';
 import { CurrentAuth, Public, RequireModule, RequirePermission } from '../../core/auth/decorators';
-import { AccountDto, RequestsQueryDto, StartPaymentDto } from './dto/mobile-money.dto';
+import { AccountDto, CardOutcomeDto, RequestsQueryDto, StartPaymentDto } from './dto/mobile-money.dto';
 import { MobileMoneyService, MOMO_MANAGE } from './mobile-money.service';
 
 const ip = (req: Request) => req.ip ?? null;
@@ -14,7 +14,8 @@ const ip = (req: Request) => req.ip ?? null;
  *   POST /mobile-money/account/test       signs in with the saved keys   (same)
  *   GET  /mobile-money/options?studentId  what the payment form needs   (bursar, parent of the student, the student)
  *   GET  /mobile-money/operator?phone     the operator a number probably belongs to
- *   POST /mobile-money/requests           { studentId, amount, phone, operator }: the payer's phone asks to approve
+ *   POST /mobile-money/requests           { studentId, amount, phone?, operator }: the payer's phone asks to approve (mtn, orange), or a card page opens (card)
+ *   POST /mobile-money/requests/:id/card  { outcome }: the simulated card page's answer (simulator only; no card number)
  *   GET  /mobile-money/requests/:id       where it stands (looked at again with the provider)
  *   GET  /mobile-money/requests           the bursar's list with totals   (finance.report.view)
  *   POST /mobile-money/requests/check     asks the provider about every request that may still move   (finance.report.view)
@@ -75,6 +76,12 @@ export class MobileMoneyController {
   @Post('requests')
   start(@CurrentAuth() auth: AuthContext, @Body() dto: StartPaymentDto, @Req() req: Request) {
     return this.momo.start(auth, dto, ip(req));
+  }
+
+  @Post('requests/:id/card')
+  @HttpCode(200)
+  card(@CurrentAuth() auth: AuthContext, @Param('id', ParseUUIDPipe) id: string, @Body() dto: CardOutcomeDto, @Req() req: Request) {
+    return this.momo.simulateCard(auth, id, dto, ip(req));
   }
 
   @Get('requests/:id')
