@@ -1,6 +1,6 @@
 import { Type } from 'class-transformer';
 import { IsBoolean, IsIn, IsInt, IsOptional, IsString, IsUUID, Matches, MaxLength, MinLength } from 'class-validator';
-import { OPERATORS, PROVIDERS, STATUSES } from '../mobile-money-rules';
+import { CARD_OUTCOMES, OPERATORS, PROVIDERS, STATUSES } from '../mobile-money-rules';
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -11,12 +11,20 @@ export class StartPaymentDto {
   @IsInt({ message: 'The amount must be a whole number of francs.' })
   amount: number;
 
+  /** the payer's mobile number; not used for a card */
+  @IsOptional()
   @IsString()
   @MaxLength(25)
-  phone: string;
+  phone?: string;
 
-  @IsIn(OPERATORS, { message: 'operator must be mtn or orange.' })
+  @IsIn(OPERATORS, { message: 'operator must be mtn, orange or card.' })
   operator: string;
+}
+
+/** The payer's answer on the simulated card page (no card number is ever sent). */
+export class CardOutcomeDto {
+  @IsIn(CARD_OUTCOMES, { message: 'outcome must be approved, declined or cancelled.' })
+  outcome: 'approved' | 'declined' | 'cancelled';
 }
 
 export class AccountDto {

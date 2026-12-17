@@ -9,6 +9,7 @@ import { useModuleActive } from "@/lib/modules/useModules";
 import { WorkCards } from "@/components/homework/WorkCards";
 import MobileMoneyPay from "@/components/finance/MobileMoneyPay";
 import MomoHistory from "@/components/finance/MomoHistory";
+import FamilyConduct from "@/components/discipline/FamilyConduct";
 import { PERMISSIONS, useCan } from "@/lib/auth/permissions";
 import { formatGpa, vocabulary } from "@/lib/tiers";
 
@@ -209,6 +210,7 @@ export function ChildCard({ child: c, reportHref }: { child: Child; reportHref?:
           {!c.attendance && !c.fees && c.results === null && <p className="text-sm text-muted">The school shares nothing more yet.</p>}
         </div>
       </div>
+      <FamilyConduct studentId={c.student.id} />
     </article>
   );
 }

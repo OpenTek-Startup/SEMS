@@ -28,7 +28,7 @@ export default function MomoHistory({ studentId }: { studentId: string }) {
             <span>
               <span className={`font-medium ${STATUS[r.status].tone}`}>{STATUS[r.status].label}</span>
               <span className="block text-xs text-muted">
-                {new Date(r.createdAt).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })} · {r.operatorLabel} {r.payer}
+                {new Date(r.createdAt).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })} · {r.operatorLabel}{r.operator === "card" ? "" : ` ${r.payer}`}
                 {r.receipt && ` · receipt ${r.receipt.receiptNumber}`}
                 {r.simulated && " · test (no money moved)"}
               </span>

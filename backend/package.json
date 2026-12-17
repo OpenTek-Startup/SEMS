@@ -26,6 +26,7 @@
     "db:status": "prisma migrate status",
     "db:seed": "prisma db seed",
     "db:set-password": "tsx prisma/set-password.ts",
+    "db:seal-health": "tsx prisma/seal-health.ts",
     "db:studio": "prisma studio"
   },
   "dependencies": {

@@ -2,14 +2,16 @@
  * Development helper: give an account a new password when nobody knows it
  * (e.g. the seed's generated password was not saved).
  *
- *   pnpm db:set-password <email> <new-password> [school-code]
+ *   pnpm db:set-password <email> <new-password> [school-code] [--enable]
  *
  *   pnpm db:set-password superadmin@yese.local Yese2026!
  *   pnpm db:set-password admin@northfield.school Northfield2026 northfield
  *
  * Without a school code it looks for a platform account (the Super Admin).
- * The account is re-enabled, must still choose its own password at the next
- * sign-in, and all its sessions are signed out. Uses the database in .env.
+ * The account must still choose its own password at the next sign-in, and all
+ * its sessions are signed out. A disabled account stays disabled (a withdrawn
+ * student, an account an administrator switched off) unless --enable is
+ * given. Uses the database in .env.
  */
 import 'dotenv/config';
 import { hash } from '@node-rs/argon2';
@@ -22,9 +24,11 @@ const prisma = new PrismaClient({
 });
 
 async function main() {
-  const [emailArg, password, slug] = process.argv.slice(2);
+  const args = process.argv.slice(2);
+  const enable = args.includes('--enable');
+  const [emailArg, password, slug] = args.filter((a) => a !== '--enable');
   if (!emailArg || !password) {
-    console.error('Usage: pnpm db:set-password <email> <new-password> [school-code]');
+    console.error('Usage: pnpm db:set-password <email> <new-password> [school-code] [--enable]');
     process.exitCode = 1;
     return;
   }
@@ -49,7 +53,7 @@ async function main() {
     tenantId = tenant.id;
   }
 
-  const user = await prisma.user.findFirst({ where: { tenantId, email }, select: { id: true } });
+  const user = await prisma.user.findFirst({ where: { tenantId, email }, select: { id: true, status: true, disabledReason: true } });
   if (!user) {
     const accounts = await prisma.user.findMany({ where: { tenantId }, select: { email: true }, orderBy: { email: 'asc' } });
     const where = slug ? `school "${slug}"` : 'the platform (no school)';
@@ -61,7 +65,11 @@ async function main() {
 
   await prisma.user.update({
     where: { id: user.id },
-    data: { passwordHash: await hash(password), mustChangePassword: true, status: 'active' },
+    data: {
+      passwordHash: await hash(password),
+      mustChangePassword: true,
+      ...(enable && user.status === 'disabled' ? { status: 'active', disabledReason: null } : {}),
+    },
   });
   await prisma.session.updateMany({
     where: { userId: user.id, revokedAt: null },
@@ -69,7 +77,13 @@ async function main() {
   });
 
   console.log(`Password set for ${email}${slug ? ` (${slug})` : ' (platform)'}.`);
-  console.log('Sign in with it; you will then be asked to choose your own password.');
+  if (user.status === 'disabled' && !enable) {
+    const why = user.disabledReason === 'left_school' ? 'the student left the school' : 'an administrator disabled it';
+    console.log(`The account is still DISABLED (${why}): signing in is refused. Add --enable to switch it on.`);
+  } else {
+    if (enable && user.status === 'disabled') console.log('The account was disabled and is now enabled.');
+    console.log('Sign in with it; you will then be asked to choose your own password.');
+  }
 }
 
 main()

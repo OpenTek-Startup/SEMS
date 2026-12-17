@@ -25,6 +25,7 @@ const USER_LIST_SELECT = {
   firstName: true,
   lastName: true,
   status: true,
+  disabledReason: true,
   mustChangePassword: true,
   lastLoginAt: true,
   createdAt: true,
@@ -127,7 +128,8 @@ export class UsersService {
     this.refuseSelf(actor, userId, 'You cannot disable or enable your own account.');
     await this.get(userId);
 
-    await this.tdb.db.user.update({ where: { id: userId }, data: { status } });
+    // Disabled by an administrator: only an administrator enables it again (enrolling a student does not).
+    await this.tdb.db.user.update({ where: { id: userId }, data: { status, disabledReason: status === 'disabled' ? 'manual' : null } });
     if (status === 'disabled') {
       // Sign the user out everywhere, now.
       await this.tdb.db.session.updateMany({

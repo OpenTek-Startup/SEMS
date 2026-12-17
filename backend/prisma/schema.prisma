@@ -178,6 +178,7 @@ model Tenant {
   emergencyContacts   EmergencyContact[]
   clubs               Club[]
   clubMemberships     ClubMembership[]
+  disciplineRecords   DisciplineRecord[]
   departments         Department[]
   mobileMoneyAccount  MobileMoneyAccount?
   staffCertifications StaffCertification[]
@@ -236,6 +237,8 @@ model User {
   firstName          String     @map("first_name")
   lastName           String     @map("last_name")
   status             UserStatus @default(active)
+  /// Why a disabled account is disabled: left_school (the student left; enrolling again switches it back on) or manual (by an administrator: only an administrator switches it back on)
+  disabledReason     String?    @map("disabled_reason")
   isSuperAdmin       Boolean    @default(false) @map("is_super_admin")
   mustChangePassword Boolean    @default(false) @map("must_change_password")
   lastLoginAt        DateTime?  @map("last_login_at") @db.Timestamptz(3)
@@ -699,6 +702,7 @@ model Student {
   health            StudentHealth?
   emergencyContacts EmergencyContact[]
   clubMemberships   ClubMembership[]
+  disciplineRecords DisciplineRecord[]
   documents         StudentDocument[]
   mobileMoneyRequests MobileMoneyRequest[]
   guardians    GuardianLink[]
@@ -796,6 +800,49 @@ model ClubMembership {
   @@index([clubId])
   @@index([studentId])
   @@map("club_memberships")
+}
+
+/// One entry of a student's conduct record (FR-AC-08): a commendation, an
+/// infraction, or a sanction, suspension or expulsion (which may name the
+/// infraction it answers). Official: never changed or deleted, only voided
+/// with a reason. Points: merits positive, demerits negative.
+model DisciplineRecord {
+  id               String    @id @default(uuid()) @db.Uuid
+  tenantId         String    @map("tenant_id") @db.Uuid
+  studentId        String    @map("student_id") @db.Uuid
+  /// the school year when it happened (null if the school had none set)
+  academicYearId   String?   @map("academic_year_id") @db.Uuid
+  /// commendation | infraction | sanction | suspension | expulsion
+  kind             String
+  /// "Lateness", "Fighting", "Detention", "Best in mathematics"...
+  category         String
+  /// infractions: minor | major | serious
+  severity         String?
+  points           Int       @default(0)
+  description      String
+  occurredOn       DateTime  @map("occurred_on") @db.Date
+  /// suspensions: first and last day away from school
+  startsOn         DateTime? @map("starts_on") @db.Date
+  endsOn           DateTime? @map("ends_on") @db.Date
+  /// a sanction, suspension or expulsion: the infraction it answers
+  infractionId     String?   @map("infraction_id") @db.Uuid
+  /// an infraction kept from the family (e.g. under investigation)
+  staffOnly        Boolean   @default(false) @map("staff_only")
+  recordedByUserId String    @map("recorded_by_user_id") @db.Uuid
+  recordedByName   String    @map("recorded_by_name")
+  voidedAt         DateTime? @map("voided_at") @db.Timestamptz(3)
+  voidedByName     String?   @map("voided_by_name")
+  voidReason       String?   @map("void_reason")
+  createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt        DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant  Tenant  @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  student Student @relation(fields: [studentId], references: [id], onDelete: Restrict)
+
+  @@index([tenantId])
+  @@index([studentId])
+  @@index([tenantId, occurredOn])
+  @@map("discipline_records")
 }
 
 /// "Abena Ada is in Form 1 A for 2026-2027, since 7 Sep 2026".
@@ -2018,12 +2065,16 @@ model MobileMoneyRequest {
   studentId         String    @map("student_id") @db.Uuid
   academicYearId    String    @map("academic_year_id") @db.Uuid
   amount            Int
-  /// mtn | orange
+  /// mtn | orange | card
   operator          String
   provider          String
   environment       String
-  /// 2376XXXXXXXX
-  payerNumber       String    @map("payer_number")
+  /// 2376XXXXXXXX; null for a card
+  payerNumber       String?   @map("payer_number")
+  /// a card: the gateway's secure payment page (null with the simulator, whose page is in the portal)
+  checkoutUrl       String?   @map("checkout_url")
+  /// simulator only: what the payer chose on the simulated card page (approved | declined | cancelled)
+  simulatedOutcome  String?   @map("simulated_outcome")
   /// pending | successful | failed | expired
   status            String    @default("pending")
   transactionId     String?   @map("transaction_id")

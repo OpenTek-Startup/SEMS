@@ -23,6 +23,7 @@ export class MtnMomoProvider implements MobileMoneyProvider {
   constructor(private readonly http: Fetch = fetch) {}
 
   async request(account: ProviderAccount, pay: PayRequest) {
+    if (!pay.number) return { accepted: false as const, reason: 'MTN Mobile Money needs a phone number.' };
     const env = account.environment;
     const headers: Record<string, string> = {
       ...(await this.auth(account)),

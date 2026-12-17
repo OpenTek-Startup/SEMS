@@ -60,10 +60,11 @@ export class StudentAccountsService {
       select: { id: true, firstName: true, lastName: true, matricule: true, status: true, userId: true },
     })) as StudentRow[];
 
-    // Accounts that exist: switched on again (a student enrolled again after leaving).
+    // Accounts that exist: switched on again when they were switched off because the student
+    // left (enrolled again after leaving). An account an administrator disabled stays disabled.
     const existing = students.filter((s) => s.userId).map((s) => s.userId!);
     if (existing.length > 0) {
-      await this.db.user.updateMany({ where: { id: { in: existing }, status: 'disabled' }, data: { status: 'active' } });
+      await this.db.user.updateMany({ where: { id: { in: existing }, status: 'disabled', disabledReason: 'left_school' }, data: { status: 'active', disabledReason: null } });
     }
 
     const missing = students.filter((s) => !s.userId && s.status === 'active');
@@ -115,7 +116,8 @@ export class StudentAccountsService {
   /** A student who left: their login stops working (it is kept, for history). */
   async disableFor(studentId: string): Promise<void> {
     const s = (await this.db.student.findFirst({ where: { id: studentId }, select: { userId: true } })) as { userId: string | null } | null;
-    if (s?.userId) await this.db.user.updateMany({ where: { id: s.userId }, data: { status: 'disabled' } });
+    // An account already disabled by an administrator keeps that reason.
+    if (s?.userId) await this.db.user.updateMany({ where: { id: s.userId, status: 'active' }, data: { status: 'disabled', disabledReason: 'left_school' } });
   }
 
   async sectionLabels(ids: string[]): Promise<Map<string, string>> {

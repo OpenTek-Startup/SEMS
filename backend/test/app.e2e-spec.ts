@@ -2984,7 +2984,21 @@ describe('YESE API (e2e)', () => {
         expect(fakeDb.notifications.rows.find((n) => n.userId === mother.id && n.title === 'Payment received: 20 000 XAF')!.body).toContain('Receipt RC-2026-00001');
         expect(notices(fakeDb.users.find((u) => u.email === 'admin@northfield.school')!.id)).toEqual(['Payment received: 30 000 XAF']);
 
-        // The portal can be closed: then only the bursar starts requests.
+        // A bank card online (FR-FN-02), simulator: portal only, no phone number; the simulated card page answers.
+        await a.post('/finance/fees', { name: 'Uniform', amount: 8000 }).expect(201);
+        expect((await mum.get(`/mobile-money/options?studentId=${s.ada.id}`).expect(200)).body.data.operators.map((o: any) => o.code)).toEqual(['mtn', 'orange', 'card']);
+        expect((await a.get(`/mobile-money/options?studentId=${s.ada.id}`).expect(200)).body.data.operators.map((o: any) => o.code)).toEqual(['mtn', 'orange']);
+        expect((await a.post('/mobile-money/requests', { studentId: s.ada.id, amount: 8000, operator: 'card' }).expect(400)).body.error.code).toBe('CARD_PORTAL_ONLY');
+        const card = (await ask({ amount: 8000, operator: 'card' }).expect(201)).body.data;
+        expect(card).toMatchObject({ status: 'pending', payer: 'Bank card', operatorLabel: 'Bank card', checkoutUrl: null, simulated: true });
+        await mum.post(`/mobile-money/requests/${card.id}/card`, { outcome: 'paid' }).expect(400);
+        expect((await a.post(`/mobile-money/requests/${card.id}/card`, { outcome: 'approved' }).expect(403)).body.error.code).toBe('NOT_YOUR_PAYMENT');
+        const cardPaid = (await mum.post(`/mobile-money/requests/${card.id}/card`, { outcome: 'approved' }).expect(200)).body.data;
+        expect(cardPaid).toMatchObject({ status: 'successful', receipt: { receiptNumber: 'RC-2026-00003' } });
+        expect(fakeDb.payments.rows.at(-1)).toMatchObject({ method: 'card', amount: 8000, recordedByName: 'Bank card (online)' });
+        expect((await mum.post(`/mobile-money/requests/${card.id}/card`, { outcome: 'declined' }).expect(409)).body.error.code).toBe('CARD_ANSWERED');
+        expect(JSON.stringify(fakeDb.mobileMoneyRequests.rows.find((r) => r.id === card.id))).not.toMatch(/\d{13,19}/);
+
         await a.put('/mobile-money/account', { provider: 'simulator', environment: 'sandbox', enabled: true, portal: false }).expect(200);
         expect((await mum.get(`/mobile-money/options?studentId=${s.ada.id}`).expect(200)).body.data.open).toBe(false);
         expect(fakeDb.actions()).toEqual(expect.arrayContaining(['finance.momo.account', 'finance.momo.requested', 'finance.momo.successful', 'finance.momo.failed', 'finance.payment.recorded']));
@@ -3252,6 +3266,11 @@ describe('YESE API (e2e)', () => {
         expect((await s.a.put(`/students/${s.ada.id}/health`, { bloodGroup: 'C' }).expect(400)).body.error.code).toBe('HEALTH_INVALID');
         const healthy = (await s.a.put(`/students/${s.ada.id}/health`, { bloodGroup: 'o+', allergies: 'Peanuts' }).expect(200)).body.data;
         expect(healthy.health).toMatchObject({ bloodGroup: 'O+', allergies: 'Peanuts', conditions: null, updatedBy: 'M. Ndzana' });
+        // Sealed at rest (NFR 7.8.2): the database row holds no readable medical detail.
+        const stored = fakeDb.studentHealth.rows.find((r: any) => r.studentId === s.ada.id)!;
+        expect(String(stored.allergies)).toMatch(/^v1\./);
+        expect(JSON.stringify(stored)).not.toContain('Peanuts');
+        expect(stored.conditions).toBeNull();
         // Matricule template (FR-ID-03): new students follow the school's pattern; the old matricules stay.
         expect((await s.a.get('/school/matricule-template').expect(200)).body.data.template).toBe('STU-####');
         expect((await s.a.put('/school/matricule-template', { template: 'NBC/{MM}/##' }).expect(400)).body.error.code).toBe('TEMPLATE_INVALID');
@@ -3316,6 +3335,66 @@ describe('YESE API (e2e)', () => {
         const audit = fakeDb.audit.filter((a) => a.action.startsWith('student.document.'));
         expect(audit.map((a) => a.action)).toEqual(['student.document.added', 'student.document.added', 'student.document.viewed', 'student.document.removed']);
         expect(JSON.stringify(audit.filter((a) => a.detail?.kind === 'medical'))).not.toContain('Asthma');
+      });
+
+      it('discipline (FR-AC-08): teachers log, the discipline officer sanctions and suspends, families see their own, records are voided never deleted', async () => {
+        fakeDb.modules.push({ code: 'discipline', name: 'Discipline', category: 'business', dependsOn: ['student'] });
+        fakeDb.activate(NORTHFIELD.id, ['discipline']);
+        app.get(ModuleRegistryService).invalidateAll();
+        for (const role of fakeDb.roles) {
+          if (role.archetype === 'admin') role.permissions = [...role.permissions, 'discipline.record.view', 'discipline.incident.log', 'discipline.sanction.manage'];
+          if (role.id === ROLE_TEACHER) role.permissions = [...role.permissions, 'discipline.incident.log'];
+        }
+        const ROLE_PARENT = 'a0000000-0000-4000-8000-000000000072';
+        fakeDb.roles.push({ id: ROLE_PARENT, tenantId: NORTHFIELD.id, name: 'Parent', archetype: 'parent', permissions: ['student.portal.view'] });
+        const mother = fakeDb.addUser({ tenantId: NORTHFIELD.id, email: 'mother@northfield.school', firstName: 'Grace', lastName: 'Abena', passwordHash }, [ROLE_PARENT]);
+        const s = await school();
+        fakeDb.guardianLinks.rows.push({ id: '88888888-8888-4888-8888-888888888872', tenantId: NORTHFIELD.id, userId: mother.id, studentId: s.ada.id, relationship: 'Mother' });
+        const teacher = api(await as('teacher@northfield.school'));
+        const mum = api(await as('mother@northfield.school'));
+        const today = new Date().toISOString().slice(0, 10);
+        const rec = (body: object) => ({ studentId: s.ada.id, description: 'Something that happened today in class.', occurredOn: today, ...body });
+
+        // The teacher logs a commendation and infractions (one kept from the family), not sanctions.
+        const praise = (await teacher.post('/discipline/records', rec({ kind: 'commendation', category: 'Helping others' })).expect(201)).body.data;
+        expect(praise).toMatchObject({ kindLabel: 'Commendation', points: 1, recordedBy: 'R. Fon', canVoid: true });
+        const fight = (await teacher.post('/discipline/records', rec({ kind: 'infraction', category: 'Fighting', severity: 'major' })).expect(201)).body.data;
+        expect(fight.points).toBe(-3);
+        await teacher.post('/discipline/records', rec({ kind: 'infraction', category: 'Suspected cheating', severity: 'serious', staffOnly: true })).expect(201);
+        expect((await teacher.post('/discipline/records', rec({ kind: 'infraction', category: 'Fighting' })).expect(400)).body.error.code).toBe('DISCIPLINE_SEVERITY');
+        expect((await teacher.post('/discipline/records', rec({ kind: 'sanction', category: 'Detention' })).expect(403)).body.error.code).toBe('PERMISSION_DENIED');
+
+        // The discipline officer (here the administrator) answers the fight with a suspension.
+        const susp = (await s.a.post('/discipline/records', rec({ kind: 'suspension', category: 'Suspension', startsOn: today, endsOn: today, infractionId: fight.id })).expect(201)).body.data;
+        expect(susp.infraction).toMatchObject({ id: fight.id, category: 'Fighting' });
+        expect((await s.a.post('/discipline/records', rec({ kind: 'expulsion', category: 'Expulsion' })).expect(400)).body.error.code).toBe('INFRACTION_REQUIRED');
+
+        // Views: the school sees all with the summary; the teacher their own; the mother what is meant for the family.
+        const officer = (await s.a.get(`/discipline/students/${s.ada.id}`).expect(200)).body.data;
+        expect(officer).toMatchObject({ view: 'school', canManage: true, summary: { commendations: 1, infractions: 2, suspensions: 1, merits: 1, demerits: 8, suspendedUntil: today } });
+        const mine = (await teacher.get(`/discipline/students/${s.ada.id}`).expect(200)).body.data;
+        expect(mine).toMatchObject({ view: 'mine', summary: null, canManage: false });
+        expect(mine.records).toHaveLength(3);
+        const family = (await mum.get(`/discipline/students/${s.ada.id}`).expect(200)).body.data;
+        expect(family.view).toBe('family');
+        expect(family.records.map((r: any) => r.category).sort()).toEqual(['Fighting', 'Helping others', 'Suspension']);
+        expect(JSON.stringify(family)).not.toContain('Suspected cheating');
+        expect((await mum.get(`/discipline/students/${s.bih.id}`).expect(403)).body.error.code).toBe('NOT_YOUR_STUDENT');
+        expect((await s.a.get('/discipline').expect(200)).body.data.suspended).toHaveLength(1);
+        await mum.get('/discipline').expect(403);
+
+        // The mother is told in the bell (in-app only), not about the staff-only record.
+        const titles = fakeDb.notifications.rows.filter((n) => n.userId === mother.id && n.category === 'discipline').map((n) => n.title);
+        expect(titles).toEqual(['Commendation: Helping others', 'Infraction: Fighting', `Suspension: from ${today} to ${today}`]);
+
+        // Voided with a reason, never deleted; an infraction still answered is voided after its sanction.
+        expect((await s.a.post(`/discipline/records/${fight.id}/void`, { reason: 'Wrong student entirely.' }).expect(409)).body.error.code).toBe('INFRACTION_ANSWERED');
+        await teacher.post(`/discipline/records/${susp.id}/void`, { reason: 'Not the teacher to decide.' }).expect(403);
+        const voided = (await teacher.post(`/discipline/records/${praise.id}/void`, { reason: 'Recorded for the wrong student.' }).expect(200)).body.data;
+        expect(voided.voided).toMatchObject({ by: 'R. Fon', reason: 'Recorded for the wrong student.' });
+        expect(fakeDb.disciplineRecords.rows).toHaveLength(4);
+        expect((await mum.get(`/discipline/students/${s.ada.id}`).expect(200)).body.data.records).toHaveLength(2);
+        expect(fakeDb.actions()).toEqual(expect.arrayContaining(['discipline.commendation.recorded', 'discipline.infraction.recorded', 'discipline.suspension.recorded', 'discipline.commendation.voided']));
       });
 
       it('clubs and teams (FR-ST-04): capacity, one captain at a time, the patron runs their club, leaving keeps the history', async () => {
@@ -4751,6 +4830,21 @@ describe('YESE API (e2e)', () => {
         const refused = await http().post('/api/auth/login').set('X-Tenant', 'northfield').send({ email: ada.email, password: 'AdaStudies2026' }).expect(403);
         expect(refused.body.error.code).toBe('ACCOUNT_DISABLED');
         expect(fakeDb.actions()).toContain('student.logins.created');
+        const adaUser = fakeDb.users.find((u) => u.email === ada.email)!;
+        expect(adaUser).toMatchObject({ status: 'disabled', disabledReason: 'left_school' });
+
+        // She comes back: enrolled again, her login works again.
+        const back = (await a.post('/enrollment', { sectionId: s.f1a.id, studentIds: [s.ada.id], enrolledOn: '2026-11-02' }).expect(201)).body.data[0];
+        await http().post('/api/auth/login').set('X-Tenant', 'northfield').send({ email: ada.email, password: 'AdaStudies2026' }).expect(200);
+
+        // An administrator disables her login: leaving and coming back again does not switch it on.
+        await a.patch(`/users/${adaUser.id}/status`, { status: 'disabled' }).expect(200);
+        expect(adaUser).toMatchObject({ status: 'disabled', disabledReason: 'manual' });
+        await a.post(`/enrollment/${back.id}/withdraw`, { reason: 'Second move' }).expect(201);
+        expect(adaUser.disabledReason).toBe('manual');
+        await a.post('/enrollment', { sectionId: s.f1a.id, studentIds: [s.ada.id], enrolledOn: '2026-11-20' }).expect(201);
+        expect(adaUser.status).toBe('disabled');
+        expect((await http().post('/api/auth/login').set('X-Tenant', 'northfield').send({ email: ada.email, password: 'AdaStudies2026' }).expect(403)).body.error.code).toBe('ACCOUNT_DISABLED');
       });
 
       it('homework (FR-AC-04): the teacher sets work for her own class; students hand in online; late, on paper and grades; parents follow', async () => {

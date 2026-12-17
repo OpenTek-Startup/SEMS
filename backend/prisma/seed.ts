@@ -153,6 +153,7 @@ const MODULES: {
   { code: 'inventory', name: 'Inventory & shop', category: 'business', description: 'Uniforms, textbooks, meal vouchers and stationery: stock, reorder alerts, sales', dependsOn: [] },
   { code: 'payroll', name: 'Payroll', category: 'business', description: 'Salary scales, allowances, deductions, monthly payroll and payslips', dependsOn: ['staff'] },
   { code: 'messaging', name: 'Messaging', category: 'business', description: 'Conversations between teachers, parents and staff, behind the communication firewall', dependsOn: ['staff'] },
+  { code: 'discipline', name: 'Discipline', category: 'business', description: 'Commendations, infractions, sanctions and suspensions on the student record; parents see them in the portal', dependsOn: ['student'] },
   { code: 'clubs', name: 'Clubs & teams', category: 'business', description: 'Clubs, teams and societies with a staff patron; members, roles and history', dependsOn: ['student'] },
   { code: 'homework', name: 'Homework & assignments', category: 'business', description: 'Teachers set work with deadlines and textbook pages; students hand in online; parents follow', dependsOn: ['academic', 'enrollment'] },
   { code: 'notifications', name: 'Notifications', category: 'business', description: 'The bell, notices, absence alerts and fee reminders by WhatsApp, SMS or email', dependsOn: [] },
@@ -213,6 +214,9 @@ const PERMISSIONS: Record<string, string> = {
   'notifications.broadcast.send': 'Send notices to everyone, the staff or the parents (emergency notices also by WhatsApp, SMS or email)',
   'notifications.alerts.send': 'Send absence alerts and fee reminders to guardians',
   'notifications.log.view': 'See what was sent, to whom and through which channel',
+  'discipline.incident.log': 'Record commendations and infractions (and see those one recorded)',
+  'discipline.record.view': "See every student's conduct record and the school's discipline log",
+  'discipline.sanction.manage': 'Give sanctions, suspensions and expulsions, and void conduct records',
   'clubs.view': 'See clubs and teams and their members; patrons run their own club',
   'clubs.manage': 'Create, change and close clubs; run every club',
   'student.health.view': "Read students' health records (every reading is audited)",
@@ -258,6 +262,9 @@ const EXAM_OFFICER_PERMISSIONS = [
   'results.publish',
   'results.transcript.issue',
 ];
+
+/** A Discipline Master (the SRS "Discipline Officer"): conduct records school-wide. */
+const DISCIPLINE_MASTER_PERMISSIONS = ['student.record.view', 'discipline.record.view', 'discipline.incident.log', 'discipline.sanction.manage'];
 
 const BURSAR_PERMISSIONS = [
   'student.record.view',
@@ -1630,6 +1637,65 @@ async function seedClubs(tenantId: string) {
 }
 
 /**
+ * Discipline at the demo schools (module "discipline", FR-AC-08): switched
+ * on, with a commendation and a late arrival for the first child of the demo
+ * parent (or the first student), and a fight answered by a detention for
+ * another student, recorded by a teacher and the administrator. Skipped
+ * when the school already has records.
+ */
+async function seedDiscipline(tenantId: string) {
+  await prisma.tenantModule.upsert({
+    where: { tenantId_moduleCode: { tenantId, moduleCode: 'discipline' } },
+    update: {},
+    create: { tenantId, moduleCode: 'discipline', active: true },
+  });
+  if (await prisma.disciplineRecord.findFirst({ where: { tenantId }, select: { id: true } })) return;
+  const year = await prisma.academicYear.findFirst({ where: { tenantId, isCurrent: true }, select: { id: true } });
+  const teacher = await prisma.staffMember.findFirst({
+    where: { tenantId, status: 'active', category: 'teaching', userId: { not: null } },
+    select: { userId: true, firstName: true, lastName: true },
+    orderBy: { staffNumber: 'asc' },
+  });
+  const admin = await prisma.user.findFirst({ where: { tenantId, roles: { some: { role: { archetype: 'admin' } } } }, select: { id: true, firstName: true, lastName: true } });
+  if (!teacher?.userId || !admin) return;
+  const child = await prisma.guardianLink.findFirst({ where: { tenantId }, select: { studentId: true }, orderBy: { createdAt: 'asc' } });
+  const students = await prisma.student.findMany({ where: { tenantId, status: 'active' }, select: { id: true }, orderBy: { matricule: 'asc' }, take: 6 });
+  const first = child?.studentId ?? students[0]?.id;
+  const second = students.find((s) => s.id !== first)?.id;
+  if (!first || !second) return;
+  const ago = (days: number) => {
+    const d = new Date();
+    return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() - days));
+  };
+  const by = { recordedByUserId: teacher.userId, recordedByName: `${teacher.firstName} ${teacher.lastName}` };
+  const common = { tenantId, academicYearId: year?.id ?? null };
+  await prisma.disciplineRecord.create({
+    data: { ...common, ...by, studentId: first, kind: 'commendation', category: 'Academic excellence', points: 2, description: 'Best mark of the class in the mathematics test.', occurredOn: ago(12) },
+  });
+  await prisma.disciplineRecord.create({
+    data: { ...common, ...by, studentId: first, kind: 'infraction', category: 'Lateness', severity: 'minor', points: -1, description: 'Arrived at 7:50, after the gate closed.', occurredOn: ago(5) },
+  });
+  const fight = await prisma.disciplineRecord.create({
+    data: { ...common, ...by, studentId: second, kind: 'infraction', category: 'Fighting', severity: 'major', points: -3, description: 'Fought with a classmate during the long break.', occurredOn: ago(8) },
+    select: { id: true },
+  });
+  await prisma.disciplineRecord.create({
+    data: {
+      ...common,
+      recordedByUserId: admin.id,
+      recordedByName: `${admin.firstName} ${admin.lastName}`,
+      studentId: second,
+      kind: 'sanction',
+      category: 'Detention',
+      points: 0,
+      description: 'Two hours of detention on Saturday morning; parents informed.',
+      occurredOn: ago(7),
+      infractionId: fight.id,
+    },
+  });
+}
+
+/**
  * Mobile Money at the demo schools (FR-FN-03): the simulator, switched on for
  * the portal, so parents can try paying fees (no money moves; numbers ending
  * in 00 are declined, in 99 never answered). Never overwrites a real setup.
@@ -2048,6 +2114,21 @@ async function main() {
       }
       if (bursar.created) createdAccounts.push('bursar@northfield.school  (Bursar, northfield)');
 
+      // A Discipline Master: conduct records school-wide, sanctions and suspensions (FR-AC-08).
+      const disciplineRole = await prisma.role.upsert({
+        where: { tenantId_name: { tenantId: tenant.id, name: 'Discipline Master' } },
+        update: {},
+        create: { tenantId: tenant.id, name: 'Discipline Master', description: 'Conduct records of every student: sanctions, suspensions and expulsions.' },
+      });
+      await grant(tenant.id, disciplineRole.id, DISCIPLINE_MASTER_PERMISSIONS, permissionIds);
+      const master = await upsertUser({ tenantId: tenant.id, email: 'discipline@northfield.school', firstName: 'Paul', lastName: 'Etoa', passwordHash });
+      await prisma.userRole.upsert({
+        where: { userId_roleId: { userId: master.user.id, roleId: disciplineRole.id } },
+        update: {},
+        create: { userId: master.user.id, roleId: disciplineRole.id, tenantId: tenant.id },
+      });
+      if (master.created) createdAccounts.push('discipline@northfield.school  (Discipline Master, northfield)');
+
       // A parent following two children of Form 1 A (parent portal, FR-ID-04).
       const parent = await upsertUser({ tenantId: tenant.id, email: 'parent@northfield.school', firstName: 'Grace', lastName: 'Abena', passwordHash });
       await prisma.userRole.upsert({
@@ -2138,6 +2219,7 @@ async function main() {
     if (TIMETABLE_DEMO.includes(s.slug)) await step('certifications', () => seedCertifications(tenant.id, `${s.adminFirst} ${s.adminLast}`));
     if (TIMETABLE_DEMO.includes(s.slug)) await step('billing', () => seedBilling(tenant.id));
     if (TIMETABLE_DEMO.includes(s.slug)) await step('clubs', () => seedClubs(tenant.id));
+    if (TIMETABLE_DEMO.includes(s.slug)) await step('discipline', () => seedDiscipline(tenant.id));
     if (TIMETABLE_DEMO.includes(s.slug)) await step('mobile money', () => seedMobileMoney(tenant.id, `${s.adminFirst} ${s.adminLast}`));
     if (TIMETABLE_DEMO.includes(s.slug)) await step('student logins', () => seedStudentLogins(tenant.id, s.slug, s.type, passwordHash, createdAccounts));
     await step('analytics', () => seedAnalytics(tenant.id));

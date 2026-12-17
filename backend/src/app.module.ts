@@ -32,6 +32,7 @@ import { MessagingModule } from './modules/messaging/messaging.module';
 import { NotificationsModule } from './modules/notifications/notifications.module';
 import { HomeworkModule } from './modules/homework/homework.module';
 import { ClubsModule } from './modules/clubs/clubs.module';
+import { DisciplineModule } from './modules/discipline/discipline.module';
 import { MobileMoneyModule } from './modules/mobilemoney/mobile-money.module';
 import { SecurityModule } from './core/security/data-keys.service';
 import { InventoryModule } from './modules/inventory/inventory.module';
@@ -82,6 +83,7 @@ import { PortalModule } from './modules/portal/portal.module';
     NotificationsModule,
     HomeworkModule,
     ClubsModule,
+    DisciplineModule,
     MobileMoneyModule,
     InventoryModule,
     AnalyticsModule,

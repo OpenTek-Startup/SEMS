@@ -122,7 +122,7 @@ export function MobileMoneyTab() {
                           {r.student.fullName} <span className="text-xs text-muted">{r.student.matricule}</span>
                         </td>
                         <td className="py-2 pr-3 text-xs">
-                          {r.payer} · {r.operatorLabel}
+                          {r.operator === "card" ? r.operatorLabel : `${r.payer} · ${r.operatorLabel}`}
                           <span className="block text-muted">
                             {r.requestedVia === "desk" ? `at the desk by ${r.requestedBy}` : `portal, ${r.requestedBy}`}
                           </span>
@@ -214,16 +214,17 @@ function AccountForm({ account }: { account: MomoAccount }) {
 
   return (
     <form onSubmit={submit} className="rounded-xl border border-line bg-white p-5">
-      <h2 className="font-semibold">The school&apos;s Mobile Money account</h2>
+      <h2 className="font-semibold">The school&apos;s online payment account</h2>
       <p className="mt-1 text-sm text-muted">
-        Payments go straight to the school&apos;s own merchant account. {account.updatedBy && `Last changed by ${account.updatedBy}.`}
+        Payments go straight to the school&apos;s own merchant account. MTN Mobile Money takes MTN numbers; the simulator also shows Orange Money and bank cards
+        (cards from the parent or student portal only). {account.updatedBy && `Last changed by ${account.updatedBy}.`}
       </p>
       <div className="mt-4 grid gap-3 sm:grid-cols-3">
         <label className={labelClass}>
           Provider
           <select className={inputClass} value={provider} onChange={(e) => setProvider(e.target.value as MomoProvider)}>
             <option value="mtn_momo">MTN Mobile Money (Collections API)</option>
-            {account.simulatorAllowed && <option value="simulator">Simulator (demonstration, no money)</option>}
+            {account.simulatorAllowed && <option value="simulator">Simulator: MTN, Orange Money and cards (demonstration, no money)</option>}
           </select>
         </label>
         {mtn && (
