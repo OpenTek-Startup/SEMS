@@ -209,6 +209,9 @@ export class FakeAuthDb {
   readonly emergencyContacts = new FakeTable(true, { relationship: null }, true);
   readonly clubs = new FakeTable(true, { description: null, meets: null, capacity: null, patronId: null, active: true }, true);
   readonly clubMemberships = new FakeTable(true, { role: 'member', leftOn: null, leftReason: null }, true);
+  readonly disciplineRecords = new FakeTable(true, {
+    academicYearId: null, severity: null, points: 0, startsOn: null, endsOn: null, infractionId: null, staffOnly: false, voidedAt: null, voidedByName: null, voidReason: null,
+  }, true);
   readonly departments = new FakeTable(true, { headStaffId: null }, true);
   readonly studentDocuments = new FakeTable(true, {}, true);
   readonly creditMovements = new FakeTable(true, { reference: null, note: null, broadcastId: null }, true);
@@ -335,6 +338,7 @@ export class FakeAuthDb {
       this.emergencyContacts,
       this.clubs,
       this.clubMemberships,
+      this.disciplineRecords,
       this.departments,
       this.mobileMoneyAccounts,
       this.staffCertifications,
@@ -693,6 +697,7 @@ export class FakeAuthDb {
       emergencyContact: this.emergencyContacts.ops,
       club: this.clubs.ops,
       clubMembership: this.clubMemberships.ops,
+      disciplineRecord: this.disciplineRecords.ops,
       department: this.departments.ops,
       mobileMoneyAccount: this.mobileMoneyAccounts.ops,
       staffCertification: this.staffCertifications.ops,

@@ -50,6 +50,7 @@ export const TENANT_OWNED_MODELS = new Set<string>([
   'EmergencyContact',
   'Club',
   'ClubMembership',
+  'DisciplineRecord',
   'Department',
   'MobileMoneyAccount',
   'MobileMoneyRequest',

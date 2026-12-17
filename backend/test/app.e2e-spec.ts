@@ -3337,6 +3337,66 @@ describe('YESE API (e2e)', () => {
         expect(JSON.stringify(audit.filter((a) => a.detail?.kind === 'medical'))).not.toContain('Asthma');
       });
 
+      it('discipline (FR-AC-08): teachers log, the discipline officer sanctions and suspends, families see their own, records are voided never deleted', async () => {
+        fakeDb.modules.push({ code: 'discipline', name: 'Discipline', category: 'business', dependsOn: ['student'] });
+        fakeDb.activate(NORTHFIELD.id, ['discipline']);
+        app.get(ModuleRegistryService).invalidateAll();
+        for (const role of fakeDb.roles) {
+          if (role.archetype === 'admin') role.permissions = [...role.permissions, 'discipline.record.view', 'discipline.incident.log', 'discipline.sanction.manage'];
+          if (role.id === ROLE_TEACHER) role.permissions = [...role.permissions, 'discipline.incident.log'];
+        }
+        const ROLE_PARENT = 'a0000000-0000-4000-8000-000000000072';
+        fakeDb.roles.push({ id: ROLE_PARENT, tenantId: NORTHFIELD.id, name: 'Parent', archetype: 'parent', permissions: ['student.portal.view'] });
+        const mother = fakeDb.addUser({ tenantId: NORTHFIELD.id, email: 'mother@northfield.school', firstName: 'Grace', lastName: 'Abena', passwordHash }, [ROLE_PARENT]);
+        const s = await school();
+        fakeDb.guardianLinks.rows.push({ id: '88888888-8888-4888-8888-888888888872', tenantId: NORTHFIELD.id, userId: mother.id, studentId: s.ada.id, relationship: 'Mother' });
+        const teacher = api(await as('teacher@northfield.school'));
+        const mum = api(await as('mother@northfield.school'));
+        const today = new Date().toISOString().slice(0, 10);
+        const rec = (body: object) => ({ studentId: s.ada.id, description: 'Something that happened today in class.', occurredOn: today, ...body });
+
+        // The teacher logs a commendation and infractions (one kept from the family), not sanctions.
+        const praise = (await teacher.post('/discipline/records', rec({ kind: 'commendation', category: 'Helping others' })).expect(201)).body.data;
+        expect(praise).toMatchObject({ kindLabel: 'Commendation', points: 1, recordedBy: 'R. Fon', canVoid: true });
+        const fight = (await teacher.post('/discipline/records', rec({ kind: 'infraction', category: 'Fighting', severity: 'major' })).expect(201)).body.data;
+        expect(fight.points).toBe(-3);
+        await teacher.post('/discipline/records', rec({ kind: 'infraction', category: 'Suspected cheating', severity: 'serious', staffOnly: true })).expect(201);
+        expect((await teacher.post('/discipline/records', rec({ kind: 'infraction', category: 'Fighting' })).expect(400)).body.error.code).toBe('DISCIPLINE_SEVERITY');
+        expect((await teacher.post('/discipline/records', rec({ kind: 'sanction', category: 'Detention' })).expect(403)).body.error.code).toBe('PERMISSION_DENIED');
+
+        // The discipline officer (here the administrator) answers the fight with a suspension.
+        const susp = (await s.a.post('/discipline/records', rec({ kind: 'suspension', category: 'Suspension', startsOn: today, endsOn: today, infractionId: fight.id })).expect(201)).body.data;
+        expect(susp.infraction).toMatchObject({ id: fight.id, category: 'Fighting' });
+        expect((await s.a.post('/discipline/records', rec({ kind: 'expulsion', category: 'Expulsion' })).expect(400)).body.error.code).toBe('INFRACTION_REQUIRED');
+
+        // Views: the school sees all with the summary; the teacher their own; the mother what is meant for the family.
+        const officer = (await s.a.get(`/discipline/students/${s.ada.id}`).expect(200)).body.data;
+        expect(officer).toMatchObject({ view: 'school', canManage: true, summary: { commendations: 1, infractions: 2, suspensions: 1, merits: 1, demerits: 8, suspendedUntil: today } });
+        const mine = (await teacher.get(`/discipline/students/${s.ada.id}`).expect(200)).body.data;
+        expect(mine).toMatchObject({ view: 'mine', summary: null, canManage: false });
+        expect(mine.records).toHaveLength(3);
+        const family = (await mum.get(`/discipline/students/${s.ada.id}`).expect(200)).body.data;
+        expect(family.view).toBe('family');
+        expect(family.records.map((r: any) => r.category).sort()).toEqual(['Fighting', 'Helping others', 'Suspension']);
+        expect(JSON.stringify(family)).not.toContain('Suspected cheating');
+        expect((await mum.get(`/discipline/students/${s.bih.id}`).expect(403)).body.error.code).toBe('NOT_YOUR_STUDENT');
+        expect((await s.a.get('/discipline').expect(200)).body.data.suspended).toHaveLength(1);
+        await mum.get('/discipline').expect(403);
+
+        // The mother is told in the bell (in-app only), not about the staff-only record.
+        const titles = fakeDb.notifications.rows.filter((n) => n.userId === mother.id && n.category === 'discipline').map((n) => n.title);
+        expect(titles).toEqual(['Commendation: Helping others', 'Infraction: Fighting', `Suspension: from ${today} to ${today}`]);
+
+        // Voided with a reason, never deleted; an infraction still answered is voided after its sanction.
+        expect((await s.a.post(`/discipline/records/${fight.id}/void`, { reason: 'Wrong student entirely.' }).expect(409)).body.error.code).toBe('INFRACTION_ANSWERED');
+        await teacher.post(`/discipline/records/${susp.id}/void`, { reason: 'Not the teacher to decide.' }).expect(403);
+        const voided = (await teacher.post(`/discipline/records/${praise.id}/void`, { reason: 'Recorded for the wrong student.' }).expect(200)).body.data;
+        expect(voided.voided).toMatchObject({ by: 'R. Fon', reason: 'Recorded for the wrong student.' });
+        expect(fakeDb.disciplineRecords.rows).toHaveLength(4);
+        expect((await mum.get(`/discipline/students/${s.ada.id}`).expect(200)).body.data.records).toHaveLength(2);
+        expect(fakeDb.actions()).toEqual(expect.arrayContaining(['discipline.commendation.recorded', 'discipline.infraction.recorded', 'discipline.suspension.recorded', 'discipline.commendation.voided']));
+      });
+
       it('clubs and teams (FR-ST-04): capacity, one captain at a time, the patron runs their club, leaving keeps the history', async () => {
         fakeDb.modules.push({ code: 'clubs', name: 'Clubs', category: 'business', dependsOn: ['student'] });
         fakeDb.activate(NORTHFIELD.id, ['clubs']);

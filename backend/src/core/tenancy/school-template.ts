@@ -31,6 +31,7 @@ export const TEACHER_PERMISSIONS: readonly string[] = [
   'assessment.marks.enter',
   'homework.assignment.manage',
   'clubs.view',
+  'discipline.incident.log',
 ];
 
 /** The Parent role: their own linked children only, read-only (parent portal). */
