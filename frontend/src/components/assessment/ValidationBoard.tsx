@@ -98,11 +98,11 @@ export default function ValidationBoard(props: {
             Validate &amp; lock{chosenName ? ` · ${schoolClass.name} · ${chosenName}` : ""}
           </h2>
           <div className="mt-2 flex flex-wrap gap-2 text-xs font-semibold">
-            <span className="rounded-full bg-brand px-2.5 py-0.5 text-white">Locked · {counts.locked}</span>
-            <span className="rounded-full bg-brand-tint px-2.5 py-0.5 text-brand">Validated · {counts.validated}</span>
-            <span className="rounded-full border border-dashed border-brand px-2.5 py-0.5 text-brand">Submitted · {counts.submitted}</span>
-            <span className="rounded-full bg-warn-bg px-2.5 py-0.5 text-warn">Entering · {counts.open}</span>
-            <span className="rounded-full bg-ground px-2.5 py-0.5 text-muted">Not started · {notStarted}</span>
+            <span className="rounded bg-brand px-2.5 py-0.5 text-white">Locked · {counts.locked}</span>
+            <span className="rounded bg-brand-tint px-2.5 py-0.5 text-brand">Validated · {counts.validated}</span>
+            <span className="rounded border border-dashed border-brand px-2.5 py-0.5 text-brand">Submitted · {counts.submitted}</span>
+            <span className="rounded bg-warn-bg px-2.5 py-0.5 text-warn">Entering · {counts.open}</span>
+            <span className="rounded bg-ground px-2.5 py-0.5 text-muted">Not started · {notStarted}</span>
           </div>
         </div>
         <div className="flex flex-wrap gap-3">

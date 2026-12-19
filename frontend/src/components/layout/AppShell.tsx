@@ -14,6 +14,7 @@ import NotificationBell from "@/components/layout/NotificationBell";
 import SupportBanner from "@/components/support/SupportBanner";
 import SubscriptionNotice from "@/components/platform/SubscriptionNotice";
 import { useTier } from "@/lib/tiers";
+import Icon from "@/components/ui/Icon";
 
 type NavItem = {
   href: string;
@@ -90,6 +91,41 @@ const GROUPS: { label: string; items: NavItem[] }[] = [
 ];
 
 /** "Northfield Bilingual College" -> "NBC" (at most 3 letters). */
+/** The icon of each menu entry. */
+const ICON_OF: Record<string, string> = {
+  "/dashboard": "dashboard",
+  "/calendar": "calendar",
+  "/messages": "messages",
+  "/security": "security",
+  "/my-children": "family",
+  "/my-studies": "studies",
+  "/students": "students",
+  "/staff": "staff",
+  "/leave": "leave",
+  "/staff-attendance": "clock",
+  "/payroll": "payroll",
+  "/enrollment": "classes",
+  "/clubs": "clubs",
+  "/discipline": "discipline",
+  "/academic": "structure",
+  "/timetable": "timetable",
+  "/syllabus": "syllabus",
+  "/homework": "homework",
+  "/attendance": "attendance",
+  "/assessment": "assessment",
+  "/results": "results",
+  "/finance": "fees",
+  "/budget": "budget",
+  "/shop": "shop",
+  "/reports": "reports",
+  "/users": "users",
+  "/notifications": "bell",
+  "/audit": "audit",
+  "/subscription": "subscription",
+  "/platform": "schools",
+  "/platform/billing": "billing",
+};
+
 function initials(name: string): string {
   const words = name.split(/\s+/).filter((w) => /^[A-Za-zÀ-ÿ]/.test(w));
   return (words.length > 1 ? words.map((w) => w[0]) : [name.slice(0, 2)]).join("").slice(0, 3).toUpperCase();
@@ -150,10 +186,10 @@ export default function AppShell({ children }: { children: ReactNode }) {
     .sort((a, b) => b.length - a.length)[0];
 
   const menu = (
-    <nav aria-label="Main" className="flex flex-1 flex-col overflow-y-auto px-3 pb-4">
+    <nav aria-label="Main" className="nav-scroll flex flex-1 flex-col overflow-y-auto px-2.5 pb-4">
       {groups.map((g) => (
         <div key={g.label}>
-          <p className="mt-4 mb-1.5 px-3 text-xs font-semibold uppercase tracking-[0.08em] text-muted">{g.label}</p>
+          <p className="mt-5 mb-1 px-3 text-[11px] font-semibold uppercase tracking-[0.1em] text-nav-ink/60">{g.label}</p>
           {g.items.map((item) => {
             const active = item.href === current;
             return (
@@ -162,13 +198,15 @@ export default function AppShell({ children }: { children: ReactNode }) {
                 href={item.href}
                 onClick={() => setMenuOpen(false)}
                 aria-current={active ? "page" : undefined}
-                className={`block rounded-lg px-3 py-2 text-[15px] ${
-                  active ? "bg-brand-tint font-semibold text-brand" : "text-ink/85 hover:bg-ground"
+                className={`relative flex h-9 items-center gap-3 rounded-md px-3 text-[14px] ${
+                  active ? "bg-nav-active font-medium text-white" : "text-nav-ink hover:bg-nav-hover hover:text-white"
                 }`}
               >
-                {item.label}
+                {active && <span className="absolute inset-y-1.5 left-0 w-[3px] rounded-r bg-nav-accent" aria-hidden="true" />}
+                <Icon name={ICON_OF[item.href] ?? "dashboard"} size={17} className={active ? "text-white" : "text-nav-ink/80"} />
+                <span className="truncate">{item.label}</span>
                 {item.href === "/messages" && (unread.data?.threads ?? 0) > 0 && (
-                  <span className="ml-2 rounded-full bg-brand px-1.5 py-0.5 text-[11px] font-semibold text-white" aria-label={`${unread.data?.threads} unread`}>
+                  <span className="ml-auto rounded bg-nav-accent px-1.5 text-[11px] leading-5 font-semibold text-nav" aria-label={`${unread.data?.threads} unread`}>
                     {unread.data?.threads}
                   </span>
                 )}
@@ -192,63 +230,75 @@ export default function AppShell({ children }: { children: ReactNode }) {
         />
       )}
       <aside
-        className={`fixed inset-y-0 left-0 z-40 flex w-64 flex-col border-r border-line bg-white transition-transform lg:sticky lg:top-0 lg:h-screen lg:translate-x-0 print:hidden ${
+        className={`fixed inset-y-0 left-0 z-40 flex w-60 flex-col bg-nav text-white transition-transform lg:sticky lg:top-0 lg:h-screen lg:translate-x-0 print:hidden ${
           menuOpen ? "translate-x-0" : "-translate-x-full"
         }`}
       >
-        <div className="flex items-center gap-3 border-b border-line px-5 py-5">
-          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-brand-dark text-[13px] font-bold text-white">
+        <div className="flex items-center gap-3 border-b border-white/10 px-4 py-4">
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-md bg-white text-[12px] font-bold text-nav">
             {user.school ? initials(user.school.name) : "Y"}
           </div>
           <div className="min-w-0">
-            <p className="text-sm leading-snug font-semibold">{schoolName}</p>
-            <p className="truncate text-xs text-muted">YESE · {roleNames}</p>
+            <p className="text-[14px] leading-snug font-semibold text-white">{schoolName}</p>
+            <p className="text-[11px] tracking-wide text-nav-ink/70 uppercase">{user.school ? "YESE" : "OpenTek"}</p>
           </div>
         </div>
         {menu}
-        <div className="border-t border-line p-3">
+        <div className="border-t border-white/10 p-2.5">
+          {!user.support && (
+            <Link
+              href="/change-password"
+              onClick={() => setMenuOpen(false)}
+              className="flex h-9 items-center gap-3 rounded-md px-3 text-[14px] text-nav-ink hover:bg-nav-hover hover:text-white"
+            >
+              <Icon name="key" size={17} className="text-nav-ink/80" />
+              Change password
+            </Link>
+          )}
           <button
             type="button"
             onClick={() => void logout()}
             disabled={signingOut}
-            className="w-full rounded-lg px-3 py-2 text-left text-sm font-medium text-muted hover:bg-ground hover:text-ink disabled:opacity-60"
+            className="flex h-9 w-full items-center gap-3 rounded-md px-3 text-left text-[14px] text-nav-ink hover:bg-nav-hover hover:text-white disabled:opacity-60"
           >
+            <Icon name="signOut" size={17} className="text-nav-ink/80" />
             {signingOut ? "Signing out…" : "Sign out"}
           </button>
         </div>
       </aside>
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-20 flex items-center gap-3 border-b border-line bg-white px-4 py-3 sm:px-8 print:hidden">
+        <header className="sticky top-0 z-20 flex h-14 items-center gap-4 border-b border-line bg-white px-4 sm:px-8 print:hidden">
           <button
             type="button"
             onClick={() => setMenuOpen(true)}
             aria-label="Open the menu"
             aria-expanded={menuOpen}
-            className="flex h-10 w-10 items-center justify-center rounded-lg border border-line lg:hidden"
+            className="flex h-9 w-9 items-center justify-center rounded-md border border-line lg:hidden"
           >
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
-              <path d="M4 6h16M4 12h16M4 18h16" />
-            </svg>
+            <Icon name="menu" size={18} />
           </button>
-          {period && (
-            <span className="hidden rounded-full bg-brand-tint px-3 py-1.5 text-[13px] font-semibold whitespace-nowrap text-brand md:inline">
-              {period}
-            </span>
-          )}
           {canSearch && (
-            <div className="min-w-0 flex-1">
+            <div className="max-w-md min-w-0 flex-1">
               <GlobalSearch />
             </div>
           )}
-          <div className="ml-auto flex items-center gap-3">
+          <div className="ml-auto flex items-center gap-4">
+            {period && (
+              <span className="hidden items-center gap-1.5 text-[13px] whitespace-nowrap text-muted md:flex">
+                <Icon name="calendar" size={15} />
+                {period}
+              </span>
+            )}
             {user.school && activeModules.has("notifications") && <NotificationBell />}
-            <div className="flex h-9 w-9 items-center justify-center rounded-full bg-brand text-sm font-semibold text-white" aria-hidden="true">
-              {`${user.firstName[0] ?? ""}${user.lastName[0] ?? ""}`.toUpperCase()}
-            </div>
-            <div className="hidden text-sm leading-tight sm:block">
-              <p className="font-semibold">{fullName}</p>
-              <p className="text-xs text-muted">{roleNames}</p>
+            <div className="flex items-center gap-2.5 border-l border-line pl-4">
+              <div className="flex h-8 w-8 items-center justify-center rounded-full bg-brand-dark text-[12px] font-semibold text-white" aria-hidden="true">
+                {`${user.firstName[0] ?? ""}${user.lastName[0] ?? ""}`.toUpperCase()}
+              </div>
+              <div className="hidden text-[13px] leading-tight sm:block">
+                <p className="font-semibold">{fullName}</p>
+                <p className="text-xs text-muted">{roleNames}</p>
+              </div>
             </div>
           </div>
         </header>
@@ -256,9 +306,9 @@ export default function AppShell({ children }: { children: ReactNode }) {
         {!user.isSuperAdmin && !user.support && <SubscriptionNotice />}
         {user.mfa?.required && !user.mfa.enabled && !user.support && pathname !== "/security" && (
           <div role="status" className="border-b border-warn/30 bg-warn-bg px-4 py-2.5 text-sm text-warn sm:px-8 print:hidden">
-            Your school requires two-step verification for people who handle money. Until you set it up, your finance permissions are paused.{" "}
+            Finance work needs two-step verification; your finance permissions are paused until it is set up.{" "}
             <Link href="/security" className="font-semibold underline">
-              Set it up now
+              Set it up
             </Link>
           </div>
         )}

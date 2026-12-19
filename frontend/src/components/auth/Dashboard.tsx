@@ -9,7 +9,6 @@ import { useGetMyTeachingQuery } from "@/lib/api/teachingApi";
 import { can, PERMISSIONS } from "@/lib/auth/permissions";
 import { useActiveModules } from "@/lib/modules/useModules";
 
-const greeting = (hour: number) => (hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening");
 
 /**
  * Home page after sign-in (mockup 04). For a school user: key figures,
@@ -35,15 +34,15 @@ export default function Dashboard() {
   return (
     <div className="flex flex-1 flex-col">
       <main className="mx-auto w-full max-w-6xl flex-1 px-6 py-8">
-        <p className="text-sm text-muted">
-          {now.toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long", year: "numeric" })}
-          {d?.year && ` · ${d.year.name}`}
-          {d?.term && ` · ${d.term.name}${d.term.current ? "" : " (ended)"}`}
-        </p>
-        <div className="mt-1 flex flex-wrap items-end justify-between gap-3">
-          <h1 className="text-[28px] leading-tight font-semibold">
-            {greeting(now.getHours())}, {user.firstName}
-          </h1>
+        <div className="flex flex-wrap items-end justify-between gap-3 border-b border-line pb-5">
+          <div>
+            <h1 className="text-[24px] leading-tight font-semibold">Dashboard</h1>
+            <p className="mt-1 text-sm text-muted">
+              {now.toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long", year: "numeric" })}
+              {d?.year && ` · ${d.year.name}`}
+              {d?.term && ` · ${d.term.name}${d.term.current ? "" : " (ended)"}`}
+            </p>
+          </div>
           {school && <QuickActions />}
         </div>
 
@@ -58,11 +57,11 @@ export default function Dashboard() {
 
         {school && can(user, PERMISSIONS.portalView) && (
           <section className="mt-6 rounded-xl border border-line bg-white p-5">
-            <h2 className="text-lg font-semibold">Your children</h2>
-            <p className="mt-1 text-sm text-muted">Published results, report cards, attendance and school fees of the children linked to you.</p>
+            <h2 className="text-base font-semibold">Your children</h2>
+            <p className="mt-1 text-sm text-muted">Results, report cards, attendance and fees.</p>
             <Link
               href="/my-children"
-              className="mt-3 inline-flex h-10 items-center rounded-lg bg-brand px-4 text-sm font-semibold text-white hover:bg-brand-dark"
+              className="mt-3 inline-flex h-9 items-center rounded-md bg-brand px-4 text-sm font-semibold text-white hover:bg-brand-dark"
             >
               Open My children
             </Link>
@@ -127,14 +126,7 @@ export default function Dashboard() {
           </>
         )}
 
-        <p className="mt-8 text-xs text-muted">
-          {user.email}
-          {school && ` · ${school.name}`} ·{" "}
-          <Link href="/change-password" className="text-brand hover:underline">
-            Change password
-          </Link>{" "}
-          · You are signed out after 15 minutes without activity.
-        </p>
+        <p className="mt-8 text-xs text-muted">Signed in as {user.email}</p>
       </main>
     </div>
   );
@@ -157,7 +149,7 @@ function QuickActions() {
           <Link
             key={l.href}
             href={l.href}
-            className="inline-flex h-10 items-center rounded-lg border border-line bg-white px-4 text-sm font-semibold hover:bg-ground"
+            className="inline-flex h-9 items-center rounded-md border border-line bg-white px-3.5 text-sm font-medium hover:border-ink/30 hover:bg-ground"
           >
             {l.label}
           </Link>
@@ -169,14 +161,14 @@ function QuickActions() {
 function Tile(props: { label: string; value: string; note?: string; href?: string }) {
   const body = (
     <>
-      <p className="text-xs font-medium text-muted">{props.label}</p>
-      <p className="mt-1 text-2xl font-semibold">{props.value}</p>
-      {props.note && <p className="mt-0.5 text-xs text-muted">{props.note}</p>}
+      <p className="text-[13px] text-muted">{props.label}</p>
+      <p className="mt-1 text-[26px] leading-none font-semibold tabular-nums">{props.value}</p>
+      {props.note && <p className="mt-1.5 text-xs text-muted">{props.note}</p>}
     </>
   );
-  const box = "block rounded-xl border border-line bg-white p-4";
+  const box = "block bg-white px-5 py-4";
   return props.href ? (
-    <Link href={props.href} className={`${box} hover:border-brand`}>
+    <Link href={props.href} className={`${box} hover:bg-ground`}>
       {body}
     </Link>
   ) : (
@@ -239,7 +231,12 @@ function Tiles({ d }: { d: DashboardView }) {
     );
   }
   if (tiles.length === 0) return null;
-  return <div className="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">{tiles}</div>;
+  // One strip of figures, divided by thin lines, rather than a box per figure.
+  return (
+    <div className="mt-6 grid gap-px overflow-hidden rounded-xl border border-line bg-line sm:grid-cols-2 lg:grid-cols-[repeat(auto-fit,minmax(11rem,1fr))]">
+      {tiles}
+    </div>
+  );
 }
 
 const SEGMENTS: { key: keyof Omit<StatusCounts, "total">; label: string; className: string }[] = [

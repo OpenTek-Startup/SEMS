@@ -36,7 +36,7 @@ export function Badge({ children, tone = "brand" }: { children: ReactNode; tone?
     ok: "bg-ok-bg text-ok",
     muted: "bg-ground text-muted",
   }[tone];
-  return <span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${colors}`}>{children}</span>;
+  return <span className={`rounded px-1.5 py-0.5 text-xs font-medium ${colors}`}>{children}</span>;
 }
 
 /** A compact text/number/date field used in the inline forms. */

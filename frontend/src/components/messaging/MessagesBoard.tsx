@@ -133,7 +133,7 @@ function ThreadRow({ thread, active, onOpen }: { thread: ThreadSummary; active: 
           <span className="truncate text-xs text-ink/70">
             {thread.last ? `${thread.last.mine ? "You: " : ""}${thread.last.preview}` : ""}
           </span>
-          {thread.unread > 0 && <span className="shrink-0 rounded-full bg-brand px-1.5 py-0.5 text-[11px] font-semibold text-white">{thread.unread}</span>}
+          {thread.unread > 0 && <span className="shrink-0 rounded bg-brand px-1.5 py-0.5 text-[11px] font-semibold text-white">{thread.unread}</span>}
         </span>
       </button>
     </li>
@@ -262,7 +262,7 @@ function NewConversation({ onStarted, onCancel }: { onStarted: (id: string) => v
               <option value="">Choose a person…</option>
               {list.map((c) => (
                 <option key={c.userId} value={c.userId}>
-                  {c.name} — {c.detail}
+                  {c.name} · {c.detail}
                 </option>
               ))}
             </select>

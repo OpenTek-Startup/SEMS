@@ -43,7 +43,7 @@ const KIND_TONE: Record<DisciplineKind, string> = {
 };
 
 export function KindBadge({ kind, label }: { kind: DisciplineKind; label: string }) {
-  return <span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${KIND_TONE[kind]}`}>{label}</span>;
+  return <span className={`rounded px-2 py-0.5 text-xs font-semibold ${KIND_TONE[kind]}`}>{label}</span>;
 }
 
 /**
@@ -125,7 +125,7 @@ export function RecordList({ records, staff = false }: { records: DisciplineReco
             <strong className={r.voided ? "line-through" : ""}>{r.category}</strong>
             {r.severityLabel && <span className="text-xs text-muted">{r.severityLabel}</span>}
             {r.points !== 0 && <span className={`font-mono text-xs ${r.points < 0 ? "text-err" : "text-ok"}`}>{pointsText(r.points)}</span>}
-            {staff && r.staffOnly && <span className="rounded-full bg-ground px-2 py-0.5 text-xs text-muted">Staff only</span>}
+            {staff && r.staffOnly && <span className="rounded bg-ground px-2 py-0.5 text-xs text-muted">Staff only</span>}
             <span className="ml-auto text-xs text-muted">{formatDay(r.occurredOn)}</span>
           </div>
           {r.kind === "suspension" && r.startsOn && r.endsOn && (

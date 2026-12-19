@@ -295,7 +295,7 @@ export function StudentCard({ id, onClose }: { id: string; onClose: () => void }
               <h2 className="text-lg leading-tight font-semibold">{s ? s.fullName : "Loading…"}</h2>
               {s && (
                 <p className="mt-0.5 text-xs">
-                  <span className={`rounded-full px-2 py-0.5 font-semibold ${s.status === "active" ? "bg-ok-bg text-ok" : "bg-ground text-muted"}`}>
+                  <span className={`rounded px-2 py-0.5 font-semibold ${s.status === "active" ? "bg-ok-bg text-ok" : "bg-ground text-muted"}`}>
                     {s.status === "active" ? "Active" : "Left the school"}
                   </span>
                 </p>
@@ -540,7 +540,7 @@ function StudentResults({ studentId }: { studentId: string }) {
           Results{r ? ` ${r.year.name}${r.section ? ` · ${r.section.label}` : ""}` : ""}
         </h3>
         {decision && (
-          <span className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${decision === "promoted" ? "bg-ok-bg text-ok" : "bg-err-bg text-err"}`}>
+          <span className={`rounded px-2.5 py-0.5 text-xs font-semibold ${decision === "promoted" ? "bg-ok-bg text-ok" : "bg-err-bg text-err"}`}>
             {decision === "promoted" ? promoted : repeat}
           </span>
         )}

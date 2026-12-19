@@ -254,7 +254,7 @@ export default function PlatformConsole() {
                   <span className="font-medium">{m.name}</span>
                   <span className="text-muted">
                     {" "}
-                    — {m.dependsOn.length > 0 ? `needs ${m.dependsOn.join(", ")}` : "no dependencies"}
+                    · {m.dependsOn.length > 0 ? `needs ${m.dependsOn.join(", ")}` : "no dependencies"}
                   </span>
                 </li>
               ))}

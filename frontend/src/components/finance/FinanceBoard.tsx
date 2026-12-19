@@ -50,7 +50,7 @@ const STATUS: Record<BalanceStatus, { text: string; cls: string }> = {
 };
 
 function StatusPill({ status }: { status: BalanceStatus }) {
-  return <span className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${STATUS[status].cls}`}>{STATUS[status].text}</span>;
+  return <span className={`rounded px-2.5 py-0.5 text-xs font-semibold ${STATUS[status].cls}`}>{STATUS[status].text}</span>;
 }
 
 function Figures({ cards }: { cards: { label: string; value: string; note: string; alert?: boolean }[] }) {

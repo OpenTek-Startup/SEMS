@@ -169,42 +169,27 @@ export default function LoginScreen() {
   return (
     <main className="flex flex-1 flex-col md:flex-row">
       {/* School panel */}
-      <section className="flex flex-col justify-between gap-10 bg-brand-dark px-8 py-8 text-white md:w-2/5 md:px-10">
-        <div className="flex items-center gap-3">
-          <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-brand text-base font-bold">
-            Y
-          </div>
-          <p className="font-bold tracking-wide">
-            YESE <span className="ml-1 text-xs font-normal text-white/70">by OpenTek</span>
-          </p>
-        </div>
+      <section className="flex flex-col justify-between gap-12 bg-nav px-8 py-8 text-white md:w-[42%] md:px-12 md:py-10">
+        <p className="text-[13px] font-semibold tracking-[0.14em] text-white/80 uppercase">YESE</p>
 
         <div>
-          <p className="text-xs font-semibold uppercase tracking-widest text-white/60">
-            Your school
-          </p>
-          <div className="mt-2 flex items-center gap-3">
-            <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-white text-sm font-bold text-brand-dark">
-              {schoolName ? initials(schoolName) : "…"}
-            </div>
-            <p className="text-xl font-semibold leading-tight">
-              {schoolName ?? (unknownSchool ? "Unknown school" : school.isError ? "Server not reachable" : "Loading…")}
-            </p>
+          <div className="flex h-16 w-16 items-center justify-center rounded-md bg-white text-lg font-bold tracking-wide text-nav">
+            {schoolName ? initials(schoolName) : "…"}
           </div>
-          <p className="mt-4 max-w-sm text-sm leading-relaxed text-white/80">
-            Registers, marks, results and report cards in one place — for
-            administrators, teachers, students and parents.
+          <p className="mt-5 max-w-sm text-[26px] leading-tight font-semibold">
+            {schoolName ?? (unknownSchool ? "Unknown school" : school.isError ? "Server not reachable" : "Loading…")}
           </p>
+          <p className="mt-2 text-sm text-nav-ink">Staff, student and parent portal</p>
         </div>
 
-        <p className="text-xs text-white/60">OpenTek School Enterprise Management System</p>
+        <p className="text-xs text-nav-ink/70">YESE School Management · OpenTek</p>
       </section>
 
       {/* Form */}
       <section className="flex flex-1 items-center justify-center bg-ground px-4 py-12">
-        <div className="w-full max-w-sm">
-          <h1 className="text-2xl font-semibold">Sign in</h1>
-          <p className="mt-1 text-sm text-muted">Use the account your school gave you.</p>
+        <div className="w-full max-w-[22rem]">
+          <h1 className="text-[24px] font-semibold">Sign in</h1>
+          <p className="mt-1 text-sm text-muted">With the account your school gave you.</p>
 
           {DEV_TENANT_SWITCH && <SchoolPicker key={tenant} current={tenant} />}
 
@@ -315,10 +300,10 @@ export default function LoginScreen() {
           </form>
           )}
 
-          <p className="mt-6 border-t border-line pt-4 text-xs leading-relaxed text-muted">
-            Signing in to <strong>{school.data?.slug ?? (tenant || "the platform")}</strong> on YESE. For
-            security, you will be signed out after 15 minutes without activity. Forgot your
-            password? Ask your school administrator to reset it.
+          <p className="mt-8 text-xs leading-relaxed text-muted">
+            Forgot your password? Your school administrator can reset it.
+            <br />
+            You are signed out after 15 minutes without activity.
           </p>
         </div>
       </section>

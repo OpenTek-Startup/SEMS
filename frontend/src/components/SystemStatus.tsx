@@ -39,7 +39,7 @@ function StatusRow({
         <p className="text-sm text-muted">{detail}</p>
       </div>
       <span
-        className={`shrink-0 rounded-full px-3 py-1 text-sm font-semibold ${BADGE[state]}`}
+        className={`shrink-0 rounded px-3 py-1 text-sm font-semibold ${BADGE[state]}`}
       >
         {LABEL[state]}
       </span>

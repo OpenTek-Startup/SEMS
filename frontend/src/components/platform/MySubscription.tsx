@@ -78,7 +78,7 @@ export default function MySubscription() {
                         ) : i.status === "void" ? (
                           <Badge tone="muted">Cancelled</Badge>
                         ) : i.overdue ? (
-                          <span className="rounded-full bg-err-bg px-2 py-0.5 text-xs font-semibold text-err">Overdue</span>
+                          <span className="rounded bg-err-bg px-2 py-0.5 text-xs font-semibold text-err">Overdue</span>
                         ) : (
                           <Badge>To pay</Badge>
                         )}

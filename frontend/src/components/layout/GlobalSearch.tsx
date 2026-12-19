@@ -56,7 +56,7 @@ export default function GlobalSearch() {
 
   return (
     <div className="relative w-full max-w-md">
-      <div className="flex h-10 items-center gap-2 rounded-lg border border-line bg-white px-3 focus-within:border-brand focus-within:ring-2 focus-within:ring-brand/20">
+      <div className="flex h-9 items-center gap-2 rounded-md border border-line bg-ground px-3 focus-within:border-brand focus-within:bg-white focus-within:ring-2 focus-within:ring-brand/20">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="shrink-0 text-muted" aria-hidden="true">
           <circle cx="11" cy="11" r="7" />
           <path d="M20 20l-4-4" />

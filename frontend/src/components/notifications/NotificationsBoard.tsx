@@ -85,7 +85,7 @@ export default function NotificationsBoard() {
         {channels.data && (
           <div className="flex flex-wrap gap-2">
             {channels.data.channels.map((c) => (
-              <span key={c.channel} className={`rounded-full px-3 py-1 text-xs font-medium ${c.configured ? "bg-ok-bg text-ok" : "bg-ground text-muted"}`}>
+              <span key={c.channel} className={`rounded px-3 py-1 text-xs font-medium ${c.configured ? "bg-ok-bg text-ok" : "bg-ground text-muted"}`}>
                 {CHANNEL[c.channel]}: {c.configured ? "set up" : "not set up"}
               </span>
             ))}

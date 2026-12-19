@@ -133,7 +133,7 @@ function SheetEditor({ sheet }: { sheet: MarkSheet }) {
             </span>
             <Badge tone={a.status === "open" ? "muted" : "ok"}>{a.status}</Badge>
             {editable && missingNow > 0 && (
-              <span className="rounded-full bg-warn-bg px-2 py-0.5 text-xs font-semibold text-warn">
+              <span className="rounded bg-warn-bg px-2 py-0.5 text-xs font-semibold text-warn">
                 {missingNow} mark{missingNow === 1 ? "" : "s"} missing
               </span>
             )}

@@ -406,7 +406,7 @@ function PublicationBar(props: { results: SectionResults; canPublish: boolean; o
           <h2 id="publication-title" className="text-[17px] font-semibold">
             {look.title}
           </h2>
-          <span className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${look.pillClass}`}>{look.pill}</span>
+          <span className={`rounded px-2.5 py-0.5 text-xs font-semibold ${look.pillClass}`}>{look.pill}</span>
         </div>
         <p className="mt-1.5 text-sm leading-relaxed text-muted">
           {state === "published" && p && (
@@ -624,9 +624,9 @@ function AnnualView({ sectionId }: { sectionId: string }) {
                   {g.gpa && <td className="px-3 py-1.5 text-right font-mono text-xs">{l.creditsEarned ?? "—"}</td>}
                   <td className="px-3 py-1.5 text-xs">
                     {l.decision === "promoted" ? (
-                      <span className="rounded-full bg-ok-bg px-2.5 py-0.5 font-semibold text-ok">{promoted}</span>
+                      <span className="rounded bg-ok-bg px-2.5 py-0.5 font-semibold text-ok">{promoted}</span>
                     ) : l.decision === "repeat" ? (
-                      <span className="rounded-full bg-err-bg px-2.5 py-0.5 font-semibold text-err">{repeat}</span>
+                      <span className="rounded bg-err-bg px-2.5 py-0.5 font-semibold text-err">{repeat}</span>
                     ) : (
                       <span className="text-muted">Not classified</span>
                     )}

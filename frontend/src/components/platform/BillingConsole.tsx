@@ -131,7 +131,7 @@ export default function BillingConsole() {
                   role="tab"
                   aria-selected={filter === f.value}
                   onClick={() => setFilter(f.value)}
-                  className={`rounded-full px-3 py-1 text-xs font-medium ${filter === f.value ? "bg-brand text-white" : "bg-ground text-muted hover:text-ink"}`}
+                  className={`rounded px-3 py-1 text-xs font-medium ${filter === f.value ? "bg-brand text-white" : "bg-ground text-muted hover:text-ink"}`}
                 >
                   {f.label}
                 </button>
@@ -341,5 +341,5 @@ function InvoiceRow({ invoice: i, onDone }: { invoice: PlatformInvoice; onDone: 
 }
 
 function OverdueBadge() {
-  return <span className="rounded-full bg-err-bg px-2 py-0.5 text-xs font-semibold text-err">Overdue</span>;
+  return <span className="rounded bg-err-bg px-2 py-0.5 text-xs font-semibold text-err">Overdue</span>;
 }

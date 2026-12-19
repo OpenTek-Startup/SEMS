@@ -103,9 +103,9 @@ export default function LessonsBoard() {
                               P{l.period} · {l.section.label}
                             </span>
                             {l.taken ? (
-                              <span className="rounded-full bg-ok-bg px-2 py-0.5 text-[11px] font-semibold text-ok">Taken</span>
+                              <span className="rounded bg-ok-bg px-2 py-0.5 text-[11px] font-semibold text-ok">Taken</span>
                             ) : (
-                              <span className="rounded-full bg-warn-bg px-2 py-0.5 text-[11px] font-semibold text-warn">Not taken</span>
+                              <span className="rounded bg-warn-bg px-2 py-0.5 text-[11px] font-semibold text-warn">Not taken</span>
                             )}
                           </span>
                           <span className="mt-0.5 block text-xs text-muted">
@@ -197,7 +197,7 @@ function LessonForm({ register: r, onMessage }: { register: LessonRegister; onMe
                 <span className="block text-sm">{l.fullName}</span>
                 <span className={`block text-[11px] ${atSchoolButAbsent ? "font-semibold text-err" : "text-muted"}`}>
                   {l.daily ? DAILY[l.daily] : "day register not taken"}
-                  {atSchoolButAbsent ? " — missing this lesson" : ""}
+                  {atSchoolButAbsent ? " · missing this lesson" : ""}
                 </span>
               </span>
               <span role="radiogroup" aria-label={`Attendance of ${l.fullName}`} className="flex gap-1">

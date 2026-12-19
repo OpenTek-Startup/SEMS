@@ -136,7 +136,7 @@ export default function DisciplineBoard() {
                                 <KindBadge kind={r.kind} label={r.kindLabel} />
                                 <span className={r.voided ? "line-through" : ""}>{r.category}</span>
                                 {r.severityLabel && <span className="text-xs text-muted">{r.severityLabel}</span>}
-                                {r.staffOnly && <span className="rounded-full bg-ground px-2 py-0.5 text-xs text-muted">Staff only</span>}
+                                {r.staffOnly && <span className="rounded bg-ground px-2 py-0.5 text-xs text-muted">Staff only</span>}
                               </div>
                               {r.kind === "suspension" && r.startsOn && r.endsOn && (
                                 <span className="block text-xs">

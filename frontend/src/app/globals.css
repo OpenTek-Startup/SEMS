@@ -5,11 +5,24 @@
 @theme {
   --color-brand: #0f52a8;
   --color-brand-dark: #0b2e5c;
-  --color-brand-tint: #eaf2fd;
-  --color-ink: #0f1b2d;
-  --color-muted: #4a5568;
-  --color-line: #dce3ee;
-  --color-ground: #f4f7fb;
+  --color-brand-tint: #edf3fb;
+  --color-ink: #111a27;
+  --color-muted: #566070;
+  --color-line: #e1e5eb;
+  --color-ground: #f5f6f8;
+  /* The side menu: deep navy, the school's frame on every page. */
+  --color-nav: #0c2140;
+  --color-nav-hover: #15305a;
+  --color-nav-active: #1c3d70;
+  --color-nav-ink: #c9d4e5;
+  --color-nav-accent: #6fa8ff;
+
+  /* Corners: square-ish, like institutional software, not soft bubbles.
+     Every rounded-lg (fields, buttons, notices) and rounded-xl (panels) follows. */
+  --radius-md: 4px;
+  --radius-lg: 4px;
+  --radius-xl: 6px;
+  --radius-2xl: 8px;
   --color-ok: #1e6b47;
   --color-ok-bg: #e6f4ec;
   --color-warn: #8a5a12;
@@ -28,6 +41,20 @@ body {
   background: var(--color-ground);
   color: var(--color-ink);
   font-family: var(--font-sans);
+  font-size: 15px;
+  line-height: 1.5;
+}
+
+/* Figures line up in every table: marks, amounts, counts. */
+table {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Page titles and section headings: a little tighter than body text. */
+h1,
+h2,
+h3 {
+  letter-spacing: -0.01em;
 }
 
 /* Paper: A4 pages, white background, colours kept (badges, PROVISIONAL mark). */
@@ -41,4 +68,10 @@ body {
     -webkit-print-color-adjust: exact;
     print-color-adjust: exact;
   }
+}
+
+/* The side menu scrolls without a bright scroll bar on the navy. */
+.nav-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: rgb(255 255 255 / 0.18) transparent;
 }

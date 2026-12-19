@@ -115,10 +115,10 @@ export default function StudentImport({ onDone }: { onDone: () => void }) {
       {plan && !plan.fatal && !outcomes && (
         <>
           <div className="mt-4 flex flex-wrap gap-2 text-xs font-semibold">
-            <span className="rounded-full bg-ok-bg px-2.5 py-0.5 text-ok">{ready.length} ready</span>
-            {rejected.length > 0 && <span className="rounded-full bg-err-bg px-2.5 py-0.5 text-err">{rejected.length} with a problem</span>}
+            <span className="rounded bg-ok-bg px-2.5 py-0.5 text-ok">{ready.length} ready</span>
+            {rejected.length > 0 && <span className="rounded bg-err-bg px-2.5 py-0.5 text-err">{rejected.length} with a problem</span>}
             {plan.ignored.length > 0 && (
-              <span className="rounded-full bg-ground px-2.5 py-0.5 text-muted">Columns ignored: {plan.ignored.join(", ")}</span>
+              <span className="rounded bg-ground px-2.5 py-0.5 text-muted">Columns ignored: {plan.ignored.join(", ")}</span>
             )}
           </div>
           <div className="mt-3 max-h-80 overflow-auto rounded-lg border border-line">

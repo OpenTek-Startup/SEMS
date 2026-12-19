@@ -76,7 +76,7 @@ function MySyllabus() {
                     <span className="text-muted">
                       {s.progress.covered} of {s.progress.topics} topics
                     </span>
-                    <span className={`rounded-full px-2 py-0.5 font-medium ${PACE[s.progress.pace].className}`}>{PACE[s.progress.pace].label}</span>
+                    <span className={`rounded px-2 py-0.5 font-medium ${PACE[s.progress.pace].className}`}>{PACE[s.progress.pace].label}</span>
                   </span>
                 </div>
                 <div className="mt-1 h-2 rounded-full bg-ground" aria-hidden>

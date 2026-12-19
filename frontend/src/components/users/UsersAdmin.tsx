@@ -218,7 +218,7 @@ function UserRow(props: {
         </td>
         <td className="px-4 py-3">
           <span
-            className={`rounded-full px-2 py-0.5 text-xs font-semibold ${
+            className={`rounded px-2 py-0.5 text-xs font-semibold ${
               disabled ? "bg-err-bg text-err" : "bg-ok-bg text-ok"
             }`}
           >

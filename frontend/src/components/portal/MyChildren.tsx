@@ -91,7 +91,7 @@ export function ChildCard({ child: c, reportHref }: { child: Child; reportHref?:
             {c.year && ` · ${c.year.name}`}
           </p>
         </div>
-        {c.relationship && <span className="rounded-full bg-ground px-2.5 py-0.5 text-xs text-muted">You: {c.relationship}</span>}
+        {c.relationship && <span className="rounded bg-ground px-2.5 py-0.5 text-xs text-muted">You: {c.relationship}</span>}
       </div>
 
       <div className="mt-4 grid gap-4 md:grid-cols-3">

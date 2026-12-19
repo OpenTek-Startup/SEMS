@@ -147,9 +147,9 @@ export default function AttendanceBoard() {
                           <span className="flex items-center justify-between gap-2">
                             <span className={on ? "font-semibold text-brand" : ""}>{s.label}</span>
                             {s.taken ? (
-                              <span className="rounded-full bg-ok-bg px-2 py-0.5 text-[11px] font-semibold text-ok">Taken</span>
+                              <span className="rounded bg-ok-bg px-2 py-0.5 text-[11px] font-semibold text-ok">Taken</span>
                             ) : (
-                              <span className="rounded-full bg-warn-bg px-2 py-0.5 text-[11px] font-semibold text-warn">Not taken</span>
+                              <span className="rounded bg-warn-bg px-2 py-0.5 text-[11px] font-semibold text-warn">Not taken</span>
                             )}
                           </span>
                           <span className="mt-0.5 block text-xs text-muted">
@@ -189,7 +189,7 @@ function AbsenceAlertsPanel() {
         <h2 id="alerts-title" className="text-lg font-semibold">
           Absence alerts
           {a.alerts.length > 0 && (
-            <span className="ml-2 rounded-full bg-err-bg px-2.5 py-0.5 text-xs font-semibold text-err">{a.alerts.length}</span>
+            <span className="ml-2 rounded bg-err-bg px-2.5 py-0.5 text-xs font-semibold text-err">{a.alerts.length}</span>
           )}
         </h2>
         <span className="text-sm text-muted">{period}</span>
@@ -232,9 +232,9 @@ function AbsenceAlertsPanel() {
                   <td className="py-1.5 pr-3 text-right font-mono">{x.days}</td>
                   <td className="py-1.5">
                     {x.level === "severe" ? (
-                      <span className="rounded-full bg-err-bg px-2.5 py-0.5 text-xs font-semibold text-err">Severe</span>
+                      <span className="rounded bg-err-bg px-2.5 py-0.5 text-xs font-semibold text-err">Severe</span>
                     ) : (
-                      <span className="rounded-full bg-warn-bg px-2.5 py-0.5 text-xs font-semibold text-warn">To watch</span>
+                      <span className="rounded bg-warn-bg px-2.5 py-0.5 text-xs font-semibold text-warn">To watch</span>
                     )}
                   </td>
                 </tr>
@@ -304,10 +304,10 @@ function RegisterForm({ register, day, onMessage }: { register: Register; day: s
             {register.taken ? `Taken by ${register.taken.by} at ${timeOf(register.taken.at)}` : "Not taken yet: everyone starts present."}
           </p>
           <div className="mt-2 flex flex-wrap gap-2 text-xs font-semibold">
-            <span className="rounded-full bg-ok-bg px-2.5 py-0.5 text-ok">Present · {counts.present}</span>
-            <span className="rounded-full bg-err-bg px-2.5 py-0.5 text-err">Absent · {counts.absent}</span>
-            <span className="rounded-full bg-warn-bg px-2.5 py-0.5 text-warn">Late · {counts.late}</span>
-            <span className="rounded-full bg-brand-tint px-2.5 py-0.5 text-brand">Excused · {counts.excused}</span>
+            <span className="rounded bg-ok-bg px-2.5 py-0.5 text-ok">Present · {counts.present}</span>
+            <span className="rounded bg-err-bg px-2.5 py-0.5 text-err">Absent · {counts.absent}</span>
+            <span className="rounded bg-warn-bg px-2.5 py-0.5 text-warn">Late · {counts.late}</span>
+            <span className="rounded bg-brand-tint px-2.5 py-0.5 text-brand">Excused · {counts.excused}</span>
           </div>
         </div>
         {editable && (
