@@ -33,7 +33,7 @@ export default function SecurityBoard() {
       <main className="mx-auto w-full max-w-3xl flex-1 space-y-6 px-6 py-8">
         <div>
           <p className="text-sm text-muted">Your account</p>
-          <h1 className="mt-1 text-[28px] leading-tight font-semibold">Security</h1>
+          <h1 className="mt-1 text-[24px] leading-tight font-semibold">Security</h1>
         </div>
         <section className="rounded-xl border border-line bg-white p-5">
           <h2 className="text-lg font-semibold">Two-step verification</h2>

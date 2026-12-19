@@ -64,7 +64,7 @@ export default function ReportCards() {
           <div className="mt-2 flex flex-wrap items-end justify-between gap-3">
             <div>
               <p className="text-sm text-muted">{words.cards}</p>
-              <h1 className="mt-1 text-[28px] leading-tight font-semibold">
+              <h1 className="mt-1 text-[24px] leading-tight font-semibold">
                 {first ? `${first.section.label} · ${first.term.name}` : words.cards}
               </h1>
               {first && (

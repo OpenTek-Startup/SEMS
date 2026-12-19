@@ -16,6 +16,7 @@ import {
   type SectionResults,
 } from "@/lib/api/resultsApi";
 import { formatGpa, SECONDARY_GRADING, useTier, type Vocabulary } from "@/lib/tiers";
+import FigureStrip from "@/components/ui/FigureStrip";
 import { PERMISSIONS, useCan } from "@/lib/auth/permissions";
 import { useActiveModules } from "@/lib/modules/useModules";
 import { useAppSelector } from "@/store/hooks";
@@ -153,7 +154,7 @@ export default function ResultsBoard() {
         <div className="flex flex-wrap items-end justify-between gap-3">
           <div>
             <p className="text-sm text-muted">Results{year ? ` · ${year.name}` : ""}</p>
-            <h1 className="mt-1 text-[28px] leading-tight font-semibold">
+            <h1 className="mt-1 text-[24px] leading-tight font-semibold">
               {view === "term" && r
                 ? `${r.section.label} · ${r.term.name}`
                 : view === "year"
@@ -412,16 +413,16 @@ function PublicationBar(props: { results: SectionResults; canPublish: boolean; o
           {state === "published" && p && (
             <>
               Published on {new Date(p.publishedAt).toLocaleString()} by {p.publishedBy || "—"}. {words.cards} and the {words.learner.toLowerCase()} page
-              show this copy, even if a mark is changed later.
+              show this copy.
             </>
           )}
           {state === "changed" && `Republishing would change the results below. Until then, ${words.cards.toLowerCase()} keep the published copy.`}
           {state === "final" &&
-            `Publishing freezes a copy of these results. ${words.cards} and the ${words.learner.toLowerCase()} page show the published copy, even if a mark is changed later. You can republish or withdraw it, with a reason.`}
+            `Publishing freezes this copy for ${words.cards.toLowerCase()} and the ${words.learner.toLowerCase()} page. It can be republished or withdrawn, with a reason.`}
           {state === "open" &&
             (r.provisional
-              ? "This preview counts assessments that are not locked yet. Untick the preview to see the official results."
-              : `${r.pending} assessment${r.pending === 1 ? " is" : "s are"} not locked yet. The results can be published once every assessment of the term is locked.`)}
+              ? "This preview counts assessments that are not locked yet."
+              : `${r.pending} assessment${r.pending === 1 ? " is" : "s are"} not locked yet. Results can be published once all are locked.`)}
         </p>
         {state === "changed" && (
           <ul className="mt-2 space-y-0.5 text-sm text-warn">
@@ -484,17 +485,7 @@ function ViewTabs({ value, onChange }: { value: View; onChange: (v: View) => voi
 
 /** A row of figure cards (label, big value, note), as in the mockups. */
 function FigureCards({ cards }: { cards: { label: string; value: string; note: string; alert?: boolean }[] }) {
-  return (
-    <div className={`mt-4 grid grid-cols-2 gap-3 md:grid-cols-3 ${cards.length >= 5 ? "xl:grid-cols-5" : "xl:grid-cols-4"}`}>
-      {cards.map((c) => (
-        <div key={c.label} className="rounded-xl border border-line bg-white px-4 py-3.5">
-          <p className="text-[13px] text-muted">{c.label}</p>
-          <p className={`mt-0.5 text-2xl font-semibold ${c.alert ? "text-err" : ""}`}>{c.value}</p>
-          <p className="text-[13px] text-muted">{c.note}</p>
-        </div>
-      ))}
-    </div>
-  );
+  return <FigureStrip items={cards} />;
 }
 
 /** The class figures at a glance, as cards. */

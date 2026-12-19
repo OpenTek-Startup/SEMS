@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import FigureStrip from "@/components/ui/FigureStrip";
 import { useState, type FormEvent } from "react";
 import { apiErrorMessage } from "@/lib/api/baseApi";
 import { useGetClassesQuery, useGetSectionsQuery } from "@/lib/api/academicApi";
@@ -54,17 +55,7 @@ function StatusPill({ status }: { status: BalanceStatus }) {
 }
 
 function Figures({ cards }: { cards: { label: string; value: string; note: string; alert?: boolean }[] }) {
-  return (
-    <div className="mt-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
-      {cards.map((c) => (
-        <div key={c.label} className="rounded-xl border border-line bg-white px-4 py-3.5">
-          <p className="text-[13px] text-muted">{c.label}</p>
-          <p className={`mt-0.5 text-xl font-semibold ${c.alert ? "text-err" : ""}`}>{c.value}</p>
-          <p className="text-[13px] text-muted">{c.note}</p>
-        </div>
-      ))}
-    </div>
-  );
+  return <FigureStrip items={cards} />;
 }
 
 /**
@@ -103,7 +94,7 @@ export default function FinanceBoard() {
     <div className="flex flex-1 flex-col">
       <main className="mx-auto w-full max-w-7xl flex-1 px-6 py-8">
         <p className="text-sm text-muted">Finance{fees.data ? ` · ${fees.data.year.name}` : ""}</p>
-        <h1 className="mt-1 text-[28px] leading-tight font-semibold">Fees &amp; payments</h1>
+        <h1 className="mt-1 text-[24px] leading-tight font-semibold">Fees &amp; payments</h1>
         {blocked ? (
           <p role="alert" className="mt-4 rounded-lg bg-warn-bg p-4 text-sm text-warn">
             {blocked}

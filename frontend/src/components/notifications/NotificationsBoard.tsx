@@ -60,7 +60,7 @@ export default function NotificationsBoard() {
   if (!modules.isLoading && !modules.codes.has("notifications")) {
     return (
       <main className="mx-auto w-full max-w-7xl px-6 py-8">
-        <h1 className="text-[28px] font-semibold">Notifications</h1>
+        <h1 className="text-[24px] font-semibold">Notifications</h1>
         <p role="alert" className="mt-4 rounded-lg bg-warn-bg p-4 text-sm text-warn">
           The Notifications module is not active for your school.
         </p>
@@ -73,7 +73,7 @@ export default function NotificationsBoard() {
       <main className="mx-auto w-full max-w-7xl flex-1 space-y-6 px-6 py-8">
         <div>
           <p className="text-sm text-muted">Administration</p>
-          <h1 className="mt-1 text-[28px] leading-tight font-semibold">Notifications</h1>
+          <h1 className="mt-1 text-[24px] leading-tight font-semibold">Notifications</h1>
           <p className="mt-1 text-sm text-muted">
             Everything sent lands in each person&apos;s bell. Emergency notices, absence alerts and fee reminders also go out by WhatsApp, then SMS, then email if the
             channel before fails.

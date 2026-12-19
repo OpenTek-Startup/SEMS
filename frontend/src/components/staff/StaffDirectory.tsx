@@ -113,7 +113,7 @@ export default function StaffDirectory() {
         <div className="flex flex-wrap items-end justify-between gap-4">
           <div>
             <p className="text-sm text-muted">People</p>
-            <h1 className="mt-1 text-[28px] leading-tight font-semibold">Staff</h1>
+            <h1 className="mt-1 text-[24px] leading-tight font-semibold">Staff</h1>
             <p className="mt-1 text-sm text-muted">
               Teaching and non-teaching staff of {me?.school?.name ?? "this school"}.
             </p>

@@ -97,7 +97,7 @@ export default function UsersAdmin() {
         <div className="flex flex-wrap items-end justify-between gap-4">
           <div>
             <p className="text-sm text-muted">Administration</p>
-            <h1 className="mt-1 text-[28px] leading-tight font-semibold">Users &amp; roles</h1>
+            <h1 className="mt-1 text-[24px] leading-tight font-semibold">Users &amp; roles</h1>
             <p className="mt-1 text-sm text-muted">
               Accounts of {me?.school?.name ?? "this school"}.
             </p>

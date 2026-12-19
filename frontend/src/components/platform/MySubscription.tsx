@@ -20,7 +20,7 @@ export default function MySubscription() {
       <main className="mx-auto w-full max-w-4xl flex-1 space-y-6 px-6 py-8">
         <div>
           <p className="text-sm text-muted">Administration</p>
-          <h1 className="mt-1 text-[28px] leading-tight font-semibold">Subscription</h1>
+          <h1 className="mt-1 text-[24px] leading-tight font-semibold">Subscription</h1>
           <p className="mt-1 text-sm text-muted">Your YESE plan and the invoices for it. To pay or change your plan, contact YESE support with the invoice number.</p>
         </div>
 

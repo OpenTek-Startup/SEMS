@@ -118,7 +118,7 @@ export default function StudentDirectory() {
         <div className="flex flex-wrap items-end justify-between gap-4">
           <div>
             <p className="text-sm text-muted">People</p>
-            <h1 className="mt-1 text-[28px] leading-tight font-semibold">{words.learners} &amp; guardians</h1>
+            <h1 className="mt-1 text-[24px] leading-tight font-semibold">{words.learners} &amp; guardians</h1>
             <p className="mt-1 text-sm text-muted">
               {words.learners} of {me?.school?.name ?? "this school"}. Put them in {words.groups.toLowerCase()} on the Classes
               page.

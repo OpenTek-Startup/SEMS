@@ -55,8 +55,8 @@ export default function SubjectsPanel({ canManage }: { canManage: boolean }) {
     <section>
       <p className="text-sm text-muted">
         {uni
-          ? "Courses are shared by the whole university. Choose which programmes take them, and their credits, in the Programmes & groups tab. A course can require others to be passed in an earlier year (for example Data Structures II after Data Structures I): the Results page then lists the students who have not."
-          : "Subjects are shared by the whole school. Choose which classes study them, and their coefficients, in the Classes tab. A subject can require others to be passed in an earlier year (for example Mathematics II after Mathematics I): the Results page then lists the students who have not."}
+          ? "Each programme chooses its courses and their credits under Programmes & groups."
+          : "Each class chooses its subjects and their coefficients under Classes & sections."}
       </p>
 
       {canManage && (

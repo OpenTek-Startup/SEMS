@@ -65,7 +65,7 @@ export default function StaffAttendanceBoard() {
     <div className="flex flex-1 flex-col">
       <main className="mx-auto w-full max-w-6xl flex-1 px-6 py-8">
         <p className="text-sm text-muted">People</p>
-        <h1 className="mt-1 text-[28px] leading-tight font-semibold">Staff attendance</h1>
+        <h1 className="mt-1 text-[24px] leading-tight font-semibold">Staff attendance</h1>
         {!modules.isLoading && !active ? (
           <p role="alert" className="mt-4 rounded-lg bg-warn-bg p-4 text-sm text-warn">
             The Staff attendance module is not active for your school.

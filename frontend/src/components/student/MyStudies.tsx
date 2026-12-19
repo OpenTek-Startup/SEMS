@@ -24,7 +24,7 @@ export default function MyStudies() {
       <main className="mx-auto w-full max-w-5xl flex-1 space-y-6 px-6 py-8">
         <div>
           <p className="text-sm text-muted">Student portal</p>
-          <h1 className="mt-1 text-[28px] leading-tight font-semibold">My studies</h1>
+          <h1 className="mt-1 text-[24px] leading-tight font-semibold">My studies</h1>
         </div>
         {!canSee ? (
           <p role="alert" className="rounded-lg bg-warn-bg p-4 text-sm text-warn">

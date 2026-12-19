@@ -44,7 +44,7 @@ export default function MessagesBoard() {
   if (!modules.isLoading && !modules.codes.has("messaging")) {
     return (
       <main className="mx-auto w-full max-w-7xl px-6 py-8">
-        <h1 className="text-[28px] font-semibold">Messages</h1>
+        <h1 className="text-[24px] font-semibold">Messages</h1>
         <p role="alert" className="mt-4 rounded-lg bg-warn-bg p-4 text-sm text-warn">
           The Messaging module is not active for your school.
         </p>
@@ -58,7 +58,7 @@ export default function MessagesBoard() {
       <main className="mx-auto w-full max-w-7xl flex-1 px-6 py-8">
         <p className="text-sm text-muted">Overview</p>
         <div className="mt-1 flex flex-wrap items-center justify-between gap-3">
-          <h1 className="text-[28px] leading-tight font-semibold">Messages</h1>
+          <h1 className="text-[24px] leading-tight font-semibold">Messages</h1>
           <button
             type="button"
             onClick={() => {

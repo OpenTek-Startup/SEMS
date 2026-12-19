@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import FigureStrip from "@/components/ui/FigureStrip";
 import { apiErrorMessage } from "@/lib/api/baseApi";
 import Link from "next/link";
 import {
@@ -65,7 +66,7 @@ export default function AttendanceBoard() {
         <div className="flex flex-wrap items-end justify-between gap-3">
           <div>
             <p className="text-sm text-muted">Academics</p>
-            <h1 className="mt-1 text-[28px] leading-tight font-semibold">Attendance</h1>
+            <h1 className="mt-1 text-[24px] leading-tight font-semibold">Attendance</h1>
             <p className="mt-1 text-sm text-muted">
               {longDay(day)}
               {overview.data?.weekend && " · weekend"}
@@ -113,19 +114,15 @@ export default function AttendanceBoard() {
           </p>
         ) : (
           <>
-            <div className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-4">
-              {[
+            <FigureStrip
+              className="mt-5"
+              items={[
                 { label: "Registers taken", value: `${takenCount} / ${sections.length}`, alert: takenCount < sections.length },
                 { label: "Absent", value: String(overview.data?.totals.absent ?? 0), alert: (overview.data?.totals.absent ?? 0) > 0 },
                 { label: "Late", value: String(overview.data?.totals.late ?? 0) },
                 { label: "Excused", value: String(overview.data?.totals.excused ?? 0) },
-              ].map((c) => (
-                <div key={c.label} className="rounded-xl border border-line bg-white px-4 py-3">
-                  <p className="text-[13px] text-muted">{c.label}</p>
-                  <p className={`mt-0.5 text-2xl font-semibold ${c.alert ? "text-err" : ""}`}>{c.value}</p>
-                </div>
-              ))}
-            </div>
+              ]}
+            />
             <Notice message={message} />
             <div className="mt-5 grid gap-4 md:grid-cols-[16rem_minmax(0,1fr)]">
               <nav aria-label={words.groups} className="h-fit rounded-xl border border-line bg-white p-2">
@@ -195,8 +192,7 @@ function AbsenceAlertsPanel() {
         <span className="text-sm text-muted">{period}</span>
       </div>
       <p className="mt-1 text-xs text-muted">
-        {words.learners} with {a.rule.absences} unexcused absences or more, or absent {a.rule.rate}% of the days or more. Excused
-        absences do not count.
+        {a.rule.absences} or more unexcused absences, or absent {a.rule.rate}% of the days or more.
       </p>
       {a.alerts.length === 0 ? (
         <p className="mt-3 rounded-lg bg-ok-bg p-3 text-sm text-ok">Nobody to follow up for this period.</p>

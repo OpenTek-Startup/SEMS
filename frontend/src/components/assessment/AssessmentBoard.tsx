@@ -147,7 +147,7 @@ export default function AssessmentBoard() {
     <div className="flex flex-1 flex-col">
       <main className="mx-auto w-full max-w-6xl flex-1 px-6 py-8">
         <p className="text-sm text-muted">Academics</p>
-        <h1 className="mt-1 text-[28px] leading-tight font-semibold">Assessments &amp; marks</h1>
+        <h1 className="mt-1 text-[24px] leading-tight font-semibold">Assessments &amp; marks</h1>
         {blocked ? (
           <p role="alert" className="mt-4 rounded-lg bg-warn-bg p-4 text-sm text-warn">
             {blocked}
@@ -163,9 +163,8 @@ export default function AssessmentBoard() {
             <p className="mt-1 text-sm text-muted">
               {currentYear.name} ·{" "}
               {uni
-                ? "Lecturers create the continuous assessments and exams of their courses and submit them; the registrar validates and locks them."
-                : "Teachers create their tests and sequences and submit them; the exam officer validates and locks them."}{" "}
-              Open &ldquo;Marks&rdquo; to fill in the mark sheet.
+                ? "Lecturers submit their marks; the registrar validates and locks them."
+                : "Teachers submit their marks; the exam officer validates and locks them."}
             </p>
 
             {canCreate && (

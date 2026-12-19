@@ -48,7 +48,7 @@ export default function LessonsBoard() {
             <Link href="/attendance" className="text-sm font-medium text-brand hover:underline">
               ← Daily registers
             </Link>
-            <h1 className="mt-1 text-[28px] leading-tight font-semibold">Lesson registers</h1>
+            <h1 className="mt-1 text-[24px] leading-tight font-semibold">Lesson registers</h1>
           </div>
           <label className="block text-xs font-medium text-muted">
             Day

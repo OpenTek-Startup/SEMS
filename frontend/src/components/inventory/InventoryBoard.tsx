@@ -72,7 +72,7 @@ export default function InventoryBoard() {
     <div className="flex flex-1 flex-col">
       <main className="mx-auto w-full max-w-7xl flex-1 px-6 py-8 print:p-0">
         <p className="text-sm text-muted print:hidden">Finance</p>
-        <h1 className="mt-1 text-[28px] leading-tight font-semibold print:hidden">School shop</h1>
+        <h1 className="mt-1 text-[24px] leading-tight font-semibold print:hidden">School shop</h1>
         {blocked ? (
           <p role="alert" className="mt-4 rounded-lg bg-warn-bg p-4 text-sm text-warn">
             {blocked}

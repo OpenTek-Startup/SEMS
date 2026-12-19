@@ -109,7 +109,7 @@ export default function PlatformConsole() {
         <div className="flex flex-wrap items-end justify-between gap-4">
           <div>
             <p className="text-sm text-muted">Platform</p>
-            <h1 className="mt-1 text-[28px] leading-tight font-semibold">Schools &amp; modules</h1>
+            <h1 className="mt-1 text-[24px] leading-tight font-semibold">Schools &amp; modules</h1>
             <p className="mt-1 text-sm text-muted">
               Create schools and switch their modules on or off. A module needs its dependencies first; the core is
               always on.

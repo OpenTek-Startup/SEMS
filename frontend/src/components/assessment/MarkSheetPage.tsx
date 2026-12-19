@@ -13,6 +13,7 @@ import {
 } from "@/lib/api/assessmentApi";
 import { PERMISSIONS, useCan } from "@/lib/auth/permissions";
 import { useTier } from "@/lib/tiers";
+import FigureStrip from "@/components/ui/FigureStrip";
 import { Badge, Notice, smallButton, smallPrimaryButton, type Message } from "@/components/academic/academicUi";
 
 const shown = (l: SheetLine) => (l.absent ? "ABS" : l.score === null ? "" : String(l.score));
@@ -123,7 +124,7 @@ function SheetEditor({ sheet }: { sheet: MarkSheet }) {
       <div className="mt-4 flex flex-wrap items-end justify-between gap-3">
         <div>
           <p className="text-sm text-muted">Mark entry</p>
-          <h1 className="mt-1 text-[28px] leading-tight font-semibold">
+          <h1 className="mt-1 text-[24px] leading-tight font-semibold">
             {a.section.label} · {a.subject.name} · {a.name}
           </h1>
           <p className="mt-1 flex flex-wrap items-center gap-2 text-sm text-muted">
@@ -152,18 +153,11 @@ function SheetEditor({ sheet }: { sheet: MarkSheet }) {
         )}
       </div>
 
-      <div className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-5">
-        {figures.map((f) => (
-          <div key={f.label} className="rounded-xl border border-line bg-white px-4 py-3">
-            <p className="text-[13px] text-muted">{f.label}</p>
-            <p className="mt-0.5 font-mono text-xl font-semibold">{f.value}</p>
-          </div>
-        ))}
-      </div>
+      <FigureStrip items={figures} mono className="mt-5" />
 
       {sheet.editing === "closed" && (
         <p className="mt-4 rounded-lg bg-ground p-3 text-sm text-muted">
-          Submitted: waiting for the exam officer. To change a mark, ask for the assessment to be sent back.
+          Submitted for validation. To change a mark, ask for the sheet to be sent back.
         </p>
       )}
       {sheet.editing === "override" && (
@@ -241,7 +235,7 @@ function SheetEditor({ sheet }: { sheet: MarkSheet }) {
           <button type="button" className={smallButton} disabled={saving.isLoading || changed.length === 0} onClick={() => void save()}>
             {saving.isLoading ? "Saving…" : changed.length ? `Save ${changed.length} change${changed.length === 1 ? "" : "s"}` : "Saved"}
           </button>
-          <p className="w-full text-xs text-muted">Type a mark such as 12.5 or 12,5; ABS for absent; leave empty if not marked yet. Enter goes to the next student.</p>
+          <p className="w-full text-xs text-muted">12.5 or 12,5 · ABS for absent · empty if not marked yet · Enter: next student</p>
         </div>
       )}
     </>

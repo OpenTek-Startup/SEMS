@@ -75,7 +75,7 @@ export default function BillingConsole() {
         <div className="flex flex-wrap items-end justify-between gap-4">
           <div>
             <p className="text-sm text-muted">Platform</p>
-            <h1 className="mt-1 text-[28px] leading-tight font-semibold">Billing</h1>
+            <h1 className="mt-1 text-[24px] leading-tight font-semibold">Billing</h1>
             <p className="mt-1 max-w-3xl text-sm text-muted">
               Each school is invoiced for its plan every month, quarter or year (a year costs ten months). Invoices are issued automatically once a day; trial
               schools and suspended schools are not invoiced. An invoice is due 14 days after its period starts; still unpaid 30 days after that, it suspends

@@ -100,10 +100,8 @@ export default function GradingPanel({ canManage, resultsActive }: { canManage: 
     <section>
       <div className="flex flex-wrap items-end justify-between gap-3">
         <p className="max-w-3xl text-sm text-muted">
-          {g.tier === "university"
-            ? "How marks become results in your university: each course mark (continuous assessment and exam together) gets a letter grade and grade points, and the GPA is weighted by credits. It starts from the grid of the anglophone universities, out of 100; you can choose the francophone LMD grid (out of 20) or change the pass mark and the bands."
-            : `How marks become results in your school. It starts from the default of a ${TIER_LABEL[g.tier].toLowerCase()}; you can change the pass mark, ranks and grade bands.`}{" "}
-          Results already published keep their grading until you republish them.
+          {g.tier === "university" ? "How a course mark becomes a grade and grade points." : "How marks become averages, remarks and ranks."} Published
+          results keep the grading they were published with.
         </p>
         {canManage && !editing && (
           <button type="button" className={smallButton} onClick={() => setEditing(true)}>
