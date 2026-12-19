@@ -106,7 +106,8 @@ export default function ResultsBoard() {
   const modules = useActiveModules();
   const active = modules.codes.has("results");
   const skip = !canView || !active;
-  const { words } = useTier();
+  const { words, tier } = useTier();
+  const uni = tier === "university";
   const profile = useGrading(skip);
   const years = useGetYearsQuery(undefined, { skip });
   const sections = useGetSectionsQuery(undefined, { skip });
@@ -143,7 +144,7 @@ export default function ResultsBoard() {
             {view === "term" && r
               ? `Results · ${r.section.label} · ${r.term.name} · ${r.year.name}${r.publication ? ` · published version ${r.publication.version}` : " · not published"}`
               : view === "summary"
-                ? "School summary of the results"
+                ? `${uni ? "University" : "School"} summary of the results`
                 : "Year results"}
             {" · printed "}
             {new Date().toLocaleDateString()}
@@ -156,9 +157,9 @@ export default function ResultsBoard() {
               {view === "term" && r
                 ? `${r.section.label} · ${r.term.name}`
                 : view === "year"
-                  ? `${sections.data?.find((x) => x.id === section)?.label ?? "Class"} · The whole year`
+                  ? `${sections.data?.find((x) => x.id === section)?.label ?? words.group} · The whole year`
                   : view === "summary"
-                    ? "School summary"
+                    ? `${uni ? "University" : "School"} summary`
                     : "Results"}
             </h1>
           </div>
@@ -233,7 +234,7 @@ export default function ResultsBoard() {
             {view === "term" && overview.data && overview.data.sections.length > 0 && (
               <p className="mt-4 text-xs text-muted print:hidden">
                 Published in {overview.data.term.name}:{" "}
-                {overview.data.sections.filter((x) => x.publication).length} of {overview.data.sections.length} classes
+                {overview.data.sections.filter((x) => x.publication).length} of {overview.data.sections.length} {uni ? "groups" : "classes"}
                 {overview.data.sections.some((x) => x.publication) &&
                   ` (${overview.data.sections
                     .filter((x) => x.publication)
@@ -459,6 +460,8 @@ const VIEWS: { value: View; label: string }[] = [
 
 /** The three ways to look at results, as tabs (mockups 16 to 18). */
 function ViewTabs({ value, onChange }: { value: View; onChange: (v: View) => void }) {
+  const uni = useTier().tier === "university";
+  const label = (v: View, fallback: string) => (uni ? { term: "One semester", year: "The whole year", summary: "University summary" }[v] : fallback);
   return (
     <div role="tablist" aria-label="Show" className="inline-flex h-10 overflow-hidden rounded-lg border border-line bg-white">
       {VIEWS.map((v) => (
@@ -472,7 +475,7 @@ function ViewTabs({ value, onChange }: { value: View; onChange: (v: View) => voi
             value === v.value ? "bg-brand font-semibold text-white" : "text-ink hover:bg-ground"
           }`}
         >
-          {v.label}
+          {label(v.value, v.label)}
         </button>
       ))}
     </div>
