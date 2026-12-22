@@ -132,7 +132,7 @@ function SheetEditor({ sheet }: { sheet: MarkSheet }) {
               Out of {a.maxScore} · {a.term.name}
               {a.weight > 1 ? ` · weight ${a.weight}` : ""}
             </span>
-            <Badge tone={a.status === "open" ? "muted" : "ok"}>{a.status}</Badge>
+            <Badge tone={a.status === "open" ? "warn" : a.status === "submitted" ? "brand" : "ok"}>{a.status.charAt(0).toUpperCase() + a.status.slice(1)}</Badge>
             {editable && missingNow > 0 && (
               <span className="rounded bg-warn-bg px-2 py-0.5 text-xs font-semibold text-warn">
                 {missingNow} mark{missingNow === 1 ? "" : "s"} missing
@@ -168,54 +168,96 @@ function SheetEditor({ sheet }: { sheet: MarkSheet }) {
       )}
       <Notice message={message} />
 
-      <div className="mt-4 rounded-xl border border-line bg-white">
+      {Object.keys(errors).length > 0 && (
+        <div role="alert" className="mt-4 rounded-lg border border-err/30 bg-err-bg px-4 py-3 text-sm text-err">
+          <p className="font-semibold">
+            {Object.keys(errors).length} mark{Object.keys(errors).length === 1 ? "" : "s"} could not be saved. Nothing was changed.
+          </p>
+          <ul className="mt-1 space-y-0.5">
+            {sheet.students
+              .map((l, i) => ({ l, i }))
+              .filter(({ l }) => errors[l.studentId])
+              .map(({ l, i }) => (
+                <li key={l.studentId}>
+                  <button type="button" className="underline-offset-2 hover:underline" onClick={() => document.getElementById(`mark-${i}`)?.focus()}>
+                    Line {i + 1}, {l.fullName}: {errors[l.studentId]}
+                  </button>
+                </li>
+              ))}
+          </ul>
+        </div>
+      )}
+
+      <div className="mt-4 overflow-x-auto rounded-xl border border-line bg-white">
         {sheet.students.length === 0 ? (
           <p className="p-5 text-sm text-muted">No student in {a.section.label} yet. Add them on the Classes page.</p>
         ) : (
-          <ol className="grid md:grid-cols-2">
-            {sheet.students.map((l, i) => {
-              const f = flag(l);
-              return (
-                <li
-                  key={l.studentId}
-                  className={`flex items-center gap-3 border-b border-line px-4 py-2 md:odd:border-r ${l.inSection ? "" : "text-muted"}`}
-                >
-                  <span className="w-6 shrink-0 text-right text-xs text-muted">{i + 1}</span>
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate text-sm">{l.fullName}</span>
-                    <span className="block font-mono text-[11px] text-muted">
-                      {l.matricule}
-                      {!l.inSection && " · left the section"}
-                    </span>
-                  </span>
-                  {f && <span className={`shrink-0 text-xs font-medium ${f.tone}`}>{f.text}</span>}
-                  {editable ? (
-                    <span className="shrink-0">
-                      <input
-                        id={`mark-${i}`}
-                        aria-label={`Mark of ${l.fullName}`}
-                        value={values[l.studentId] ?? ""}
-                        onChange={(e) => setValues({ ...values, [l.studentId]: e.target.value })}
-                        onKeyDown={(e) => next(e, i)}
-                        inputMode="decimal"
-                        placeholder="—"
-                        className={`h-9 w-20 rounded-md border px-2 text-right font-mono outline-none focus:ring-2 focus:ring-brand/20 ${
-                          errors[l.studentId]
-                            ? "border-err bg-err-bg"
-                            : f?.text === "Missing"
-                              ? "border-warn bg-warn-bg focus:border-brand"
-                              : "border-line bg-white focus:border-brand"
-                        }`}
-                      />
-                      {errors[l.studentId] && <span className="mt-0.5 block text-[11px] text-err">{errors[l.studentId]}</span>}
-                    </span>
-                  ) : (
-                    <span className="w-20 shrink-0 text-right font-mono">{shown(l) || "—"}</span>
-                  )}
-                </li>
-              );
-            })}
-          </ol>
+          <table className="w-full min-w-[40rem] text-left text-sm">
+            <thead>
+              <tr className="border-b border-line bg-ground text-xs text-muted">
+                <th scope="col" className="w-12 px-4 py-2.5 text-right font-semibold">
+                  No.
+                </th>
+                <th scope="col" className="px-3 py-2.5 font-semibold">
+                  Name
+                </th>
+                <th scope="col" className="px-3 py-2.5 font-semibold">
+                  Matricule
+                </th>
+                <th scope="col" className="w-32 px-3 py-2.5 text-right font-semibold">
+                  Mark /{a.maxScore}
+                </th>
+                <th scope="col" className="w-44 px-4 py-2.5 font-semibold">
+                  Note
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {sheet.students.map((l, i) => {
+                const f = flag(l);
+                const err = errors[l.studentId];
+                return (
+                  <tr
+                    key={l.studentId}
+                    className={`border-b border-line last:border-0 ${err ? "bg-err-bg/60" : ""} ${l.inSection ? "" : "text-muted"}`}
+                  >
+                    <td className="px-4 py-1.5 text-right font-mono text-xs text-muted">{i + 1}</td>
+                    <th scope="row" className="px-3 py-1.5 font-normal">
+                      {l.fullName}
+                      {!l.inSection && <span className="ml-2 text-xs text-muted">left the {uni ? "group" : "section"}</span>}
+                    </th>
+                    <td className="px-3 py-1.5 font-mono text-[13px] text-muted">{l.matricule}</td>
+                    <td className="px-3 py-1.5 text-right">
+                      {editable ? (
+                        <input
+                          id={`mark-${i}`}
+                          aria-label={`Mark of ${l.fullName}`}
+                          aria-invalid={err ? true : undefined}
+                          value={values[l.studentId] ?? ""}
+                          onChange={(e) => setValues({ ...values, [l.studentId]: e.target.value })}
+                          onKeyDown={(e) => next(e, i)}
+                          inputMode="decimal"
+                          placeholder="—"
+                          className={`h-8 w-20 rounded-md border px-2 text-right font-mono outline-none focus:ring-2 focus:ring-brand/20 ${
+                            err
+                              ? "border-err bg-white"
+                              : f?.text === "Missing"
+                                ? "border-warn bg-warn-bg focus:border-brand"
+                                : "border-line bg-white focus:border-brand"
+                          }`}
+                        />
+                      ) : (
+                        <span className="font-mono">{shown(l) || "—"}</span>
+                      )}
+                    </td>
+                    <td className="px-4 py-1.5 text-xs">
+                      {err ? <span className="font-medium text-err">{err}</span> : f && <span className={`font-medium ${f.tone}`}>{f.text}</span>}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
         )}
       </div>
 

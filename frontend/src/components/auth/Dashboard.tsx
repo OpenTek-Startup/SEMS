@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import type { ReactNode } from "react";
 import { useTier } from "@/lib/tiers";
 import { useAppSelector } from "@/store/hooks";
 import { useGetAuditQuery, type AuditItem } from "@/lib/api/auditApi";
@@ -72,8 +73,8 @@ export default function Dashboard() {
         {school && d && (
           <>
             <Tiles d={d} />
-            <div className="mt-4 grid gap-4 lg:grid-cols-[1fr_20rem]">
-              <div className="space-y-4">
+            <div className="mt-4 grid gap-4 lg:grid-cols-[minmax(0,1fr)_20rem]">
+              <div className="min-w-0 space-y-4">
                 {d.assessments && d.term && <Progress d={d} />}
                 {!d.year && can(user, PERMISSIONS.academicView) && (
                   <p className="rounded-xl border border-line bg-white p-5 text-sm text-muted">
@@ -84,42 +85,52 @@ export default function Dashboard() {
                     .
                   </p>
                 )}
+                {canAudit && (
+                  <Panel title="Recent activity" link={{ href: "/audit", label: "Audit log" }} padded={false}>
+                    {activity.data && activity.data.items.length === 0 ? (
+                      <p className="px-5 py-3 text-sm text-muted">Nothing yet.</p>
+                    ) : (
+                      <table className="w-full text-left text-sm">
+                        <thead>
+                          <tr className="border-b border-line text-xs text-muted">
+                            <th scope="col" className="w-40 px-5 py-2.5 font-semibold">
+                              When
+                            </th>
+                            <th scope="col" className="px-3 py-2.5 font-semibold">
+                              What
+                            </th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {(activity.data?.items ?? []).map((item) => (
+                            <tr key={item.id} className="border-b border-line last:border-0">
+                              <td className="px-5 py-2.5 whitespace-nowrap text-muted">{when(item.createdAt)}</td>
+                              <td className="px-3 py-2.5">{describe(item)}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    )}
+                  </Panel>
+                )}
               </div>
               <div className="space-y-4">
+                <Attention d={d} />
                 {mine.data?.staff && (
-                  <section className="rounded-xl border border-line bg-white p-5">
-                    <h2 className="text-sm font-semibold">{uni ? "My courses" : "My classes"}</h2>
+                  <Panel title={uni ? "My courses" : "My classes"}>
                     {mine.data.classes.length === 0 ? (
-                      <p className="mt-2 text-sm text-muted">No {uni ? "course" : "class"} assigned this year.</p>
+                      <p className="py-2 text-sm text-muted">No {uni ? "course" : "class"} assigned this year.</p>
                     ) : (
-                      <ul className="mt-2 space-y-1 text-sm">
+                      <ul className="divide-y divide-line text-sm">
                         {mine.data.classes.map((c) => (
-                          <li key={`${c.sectionId}-${c.subjectId}`}>
-                            {c.label} · {c.name}
+                          <li key={`${c.sectionId}-${c.subjectId}`} className="py-2">
+                            <span className="font-medium">{c.name}</span>
+                            <span className="block text-[13px] text-muted">{c.label}</span>
                           </li>
                         ))}
                       </ul>
                     )}
-                  </section>
-                )}
-                {canAudit && (
-                  <section className="rounded-xl border border-line bg-white p-5">
-                    <h2 className="text-sm font-semibold">Recent activity</h2>
-                    {activity.data && activity.data.items.length === 0 && (
-                      <p className="mt-2 text-sm text-muted">Nothing yet.</p>
-                    )}
-                    <ul className="mt-2 space-y-3">
-                      {(activity.data?.items ?? []).map((item) => (
-                        <li key={item.id} className="text-sm">
-                          <p>{describe(item)}</p>
-                          <p className="text-xs text-muted">{new Date(item.createdAt).toLocaleString()}</p>
-                        </li>
-                      ))}
-                    </ul>
-                    <Link href="/audit" className="mt-3 inline-block text-sm text-brand hover:underline">
-                      Full audit log
-                    </Link>
-                  </section>
+                  </Panel>
                 )}
               </div>
             </div>
@@ -129,6 +140,82 @@ export default function Dashboard() {
         <p className="mt-8 text-xs text-muted">Signed in as {user.email}</p>
       </main>
     </div>
+  );
+}
+
+/** A white panel with a header bar (title, optional link) above its body. */
+function Panel(props: { title: string; link?: { href: string; label: string }; children: ReactNode; padded?: boolean }) {
+  return (
+    <section className="overflow-hidden rounded-xl border border-line bg-white">
+      <div className="flex items-center justify-between gap-3 border-b border-line px-5 py-3.5">
+        <h2 className="text-[15px] font-semibold">{props.title}</h2>
+        {props.link && (
+          <Link href={props.link.href} className="text-sm text-brand hover:underline">
+            {props.link.label}
+          </Link>
+        )}
+      </div>
+      <div className={props.padded === false ? "" : "px-5 py-3"}>{props.children}</div>
+    </section>
+  );
+}
+
+/**
+ * What is waiting for someone, worked out from the dashboard figures:
+ * marks to validate, open sheets, students without a class, results ready
+ * to publish. Nothing is shown that the user may not see.
+ */
+function Attention({ d }: { d: DashboardView }) {
+  const { tier, words } = useTier();
+  const uni = tier === "university";
+  const items: { title: string; note: string; href: string }[] = [];
+  const a = d.assessments;
+  if (a && a.scope === "school" && d.term) {
+    if (a.overall.submitted > 0)
+      items.push({
+        title: `${a.overall.submitted} mark sheet${a.overall.submitted === 1 ? "" : "s"} to validate`,
+        note: `${d.term.name} · submitted by ${uni ? "lecturers" : "teachers"}`,
+        href: "/assessment",
+      });
+    if (a.overall.open > 0)
+      items.push({
+        title: `${a.overall.open} mark sheet${a.overall.open === 1 ? "" : "s"} still open`,
+        note: `${d.term.name} · not submitted yet`,
+        href: "/assessment",
+      });
+    const ready = a.byClass.filter((c) => c.total > 0 && c.locked === c.total).length;
+    if (d.results && ready > 0 && d.results.published < d.results.sections)
+      items.push({
+        title: `${ready} ${(ready === 1 ? words.group : words.groups).toLowerCase()} ready to publish`,
+        note: `${d.results.published} of ${d.results.sections} published`,
+        href: "/results",
+      });
+  }
+  if (a && a.scope === "mine" && a.overall.open > 0)
+    items.push({ title: `${a.overall.open} of your mark sheets open`, note: "Fill them in and submit", href: "/assessment" });
+  if (d.students && d.students.withoutClass > 0)
+    items.push({
+      title: `${d.students.withoutClass} ${words.learners.toLowerCase()} without a ${words.group.toLowerCase()}`,
+      note: "Enrol them for this year",
+      href: "/enrollment",
+    });
+  return (
+    <Panel title="Needs your attention">
+      {items.length === 0 ? (
+        <p className="py-2 text-sm text-muted">Nothing is waiting.</p>
+      ) : (
+        <ul className="divide-y divide-line">
+          {items.map((i) => (
+            <li key={i.title}>
+              <Link href={i.href} className="block py-2.5 hover:text-brand">
+                <span className="block text-sm font-medium">{i.title}</span>
+                <span className="block text-[13px] text-muted">{i.note}</span>
+              </Link>
+            </li>
+          ))}
+        </ul>
+      )}
+    </Panel>
   );
 }
 
@@ -251,33 +338,40 @@ function Progress({ d }: { d: DashboardView }) {
   const a = d.assessments!;
   const { words } = useTier();
   return (
-    <section className="rounded-xl border border-line bg-white p-5">
-      <div className="flex items-center justify-between gap-3">
-        <h2 className="text-sm font-semibold">
-          {a.scope === "mine" ? "My assessments" : "Assessments"} of {d.term!.name}, by {words.group.toLowerCase()}
-        </h2>
-        <Link href="/assessment" className="text-sm text-brand hover:underline">
-          Open assessments
-        </Link>
-      </div>
+    <Panel
+      title={`${a.scope === "mine" ? "My marks" : "Marks"} of ${d.term!.name}, by ${words.group.toLowerCase()}`}
+      link={{ href: "/assessment", label: "Assessments & marks" }}
+      padded={false}
+    >
       {a.byClass.length === 0 ? (
-        <p className="mt-3 text-sm text-muted">No assessment created for this {words.period.toLowerCase()} yet.</p>
+        <p className="px-5 py-3 text-sm text-muted">No assessment created for this {words.period.toLowerCase()} yet.</p>
       ) : (
-        <table className="mt-3 w-full text-left text-sm">
-          <thead className="text-xs uppercase tracking-wider text-muted">
-            <tr>
-              <th className="py-2 font-semibold">{words.group}</th>
-              <th className="py-2 font-semibold">Progress</th>
-              <th className="py-2 text-right font-semibold">Locked</th>
+        <table className="w-full text-left text-sm">
+          <thead>
+            <tr className="border-b border-line text-xs text-muted">
+              <th scope="col" className="px-5 py-2.5 font-semibold">
+                {words.group}
+              </th>
+              <th scope="col" className="px-3 py-2.5 font-semibold">
+                Progress
+              </th>
+              <th scope="col" className="px-3 py-2.5 text-right font-semibold">
+                Locked
+              </th>
+              <th scope="col" className="px-5 py-2.5 font-semibold">
+                Status
+              </th>
             </tr>
           </thead>
           <tbody>
             {a.byClass.map((c) => (
-              <tr key={c.classId} className="border-t border-line">
-                <td className="w-28 py-2 font-medium">{c.name}</td>
-                <td className="py-2 pr-4">
+              <tr key={c.classId} className="border-b border-line last:border-0">
+                <th scope="row" className="px-5 py-3 font-medium">
+                  {c.name}
+                </th>
+                <td className="w-[34%] px-3 py-3">
                   <div
-                    className="flex h-2.5 overflow-hidden rounded-full bg-ground"
+                    className="flex h-1.5 overflow-hidden rounded-full bg-ground"
                     role="img"
                     aria-label={`${c.locked} locked, ${c.validated} validated, ${c.submitted} submitted, ${c.open} open`}
                   >
@@ -286,23 +380,45 @@ function Progress({ d }: { d: DashboardView }) {
                     )}
                   </div>
                 </td>
-                <td className="w-20 py-2 text-right font-mono">
+                <td className="px-3 py-3 text-right font-mono whitespace-nowrap">
                   {c.locked} / {c.total}
+                </td>
+                <td className="px-5 py-3">
+                  <span className={`rounded px-1.5 py-0.5 text-xs font-medium whitespace-nowrap ${stateOf(c).tone}`}>{stateOf(c).text}</span>
                 </td>
               </tr>
             ))}
           </tbody>
         </table>
       )}
-      <ul className="mt-3 flex flex-wrap gap-4 text-xs text-muted">
+      <ul className="flex flex-wrap gap-4 border-t border-line px-5 py-2.5 text-xs text-muted">
         {SEGMENTS.map((s) => (
           <li key={s.key} className="flex items-center gap-1.5">
-            <span className={`inline-block h-2.5 w-2.5 rounded-sm ${s.className}`} /> {s.label}
+            <span className={`inline-block h-2 w-2 rounded-sm ${s.className}`} /> {s.label}
           </li>
         ))}
       </ul>
-    </section>
+    </Panel>
   );
+}
+
+/** Where a class's marks stand, in a word. */
+function stateOf(c: StatusCounts): { text: string; tone: string } {
+  if (c.total > 0 && c.locked === c.total) return { text: "Ready to publish", tone: "bg-ok-bg text-ok" };
+  if (c.submitted > 0) return { text: "To validate", tone: "bg-brand-tint text-brand" };
+  if (c.open > 0) return { text: "Marks open", tone: "bg-warn-bg text-warn" };
+  return { text: "In progress", tone: "bg-ground text-muted" };
+}
+
+/** "Today 16:40", "Yesterday 09:12", else the date. */
+function when(iso: string): string {
+  const t = new Date(iso);
+  const now = new Date();
+  const time = t.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+  const days = Math.round((new Date(now.toDateString()).getTime() - new Date(t.toDateString()).getTime()) / 86_400_000);
+  if (days === 0) return `Today ${time}`;
+  if (days === 1) return `Yesterday ${time}`;
+  return t.toLocaleDateString(undefined, { day: "numeric", month: "short" });
 }
 
 /** A readable line for the most common audit entries; the action code otherwise. */

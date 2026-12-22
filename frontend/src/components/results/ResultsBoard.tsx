@@ -258,7 +258,7 @@ export default function ResultsBoard() {
                   <strong>
                     {r.section.label} · {r.term.name} {r.year.name}
                   </strong>
-                  {r.provisional && <span className="ml-2 rounded bg-warn-bg px-2 py-0.5 text-xs text-warn">Provisional</span>}
+                  {r.provisional && <span className="ml-2 rounded bg-warn-bg px-1.5 py-0.5 text-xs font-medium text-warn">Provisional</span>}
                   <span className="text-muted">
                     {" "}
                     · {r.counted.length} assessment{r.counted.length === 1 ? "" : "s"} counted
@@ -272,7 +272,7 @@ export default function ResultsBoard() {
                 ) : (
                   <div className="mt-4 overflow-x-auto rounded-xl border border-line bg-white">
                     <table className="w-full text-left text-sm">
-                      <thead className="border-b border-line bg-ground text-xs uppercase tracking-wider text-muted">
+                      <thead className="border-b border-line bg-ground text-xs text-muted">
                         <tr>
                           {g.ranking && <th className="px-3 py-2 font-semibold">Rank</th>}
                           <th className="px-3 py-2 font-semibold">{words.learner}</th>
@@ -407,7 +407,7 @@ function PublicationBar(props: { results: SectionResults; canPublish: boolean; o
           <h2 id="publication-title" className="text-[17px] font-semibold">
             {look.title}
           </h2>
-          <span className={`rounded px-2.5 py-0.5 text-xs font-semibold ${look.pillClass}`}>{look.pill}</span>
+          <span className={`rounded px-1.5 py-0.5 text-xs font-medium ${look.pillClass}`}>{look.pill}</span>
         </div>
         <p className="mt-1.5 text-sm leading-relaxed text-muted">
           {state === "published" && p && (
@@ -580,7 +580,7 @@ function AnnualView({ sectionId }: { sectionId: string }) {
       {a.students.length > 0 && (
         <div className="mt-4 overflow-x-auto rounded-xl border border-line bg-white">
           <table className="w-full text-left text-sm">
-            <thead className="border-b border-line bg-ground text-xs uppercase tracking-wider text-muted">
+            <thead className="border-b border-line bg-ground text-xs text-muted">
               <tr>
                 {g.ranking && <th className="px-3 py-2 font-semibold">Rank</th>}
                 <th className="px-3 py-2 font-semibold">{words.learner}</th>
@@ -691,10 +691,10 @@ function SummaryView({ termId }: { termId: string }) {
         Published classes use their published copy; the others count only their locked assessments.
       </p>
 
-      <h2 className="mt-6 text-sm font-semibold uppercase tracking-wider text-muted">{words.groups}</h2>
+      <h2 className="mt-6 text-sm font-semibold text-muted">{words.groups}</h2>
       <div className="mt-2 overflow-x-auto rounded-xl border border-line bg-white">
         <table className="w-full text-left text-sm">
-          <thead className="border-b border-line bg-ground text-xs uppercase tracking-wider text-muted">
+          <thead className="border-b border-line bg-ground text-xs text-muted">
             <tr>
               <th className="px-3 py-2 font-semibold">{words.group}</th>
               <th className="px-3 py-2 font-semibold">Status</th>
@@ -725,10 +725,10 @@ function SummaryView({ termId }: { termId: string }) {
         </table>
       </div>
 
-      <h2 className="mt-6 text-sm font-semibold uppercase tracking-wider text-muted">{words.subjects}</h2>
+      <h2 className="mt-6 text-sm font-semibold text-muted">{words.subjects}</h2>
       <div className="mt-2 overflow-x-auto rounded-xl border border-line bg-white">
         <table className="w-full text-left text-sm">
-          <thead className="border-b border-line bg-ground text-xs uppercase tracking-wider text-muted">
+          <thead className="border-b border-line bg-ground text-xs text-muted">
             <tr>
               <th className="px-3 py-2 font-semibold">{words.subject}</th>
               {sm.classes.map((c) => (

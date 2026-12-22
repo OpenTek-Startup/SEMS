@@ -205,7 +205,7 @@ export default function StudentDirectory() {
           )}
           {rows.length > 0 && (
             <table className="w-full text-left text-sm">
-              <thead className="border-b border-line bg-ground text-xs uppercase tracking-wider text-muted">
+              <thead className="border-b border-line bg-ground text-xs text-muted">
                 <tr>
                   <th className="px-4 py-3 font-semibold">Matricule</th>
                   <th className="px-4 py-3 font-semibold">Name</th>
@@ -279,92 +279,197 @@ export default function StudentDirectory() {
 
 /** One student with their class history. */
 /** A student's record and results; also the content of /students/[id]. */
+type RecordTab = "overview" | "results" | "conduct" | "file" | "documents" | "accounts";
+
+/**
+ * One student's record: a header with who they are, then tabs, so the page
+ * shows one subject at a time (details, results, conduct, file, documents,
+ * family accounts). A tab appears only when the user may open it.
+ */
 export function StudentCard({ id, onClose }: { id: string; onClose: () => void }) {
   const student = useGetStudentQuery(id);
   const s = student.data;
   const { words } = useTier();
+  const modules = useActiveModules();
+  // Every permission is read on each render (hooks run in the same order).
+  const seeResults = useCan(PERMISSIONS.resultsCompute);
+  const seeConduct = useCan(PERMISSIONS.disciplineView);
+  const logConduct = useCan(PERMISSIONS.disciplineLog);
+  const manageConduct = useCan(PERMISSIONS.disciplineManage);
+  const canRecord = useCan(PERMISSIONS.studentView);
+  const canResults = seeResults && modules.codes.has("results");
+  const canConduct = modules.codes.has("discipline") && (seeConduct || logConduct || manageConduct);
+  const [tab, setTab] = useState<RecordTab>("overview");
+  const tabs: { key: RecordTab; label: string; show: boolean }[] = [
+    { key: "overview", label: "Overview", show: true },
+    { key: "results", label: "Results", show: canResults },
+    { key: "conduct", label: "Conduct", show: canConduct },
+    { key: "file", label: "File & health", show: canRecord },
+    { key: "documents", label: "Documents", show: canRecord },
+    { key: "accounts", label: "Family accounts", show: canRecord },
+  ];
+  const visible = tabs.filter((t) => t.show);
+  const current = visible.some((t) => t.key === tab) ? tab : "overview";
+
   return (
-    <section aria-label="Student" className="mt-6 grid gap-5 lg:grid-cols-[300px_minmax(0,1fr)]">
-      <div className="rounded-xl border border-line bg-white p-5">
-        <div className="flex items-start justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-brand text-lg font-semibold text-white" aria-hidden="true">
-              {s ? `${s.lastName[0] ?? ""}${s.firstName[0] ?? ""}`.toUpperCase() : "…"}
-            </div>
-            <div>
-              <h2 className="text-lg leading-tight font-semibold">{s ? s.fullName : "Loading…"}</h2>
+    <section aria-label="Student record" className="mt-6 overflow-hidden rounded-xl border border-line bg-white">
+      <header className="flex flex-wrap items-start justify-between gap-4 border-b border-line px-6 py-5">
+        <div className="flex items-center gap-4">
+          <div
+            className="flex h-14 w-14 shrink-0 items-center justify-center rounded-md bg-nav text-lg font-semibold text-white"
+            aria-hidden="true"
+          >
+            {s ? `${s.lastName[0] ?? ""}${s.firstName[0] ?? ""}`.toUpperCase() : "…"}
+          </div>
+          <div>
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="text-[22px] leading-tight font-semibold">{s ? s.fullName : "Loading…"}</h2>
               {s && (
-                <p className="mt-0.5 text-xs">
-                  <span className={`rounded px-2 py-0.5 font-semibold ${s.status === "active" ? "bg-ok-bg text-ok" : "bg-ground text-muted"}`}>
-                    {s.status === "active" ? "Active" : "Left the school"}
-                  </span>
-                </p>
+                <span
+                  className={`rounded px-1.5 py-0.5 text-xs font-medium ${s.status === "active" ? "bg-ok-bg text-ok" : "bg-ground text-muted"}`}
+                >
+                  {s.status === "active" ? "Active" : "Left the school"}
+                </span>
               )}
             </div>
+            {s && (
+              <p className="mt-1 text-sm text-muted">
+                <span className="font-mono text-ink">{s.matricule}</span>
+                {" · "}
+                {s.current?.label ?? `No ${words.group.toLowerCase()} this year`}
+                {" · "}
+                {s.gender === "female" ? "Female" : "Male"}
+              </p>
+            )}
           </div>
-          <button type="button" onClick={onClose} aria-label="Close" className="h-8 w-8 rounded-lg border border-line text-muted hover:bg-ground">
-            ×
-          </button>
         </div>
+        <button
+          type="button"
+          onClick={onClose}
+          className="h-9 rounded-md border border-line bg-white px-3 text-sm font-medium text-muted hover:bg-ground hover:text-ink"
+        >
+          Close record
+        </button>
+      </header>
+
+      {visible.length > 1 && (
+        <nav aria-label="Record sections" className="flex gap-1 overflow-x-auto border-b border-line px-4">
+          {visible.map((t) => (
+            <button
+              key={t.key}
+              type="button"
+              aria-current={current === t.key ? "page" : undefined}
+              onClick={() => setTab(t.key)}
+              className={`-mb-px border-b-2 px-3 py-3 text-sm whitespace-nowrap ${
+                current === t.key ? "border-brand font-semibold text-ink" : "border-transparent text-muted hover:text-ink"
+              }`}
+            >
+              {t.label}
+            </button>
+          ))}
+        </nav>
+      )}
+
+      <div className="bg-ground/60 p-5">
         {student.error && (
-          <p role="alert" className="mt-3 text-sm text-err">
+          <p role="alert" className="mb-4 rounded-lg bg-err-bg p-3 text-sm text-err">
             {apiErrorMessage(student.error)}
           </p>
         )}
-        {s && (
-          <dl className="mt-4 space-y-3 text-sm">
-            <RecordLine label="Matricule" value={<span className="font-mono">{s.matricule}</span>} />
-            <RecordLine label={`${words.group} this year`} value={s.current?.label ?? `No ${words.group.toLowerCase()}`} />
-            <RecordLine
-              label="Born"
-              value={`${formatDay(s.dateOfBirth)}${s.placeOfBirth ? `, ${s.placeOfBirth}` : ""}`}
-            />
-            <RecordLine label="Gender" value={s.gender === "female" ? "Female" : "Male"} />
-            <RecordLine
-              label="Guardian"
-              value={
-                s.guardian
-                  ? [s.guardian.name, s.guardian.relationship && `(${s.guardian.relationship})`, s.guardian.phone && `· ${s.guardian.phone}`]
-                      .filter(Boolean)
-                      .join(" ")
-                  : "None"
-              }
-            />
-            <AttendanceLine studentId={s.id} />
-            <LessonsLine studentId={s.id} />
-            <TranscriptLine studentId={s.id} />
-            <ClubsLine studentId={s.id} />
-            <FeesLine studentId={s.id} />
-            <div>
-              <dt className="text-[13px] text-muted">Classes</dt>
-              <dd className="mt-0.5">
-                {s.enrollments.length === 0 ? (
-                  <span className="text-muted">Never enrolled in a class.</span>
-                ) : (
-                  <ul className="space-y-1">
-                    {s.enrollments.map((e) => (
-                      <li key={e.id}>
-                        <strong>{e.year.name}</strong> · {e.section.label}
-                        <span className="block text-xs text-muted">
-                          from {formatDay(e.enrolledOn)}
-                          {e.leftOn && ` to ${formatDay(e.leftOn)}`}
-                          {e.status !== "active" && ` (${e.status}${e.reason ? `: ${e.reason}` : ""})`}
-                        </span>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </dd>
+        {s && current === "overview" && (
+          <div className="grid gap-4 lg:grid-cols-2">
+            <div className="rounded-xl border border-line bg-white">
+              <h3 className="border-b border-line px-5 py-3 text-[15px] font-semibold">Personal details</h3>
+              <dl className="grid gap-x-6 gap-y-3 px-5 py-4 text-sm sm:grid-cols-2">
+                <RecordLine label="Matricule" value={<span className="font-mono">{s.matricule}</span>} />
+                <RecordLine label={`${words.group} this year`} value={s.current?.label ?? `No ${words.group.toLowerCase()}`} />
+                <RecordLine label="Born" value={`${formatDay(s.dateOfBirth)}${s.placeOfBirth ? `, ${s.placeOfBirth}` : ""}`} />
+                <RecordLine label="Gender" value={s.gender === "female" ? "Female" : "Male"} />
+                <RecordLine
+                  label="Guardian"
+                  value={
+                    s.guardian ? (
+                      <span>
+                        {s.guardian.name}
+                        {s.guardian.relationship && <span className="text-muted"> ({s.guardian.relationship})</span>}
+                        {s.guardian.phone && <span className="block font-mono text-[13px] text-muted">{s.guardian.phone}</span>}
+                      </span>
+                    ) : (
+                      <span className="text-muted">None</span>
+                    )
+                  }
+                />
+              </dl>
             </div>
-          </dl>
+            <div className="rounded-xl border border-line bg-white">
+              <h3 className="border-b border-line px-5 py-3 text-[15px] font-semibold">This year</h3>
+              <dl className="space-y-3 px-5 py-4 text-sm">
+                <AttendanceLine studentId={s.id} />
+                <LessonsLine studentId={s.id} />
+                <FeesLine studentId={s.id} />
+                <ClubsLine studentId={s.id} />
+                <TranscriptLine studentId={s.id} />
+              </dl>
+            </div>
+            <div className="rounded-xl border border-line bg-white lg:col-span-2">
+              <h3 className="border-b border-line px-5 py-3 text-[15px] font-semibold">
+                {words.groups} by year
+              </h3>
+              {s.enrollments.length === 0 ? (
+                <p className="px-5 py-4 text-sm text-muted">Never enrolled in a {words.group.toLowerCase()}.</p>
+              ) : (
+                <table className="w-full text-left text-sm">
+                  <thead>
+                    <tr className="border-b border-line text-xs text-muted">
+                      <th scope="col" className="px-5 py-2.5 font-semibold">
+                        Year
+                      </th>
+                      <th scope="col" className="px-3 py-2.5 font-semibold">
+                        {words.group}
+                      </th>
+                      <th scope="col" className="px-3 py-2.5 font-semibold">
+                        From
+                      </th>
+                      <th scope="col" className="px-3 py-2.5 font-semibold">
+                        To
+                      </th>
+                      <th scope="col" className="px-5 py-2.5 font-semibold">
+                        Status
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {s.enrollments.map((e) => (
+                      <tr key={e.id} className="border-b border-line last:border-0">
+                        <td className="px-5 py-2.5 font-medium">{e.year.name}</td>
+                        <td className="px-3 py-2.5">{e.section.label}</td>
+                        <td className="px-3 py-2.5 whitespace-nowrap">{formatDay(e.enrolledOn)}</td>
+                        <td className="px-3 py-2.5 whitespace-nowrap">{e.leftOn ? formatDay(e.leftOn) : "—"}</td>
+                        <td className="px-5 py-2.5">
+                          {e.status === "active" ? (
+                            <span className="text-ok">Current</span>
+                          ) : (
+                            <span className="text-muted">
+                              {e.status.charAt(0).toUpperCase() + e.status.slice(1)}
+                              {e.reason ? `: ${e.reason}` : ""}
+                            </span>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </div>
+          </div>
         )}
-      </div>
-      <div className="min-w-0 space-y-4">
-        {s && <StudentResults studentId={s.id} />}
-        {s && <ConductPanel studentId={s.id} />}
-        {s && <StudentFilePanel studentId={s.id} />}
-        {s && <StudentDocumentsPanel studentId={s.id} />}
-        {s && <GuardianAccounts studentId={s.id} defaults={{ name: s.guardian?.name ?? null, relationship: s.guardian?.relationship ?? null }} />}
+        {s && current === "results" && <StudentResults studentId={s.id} />}
+        {s && current === "conduct" && <ConductPanel studentId={s.id} />}
+        {s && current === "file" && <StudentFilePanel studentId={s.id} />}
+        {s && current === "documents" && <StudentDocumentsPanel studentId={s.id} />}
+        {s && current === "accounts" && (
+          <GuardianAccounts studentId={s.id} defaults={{ name: s.guardian?.name ?? null, relationship: s.guardian?.relationship ?? null }} />
+        )}
       </div>
     </section>
   );
@@ -540,7 +645,7 @@ function StudentResults({ studentId }: { studentId: string }) {
           Results{r ? ` ${r.year.name}${r.section ? ` · ${r.section.label}` : ""}` : ""}
         </h3>
         {decision && (
-          <span className={`rounded px-2.5 py-0.5 text-xs font-semibold ${decision === "promoted" ? "bg-ok-bg text-ok" : "bg-err-bg text-err"}`}>
+          <span className={`rounded px-1.5 py-0.5 text-xs font-medium ${decision === "promoted" ? "bg-ok-bg text-ok" : "bg-err-bg text-err"}`}>
             {decision === "promoted" ? promoted : repeat}
           </span>
         )}
@@ -561,7 +666,7 @@ function StudentResults({ studentId }: { studentId: string }) {
         <>
           <div className="mt-2 overflow-x-auto rounded-lg border border-line">
             <table className="w-full text-left text-sm">
-              <thead className="border-b border-line bg-ground text-xs uppercase tracking-wider text-muted">
+              <thead className="border-b border-line bg-ground text-xs text-muted">
                 <tr>
                   <th className="px-3 py-2 font-semibold">{words.period}</th>
                   <th className="px-3 py-2 text-right font-semibold">Average /{g.scale}</th>

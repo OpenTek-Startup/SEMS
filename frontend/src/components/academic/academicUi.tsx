@@ -30,11 +30,13 @@ export function Notice({ message }: { message: Message }) {
   );
 }
 
-export function Badge({ children, tone = "brand" }: { children: ReactNode; tone?: "brand" | "ok" | "muted" }) {
+export function Badge({ children, tone = "brand" }: { children: ReactNode; tone?: "brand" | "ok" | "muted" | "warn" | "err" }) {
   const colors = {
     brand: "bg-brand-tint text-brand",
     ok: "bg-ok-bg text-ok",
     muted: "bg-ground text-muted",
+    warn: "bg-warn-bg text-warn",
+    err: "bg-err-bg text-err",
   }[tone];
   return <span className={`rounded px-1.5 py-0.5 text-xs font-medium ${colors}`}>{children}</span>;
 }

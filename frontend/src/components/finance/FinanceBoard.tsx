@@ -51,7 +51,7 @@ const STATUS: Record<BalanceStatus, { text: string; cls: string }> = {
 };
 
 function StatusPill({ status }: { status: BalanceStatus }) {
-  return <span className={`rounded px-2.5 py-0.5 text-xs font-semibold ${STATUS[status].cls}`}>{STATUS[status].text}</span>;
+  return <span className={`rounded px-1.5 py-0.5 text-xs font-medium whitespace-nowrap ${STATUS[status].cls}`}>{STATUS[status].text}</span>;
 }
 
 function Figures({ cards }: { cards: { label: string; value: string; note: string; alert?: boolean }[] }) {
@@ -217,7 +217,7 @@ function BalancesTab({ canRecord, canVoid, noFees }: { canRecord: boolean; canVo
       <div className={`mt-4 grid gap-4 ${picked ? "xl:grid-cols-[minmax(0,1fr)_26rem]" : ""}`}>
         <div className="overflow-x-auto rounded-xl border border-line bg-white">
           <table className="w-full text-left text-sm">
-            <thead className="border-b border-line bg-ground text-xs uppercase tracking-wider text-muted">
+            <thead className="border-b border-line bg-ground text-xs text-muted">
               <tr>
                 <th className="px-3 py-2 font-semibold">{words.learner}</th>
                 <th className="px-3 py-2 font-semibold">{words.group}</th>
@@ -276,20 +276,22 @@ function StudentPanel(props: { studentId: string; canRecord: boolean; canVoid: b
   const s = statement.data;
 
   return (
-    <aside aria-label="Statement" className="h-fit rounded-xl border border-line bg-white p-5">
-      <div className="flex items-start justify-between gap-2">
+    <aside aria-label="Statement" className="h-fit overflow-hidden rounded-xl border border-line bg-white xl:sticky xl:top-4">
+      <div className="flex items-start justify-between gap-2 border-b border-line bg-ground px-5 py-3.5">
         <div>
-          <h2 className="text-lg font-semibold">{s?.student.fullName ?? "…"}</h2>
+          <p className="text-xs text-muted">Statement</p>
+          <h2 className="text-[17px] leading-tight font-semibold">{s?.student.fullName ?? "…"}</h2>
           {s && (
-            <p className="text-sm text-muted">
-              {s.student.matricule} · {s.section?.label ?? "not in a class"} · {s.year.name}
+            <p className="mt-0.5 text-[13px] text-muted">
+              <span className="font-mono">{s.student.matricule}</span> · {s.section?.label ?? "not in a class"} · {s.year.name}
             </p>
           )}
         </div>
-        <button type="button" aria-label="Close" className="h-8 w-8 rounded text-muted hover:bg-ground" onClick={props.onClose}>
-          ×
+        <button type="button" className="h-8 rounded-md border border-line bg-white px-2.5 text-xs font-medium text-muted hover:text-ink" onClick={props.onClose}>
+          Close
         </button>
       </div>
+      <div className="px-5 pb-5">
       {statement.isLoading && <p className="mt-2 text-sm text-muted">Loading…</p>}
       {statement.error && (
         <p role="alert" className="mt-2 text-sm text-err">
@@ -298,9 +300,9 @@ function StudentPanel(props: { studentId: string; canRecord: boolean; canVoid: b
       )}
       {s && (
         <>
-          <div className="mt-3 flex items-baseline justify-between gap-2 rounded-lg bg-ground px-3 py-2">
+          <div className="mt-4 flex items-baseline justify-between gap-2 border-b border-line pb-2">
             <span className="text-sm text-muted">Still owed</span>
-            <span className={`text-lg font-semibold ${s.overdue > 0 ? "text-err" : ""}`}>{francs(s.balance)}</span>
+            <span className={`font-mono text-[22px] font-semibold ${s.overdue > 0 ? "text-err" : ""}`}>{francs(s.balance)}</span>
           </div>
           <p className="mt-1 text-xs text-muted">
             {francs(s.paid)} paid of {francs(s.due)}
@@ -313,11 +315,11 @@ function StudentPanel(props: { studentId: string; canRecord: boolean; canVoid: b
             </p>
           )}
 
-          <h3 className="mt-4 text-xs font-semibold uppercase tracking-wider text-muted">Fees</h3>
+          <h3 className="mt-4 text-sm font-semibold">Fees</h3>
           <FeeLines s={s} />
           <StudentAwards s={s} canManage={canReduce} canInvoice={canInvoice} />
 
-          <h3 className="mt-4 text-xs font-semibold uppercase tracking-wider text-muted">Payments</h3>
+          <h3 className="mt-4 text-sm font-semibold">Payments</h3>
           <ul className="mt-1 space-y-1 text-sm">
             {s.payments.length === 0 ? (
               <li className="text-muted">No payment yet.</li>
@@ -359,6 +361,7 @@ function StudentPanel(props: { studentId: string; canRecord: boolean; canVoid: b
           {props.canVoid && s.payments.some((p) => !p.voided) && <VoidForm payments={s.payments.filter((p) => !p.voided)} onDone={setMessage} />}
         </>
       )}
+      </div>
     </aside>
   );
 }
@@ -390,8 +393,9 @@ function PaymentForm(props: { studentId: string; balance: number; onDone: (m: Me
   }
 
   return (
-    <form onSubmit={submit} className="mt-4 rounded-lg border border-line bg-ground p-3">
+    <form onSubmit={submit} className="mt-5 border-t border-line pt-4">
       <h3 className="text-sm font-semibold">Record a payment</h3>
+      <p className="text-xs text-muted">A numbered receipt is issued at once.</p>
       <div className="mt-2 grid grid-cols-2 gap-2">
         <label className="block text-xs font-medium text-muted">
           Amount (FCFA)
@@ -570,7 +574,7 @@ function FeesTab({ fees, canManage }: { fees: Fee[]; canManage: boolean }) {
       <div className="mt-4 grid gap-4 lg:grid-cols-[minmax(0,1fr)_16rem]">
         <div className="overflow-x-auto rounded-xl border border-line bg-white">
           <table className="w-full text-left text-sm">
-            <thead className="border-b border-line bg-ground text-xs uppercase tracking-wider text-muted">
+            <thead className="border-b border-line bg-ground text-xs text-muted">
               <tr>
                 <th className="px-3 py-2 font-semibold">For</th>
                 <th className="px-3 py-2 font-semibold">Fee</th>
@@ -593,7 +597,7 @@ function FeesTab({ fees, canManage }: { fees: Fee[]; canManage: boolean }) {
           </table>
         </div>
         <div className="h-fit rounded-xl border border-line bg-white p-4">
-          <h3 className="text-xs font-semibold uppercase tracking-wider text-muted">For the year, per {words.learner.toLowerCase()}</h3>
+          <h3 className="text-xs font-semibold text-muted">For the year, per {words.learner.toLowerCase()}</h3>
           <dl className="mt-2 space-y-1 text-sm">
             {perClass.map((c) => (
               <div key={c.name} className="flex justify-between gap-3">
@@ -738,7 +742,7 @@ function CollectionsTab() {
           {data.byDay.length > 1 && (
             <div className="mt-4 overflow-x-auto rounded-xl border border-line bg-white">
               <table className="w-full text-left text-sm">
-                <thead className="border-b border-line bg-ground text-xs uppercase tracking-wider text-muted">
+                <thead className="border-b border-line bg-ground text-xs text-muted">
                   <tr>
                     <th className="px-3 py-2 font-semibold">Day</th>
                     <th className="px-3 py-2 text-right font-semibold">Payments</th>
@@ -759,7 +763,7 @@ function CollectionsTab() {
           )}
           <div className="mt-4 overflow-x-auto rounded-xl border border-line bg-white">
             <table className="w-full text-left text-sm">
-              <thead className="border-b border-line bg-ground text-xs uppercase tracking-wider text-muted">
+              <thead className="border-b border-line bg-ground text-xs text-muted">
                 <tr>
                   <th className="px-3 py-2 font-semibold">Receipt</th>
                   <th className="px-3 py-2 font-semibold">Date</th>
